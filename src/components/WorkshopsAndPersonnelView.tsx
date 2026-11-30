@@ -24,7 +24,13 @@ import {
   FinalizedPayslipRecord,
   Workshop,
 } from '../types/payroll';
-import { getShiftRotationLabel, LEGAL_WEEKLY_HOURS } from '../utils/payrollEngine';
+import {
+  getContractDailyWorkHours,
+  getContractWorkingDaysPerWeek,
+  getShiftPatternLabel,
+  getShiftRotationLabel,
+  LEGAL_WEEKLY_HOURS,
+} from '../utils/payrollEngine';
 import { formatToman, toPersianDigits } from '../utils/numberToPersianWords';
 
 interface WorkshopsAndPersonnelViewProps {
@@ -248,6 +254,9 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
             status: 'active',
             baseMonthlySnapshot: chosenContract.baseMonthlySalary,
             weeklyWorkHoursSnapshot: chosenContract.weeklyWorkHours,
+            dailyWorkHoursSnapshot: getContractDailyWorkHours(chosenContract, currentLaw),
+            payBasisSnapshot: chosenContract.payBasis || (chosenContract.contractType === 'hourly' ? 'hourly' : 'monthly'),
+            shiftPatternSnapshot: chosenContract.shiftPattern || 'fixed_morning',
             shiftRotationSnapshot: chosenContract.shiftRotationType,
             note: 'قرارداد اولیه بدو استخدام',
             assignedAt: empForm.contractStartDate,
@@ -274,6 +283,9 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
           status: 'active',
           baseMonthlySnapshot: chosenContract.baseMonthlySalary,
           weeklyWorkHoursSnapshot: chosenContract.weeklyWorkHours,
+          dailyWorkHoursSnapshot: getContractDailyWorkHours(chosenContract, currentLaw),
+          payBasisSnapshot: chosenContract.payBasis || (chosenContract.contractType === 'hourly' ? 'hourly' : 'monthly'),
+          shiftPatternSnapshot: chosenContract.shiftPattern || 'fixed_morning',
           shiftRotationSnapshot: chosenContract.shiftRotationType,
           note: workshopChanged && !contractChanged
             ? `انتقال کارگاه به «${chosenWorkshop.name}» با حفظ سوابق قبلی`
@@ -1078,19 +1090,51 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                 </div>
 
                 {selectedFormContract && (
-                  <div className="p-2.5 rounded-lg bg-white/80 dark:bg-slate-900/80 border border-blue-200 dark:border-blue-800 text-[11px] flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-700 dark:text-slate-300">
-                    <span>
-                      <strong>مبنای حقوق پایه از قرارداد:</strong>{' '}
-                      {resolveContractBaseDisplay(selectedFormContract)}
-                    </span>
-                    <span>
-                      <strong>ساعت هفتگی:</strong>{' '}
-                      {toPersianDigits(selectedFormContract.weeklyWorkHours)} ساعت
-                    </span>
-                    <span>
-                      <strong>نوبت‌کاری:</strong>{' '}
-                      {getShiftRotationLabel(selectedFormContract.shiftRotationType)}
-                    </span>
+                  <div className="p-3 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-blue-200 dark:border-blue-800 text-[11px] space-y-2 text-slate-700 dark:text-slate-300">
+                    <div className="font-extrabold text-[#163B6D] dark:text-sky-300 flex items-center justify-between flex-wrap gap-2">
+                      <span>اطلاعات خوانده‌شده خودکار از قرارداد انتخابی (نیازی به ورود مجدد در کارکرد ماهانه نیست):</span>
+                      <span className="px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-950 text-[#163B6D] dark:text-sky-300 font-bold">
+                        {selectedFormContract.payBasis === 'hourly' || selectedFormContract.contractType === 'hourly'
+                          ? 'قرارداد ساعتی'
+                          : selectedFormContract.contractType === 'part_time'
+                          ? 'قرارداد ماهانه (پاره‌وقت)'
+                          : 'قرارداد ماهانه (تمام‌وقت)'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+                      <div>
+                        <span className="text-slate-500 block">ساعات هفتگی / روزانه:</span>
+                        <strong className="tabular-nums">
+                          {toPersianDigits(selectedFormContract.weeklyWorkHours)} ساعت/هفته (
+                          {toPersianDigits(getContractDailyWorkHours(selectedFormContract, currentLaw).toFixed(2))} ساعت/روز)
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">روزهای کاری هفته و ضریب:</span>
+                        <strong className="tabular-nums">
+                          {toPersianDigits(getContractWorkingDaysPerWeek(selectedFormContract))} روز | ضریب{' '}
+                          {toPersianDigits(
+                            (Math.min(1, selectedFormContract.weeklyWorkHours / LEGAL_WEEKLY_HOURS) * 100).toFixed(2)
+                          )}
+                          ٪
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">الگوی شیفت و نوبت‌کاری:</span>
+                        <strong>
+                          {getShiftPatternLabel(selectedFormContract.shiftPattern)} —{' '}
+                          {getShiftRotationLabel(selectedFormContract.shiftRotationType)}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">مبنای حقوق پایه / ساعتی:</span>
+                        <strong>
+                          {selectedFormContract.payBasis === 'hourly' && selectedFormContract.hourlyRate
+                            ? `${formatToman(selectedFormContract.hourlyRate)} تومان/ساعت`
+                            : resolveContractBaseDisplay(selectedFormContract)}
+                        </strong>
+                      </div>
+                    </div>
                   </div>
                 )}
               </div>

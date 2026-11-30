@@ -18,16 +18,24 @@ import {
 import {
   AnnualLaw,
   ContractItemRule,
+  ContractPayBasis,
   ContractTemplateMethod,
   ContractType,
   Employee,
   EmploymentContractTemplate,
   FiscalYearRecord,
   SalaryItemConfig,
+  ShiftPatternType,
   ShiftRotationType,
 } from '../types/payroll';
 import { generateOfficialContractBodyText } from '../utils/db';
-import { getShiftRotationLabel, getShiftRotationPercent, LEGAL_WEEKLY_HOURS } from '../utils/payrollEngine';
+import {
+  getDefaultRotationForPattern,
+  getShiftPatternLabel,
+  getShiftRotationLabel,
+  getShiftRotationPercent,
+  LEGAL_WEEKLY_HOURS,
+} from '../utils/payrollEngine';
 import { formatToman, toPersianDigits } from '../utils/numberToPersianWords';
 
 interface ContractsViewProps {
@@ -80,13 +88,19 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
       code: `${isLawMethod ? 'CNT-LAW' : 'CNT-CUS'}-${selectedYear}-${String(codeNum).padStart(2, '0')}`,
       title,
       method,
+      payBasis: 'monthly',
       contractType: 'full_time',
       referenceYear: selectedYear,
       validFrom,
       validTo,
       isActive: true,
       weeklyWorkHours: 44,
+      dailyWorkHours: 7.3333,
+      workingDaysPerWeek: 6,
+      shiftPattern: 'fixed_morning',
       shiftRotationType: 'fixed',
+      requiresVerifiedShiftRotation: true,
+      hourlyRate: null,
       baseMonthlySalary: isLawMethod ? null : yearLaw.minMonthlyWage,
       seniorityMonthlySalary: isLawMethod ? null : yearLaw.monthlySeveranceBase,
       housingOverride: isLawMethod ? null : yearLaw.housingAllowance,
@@ -235,7 +249,15 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
     }
     const payload: EmploymentContractTemplate = {
       ...form,
-      itemRules: form.method === 'custom_employer' && useCustomItemRules ? form.itemRules : undefined,
+      payBasis: form.payBasis || (form.contractType === 'hourly' ? 'hourly' : 'monthly'),
+      workingDaysPerWeek: form.workingDaysPerWeek || 6,
+      dailyWorkHours:
+        form.dailyWorkHours && form.dailyWorkHours > 0
+          ? form.dailyWorkHours
+          : Number((form.weeklyWorkHours / (form.workingDaysPerWeek || 6)).toFixed(2)),
+      shiftPattern: form.shiftPattern || 'fixed_morning',
+      requiresVerifiedShiftRotation: form.requiresVerifiedShiftRotation !== false,
+      itemRules: useCustomItemRules ? form.itemRules : undefined,
       updatedAt: `${selectedYear}/08/30`,
       isSeedData: false,
     };
@@ -608,15 +630,50 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold mb-1">نوع قرارداد</label>
+                  <label className="block text-xs font-bold mb-1">نوع پرداخت قرارداد</label>
+                  <select
+                    value={form.payBasis || 'monthly'}
+                    onChange={(e) => {
+                      const nextBasis = e.target.value as ContractPayBasis;
+                      setForm({
+                        ...form,
+                        payBasis: nextBasis,
+                        contractType: nextBasis === 'hourly' ? 'hourly' : form.contractType === 'hourly' ? 'part_time' : form.contractType,
+                        hourlyRate:
+                          nextBasis === 'hourly' && !form.hourlyRate
+                            ? Math.round(activeYearLaw.hourlyWage * 2)
+                            : form.hourlyRate,
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                  >
+                    <option value="monthly">قرارداد ماهانه</option>
+                    <option value="hourly">قرارداد ساعتی</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">وضعیت قرارداد (تمام‌وقت / پاره‌وقت)</label>
                   <select
                     value={form.contractType}
                     onChange={(e) => {
                       const nextType = e.target.value as ContractType;
+                      const nextWeekly =
+                        nextType === 'part_time' && form.weeklyWorkHours === 44
+                          ? 36
+                          : nextType === 'full_time'
+                          ? 44
+                          : form.weeklyWorkHours;
+                      const days = form.workingDaysPerWeek || 6;
                       setForm({
                         ...form,
                         contractType: nextType,
-                        weeklyWorkHours: nextType === 'part_time' && form.weeklyWorkHours === 44 ? 36 : form.weeklyWorkHours,
+                        payBasis: nextType === 'hourly' ? 'hourly' : 'monthly',
+                        weeklyWorkHours: nextWeekly,
+                        dailyWorkHours:
+                          nextWeekly === 44 && days === 6
+                            ? 7.3333
+                            : Number((nextWeekly / days).toFixed(2)),
                       });
                     }}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
@@ -668,9 +725,57 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                     max={60}
                     step="0.5"
                     value={form.weeklyWorkHours}
-                    onChange={(e) => setForm({ ...form, weeklyWorkHours: Number(e.target.value) })}
+                    onChange={(e) => {
+                      const w = Number(e.target.value);
+                      const days = form.workingDaysPerWeek || 6;
+                      setForm({
+                        ...form,
+                        weeklyWorkHours: w,
+                        dailyWorkHours:
+                          w === 44 && days === 6 ? 7.3333 : Number((w / days).toFixed(2)),
+                      });
+                    }}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums"
                   />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">ساعات کار روزانه قرارداد</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={12}
+                    step="0.25"
+                    value={form.dailyWorkHours ?? Number((form.weeklyWorkHours / (form.workingDaysPerWeek || 6)).toFixed(2))}
+                    onChange={(e) =>
+                      setForm({ ...form, dailyWorkHours: Number(e.target.value) })
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">روزهای کاری هفته</label>
+                  <select
+                    value={form.workingDaysPerWeek ?? 6}
+                    onChange={(e) => {
+                      const days = Number(e.target.value);
+                      setForm({
+                        ...form,
+                        workingDaysPerWeek: days,
+                        dailyWorkHours:
+                          form.weeklyWorkHours === 44 && days === 6
+                            ? 7.3333
+                            : Number((form.weeklyWorkHours / days).toFixed(2)),
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                  >
+                    <option value={6}>۶ روز کاری در هفته (شنبه تا پنجشنبه)</option>
+                    <option value={5}>۵ روز کاری در هفته (شنبه تا چهارشنبه)</option>
+                    <option value={4}>۴ روز کاری در هفته</option>
+                    <option value={3}>۳ روز کاری در هفته</option>
+                  </select>
                 </div>
 
                 <div>
@@ -695,8 +800,46 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                   />
                 </div>
 
+                {(form.payBasis === 'hourly' || form.contractType === 'hourly') && (
+                  <div>
+                    <label className="block text-xs font-bold mb-1 text-blue-700 dark:text-sky-300">
+                      نرخ ساعتی قرارداد (تومان) *
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={form.hourlyRate ?? 0}
+                      onChange={(e) => setForm({ ...form, hourlyRate: Number(e.target.value) })}
+                      className="w-full px-3 py-2 rounded-lg border border-blue-300 dark:border-blue-700 bg-blue-50/40 dark:bg-slate-800 text-xs font-bold tabular-nums"
+                    />
+                  </div>
+                )}
+
                 <div>
-                  <label className="block text-xs font-bold mb-1">الگوی شیفت و نوبت‌کاری (ماده ۵۶)</label>
+                  <label className="block text-xs font-bold mb-1">الگوی شیفت کاری (مجزا از نوبت‌کاری)</label>
+                  <select
+                    value={form.shiftPattern || 'fixed_morning'}
+                    onChange={(e) => {
+                      const nextPattern = e.target.value as ShiftPatternType;
+                      setForm({
+                        ...form,
+                        shiftPattern: nextPattern,
+                        shiftRotationType: getDefaultRotationForPattern(nextPattern),
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                  >
+                    <option value="fixed_morning">{getShiftPatternLabel('fixed_morning')}</option>
+                    <option value="fixed_evening">{getShiftPatternLabel('fixed_evening')}</option>
+                    <option value="fixed_night">{getShiftPatternLabel('fixed_night')}</option>
+                    <option value="rotating_morning_evening">{getShiftPatternLabel('rotating_morning_evening')}</option>
+                    <option value="rotating_morning_night">{getShiftPatternLabel('rotating_morning_night')}</option>
+                    <option value="rotating_three_shifts">{getShiftPatternLabel('rotating_three_shifts')}</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">نوع نوبت‌کاری قانونی (ماده ۵۶)</label>
                   <select
                     value={form.shiftRotationType}
                     onChange={(e) =>
@@ -709,6 +852,20 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                     <option value="three_shifts">گردش صبح، عصر و شب (۱۵٪)</option>
                     <option value="night_combo">گردش صبح و شب یا عصر و شب (۲۲.۵٪)</option>
                   </select>
+                </div>
+
+                <div className="flex items-end">
+                  <label className="flex items-center gap-2 p-2.5 rounded-lg bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-[11px] font-bold text-amber-900 dark:text-amber-200 cursor-pointer w-full">
+                    <input
+                      type="checkbox"
+                      checked={form.requiresVerifiedShiftRotation !== false}
+                      onChange={(e) =>
+                        setForm({ ...form, requiresVerifiedShiftRotation: e.target.checked })
+                      }
+                      className="w-4 h-4 accent-amber-600"
+                    />
+                    <span>الزام احراز گردش واقعی شیفت در کارکرد ماهانه</span>
+                  </label>
                 </div>
               </div>
 

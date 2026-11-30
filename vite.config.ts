@@ -33,6 +33,18 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    build:
+      process.env.STANDALONE_SINGLEFILE === 'true'
+        ? {
+            cssCodeSplit: false,
+            assetsInlineLimit: 100000000,
+            rollupOptions: {
+              output: {
+                inlineDynamicImports: true,
+              },
+            },
+          }
+        : undefined,
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.

@@ -42,7 +42,11 @@
     margin: 8mm;
   }
   html,
-  body {
+  body,
+  #root,
+  main {
+    height: auto !important;
+    overflow: visible !important;
     background: #ffffff !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;

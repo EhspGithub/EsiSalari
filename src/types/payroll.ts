@@ -29,6 +29,15 @@ export interface FiscalYearRecord {
 export type MaritalStatus = 'single' | 'married';
 export type EmploymentType = 'official' | 'contractual' | 'project' | 'hourly';
 export type ContractType = 'full_time' | 'part_time' | 'hourly' | 'daily';
+export type ContractPayBasis = 'monthly' | 'hourly';
+
+export type ShiftPatternType =
+  | 'fixed_morning' // شیفت ثابت صبح
+  | 'fixed_evening' // شیفت ثابت عصر
+  | 'fixed_night' // شیفت ثابت شب
+  | 'rotating_morning_evening' // گردش صبح و عصر
+  | 'rotating_morning_night' // گردش صبح و شب
+  | 'rotating_three_shifts'; // گردش صبح، عصر و شب
 
 export type ShiftRotationType =
   | 'fixed' // شیفت ثابت (بدون فوق‌العاده نوبت‌کاری - ۰٪)
@@ -54,13 +63,27 @@ export interface EmploymentContractTemplate {
   code: string;
   title: string;
   method: ContractTemplateMethod; // روش اول: مطابق قانون کار | روش دوم: اختصاصی کارفرما
+  /** نوع پرداخت قرارداد: ماهانه یا ساعتی */
+  payBasis?: ContractPayBasis;
+  /** وضعیت قرارداد: تمام‌وقت، پاره‌وقت، ساعتی یا روزمزد */
   contractType: ContractType;
   referenceYear: number; // سال مبنای قوانین برای قرارداد قانون کار
   validFrom: string; // تاریخ شروع اعتبار (شمسی)
   validTo: string; // تاریخ پایان اعتبار (شمسی)
   isActive: boolean;
-  weeklyWorkHours: number; // مثلاً ۴۴ (تمام‌وقت) یا ۳۶ (پاره‌وقت)
+  weeklyWorkHours: number; // مثلاً ۴۴ (تمام‌وقت) یا ۳۶ یا ۳۰ یا ۲۴ (پاره‌وقت)
+  /** ساعات کار روزانه قرارداد (مثلاً ۷.۳۳ یا ۶ یا ۵ یا ۴ ساعت) */
+  dailyWorkHours?: number;
+  /** تعداد روزهای کاری در هفته (مثلاً ۶ یا ۵ روز) */
+  workingDaysPerWeek?: number;
+  /** الگوی شیفت کاری (مجزا از عنوان نوبت‌کاری) */
+  shiftPattern?: ShiftPatternType;
+  /** نوع نوبت‌کاری قانونی طبق ماده ۵۶ قانون کار */
   shiftRotationType: ShiftRotationType;
+  /** الزام احراز گردش واقعی شیفت در ماه جهت تعلق فوق‌العاده نوبت‌کاری */
+  requiresVerifiedShiftRotation?: boolean;
+  /** نرخ ساعتی اختصاصی برای قراردادهای ساعتی (تومان) */
+  hourlyRate?: number | null;
   baseMonthlySalary: number | null; // null برای قرارداد مطابق قانون کار (از تنظیمات سال خوانده می‌شود)
   seniorityMonthlySalary: number | null; // null = خواندن از بخشنامه سال
   housingOverride: number | null;
@@ -87,6 +110,9 @@ export interface EmployeeContractAssignment {
   status: 'active' | 'expired' | 'replaced' | 'terminated';
   baseMonthlySnapshot: number | null;
   weeklyWorkHoursSnapshot: number;
+  dailyWorkHoursSnapshot?: number;
+  payBasisSnapshot?: ContractPayBasis;
+  shiftPatternSnapshot?: ShiftPatternType;
   shiftRotationSnapshot: ShiftRotationType;
   note?: string;
   assignedAt: string;
@@ -264,31 +290,64 @@ export interface DemoCleanupReport {
   preservedDependencies: string[];
 }
 
+export interface AttendanceRevisionEntry {
+  editedAt: string;
+  editedBy: string;
+  reason: string;
+  previousActualWorkHours: number;
+  newActualWorkHours: number;
+  previousDeductibleDeficitHours: number;
+  newDeductibleDeficitHours: number;
+}
+
 export interface AttendanceRecord {
   id: string;
   employeeId: string;
   year: number;
   month: number; // 1..12
-  standardMonthDays: number; // 30
-  /** ساعات کار هفتگی مبنای این ماه (اگر خالی باشد از قرارداد خوانده می‌شود) */
+  standardMonthDays: number; // 29 / 30 / 31
+  /** ساعات کار هفتگی مبنای این ماه (از قرارداد معتبر خوانده می‌شود) */
   weeklyWorkHours?: number;
   /** تعداد روزهای تقویمی اشتغال در ماه (شامل جمعه‌های تعطیل با مزد) */
   actualWorkDays: number;
-  actualWorkHours: number; // ساعات حضور و کارکرد واقعی
+  /** تعداد روزهای مبنای محاسبه ماه (مفهوم مستقل از روزهای تقویمی اشتغال) */
+  calculationBaseDays?: number;
+  /** ساعات موظفی ماهانه محاسبه‌شده بر اساس تقویم و برنامه شیفت ماه */
+  monthlyDutyHours?: number;
+  /** ساعات برنامه‌ریزی‌شده توسط کارفرما در این ماه */
+  scheduledWorkHours?: number;
+  actualWorkHours: number; // ساعات حضور و کارکرد واقعی در ماه
   overtimeHours: number; // ساعات اضافه‌کاری
-  undertimeHours: number; // ساعات کسر کار
+  undertimeHours: number; // ساعات کسر کار (قدیمی / پشتیبان)
   missionDays: number; // روزهای مأموریت
-  missionHours: number;
-  paidLeaveDays: number; // مرخصی استحقاقی با حقوق
-  sickLeaveDays: number; // مرخصی استعلاجی
-  unpaidLeaveDays: number; // مرخصی بدون حقوق
-  absenceDays: number; // روزهای غیبت
+  missionHours: number; // ساعات مأموریت
+  missionType?: 'daily' | 'hourly'; // نوع مأموریت: روزانه یا ساعتی
+  paidLeaveDays: number; // مرخصی استحقاقی با حقوق (روز)
+  paidLeaveHours?: number; // ساعات مرخصی استحقاقی با حقوق
+  sickLeaveDays: number; // مرخصی استعلاجی با حقوق (روز)
+  sickLeaveHours?: number; // ساعات مرخصی استعلاجی با حقوق
+  unpaidLeaveDays: number; // مرخصی بدون حقوق (روز)
+  unpaidLeaveHours?: number; // ساعات مرخصی بدون حقوق
+  absenceDays: number; // روزهای غیبت (قدیمی / پشتیبان)
+  absenceHours?: number; // ساعات غیبت غیرمجاز
   officialHolidayDays: number; // تعطیلات رسمی
   weeklyPaidFridays: number; // جمعه‌های تعطیل هفتگی با مزد (ماده ۶۲)
   fridayWorkDays: number; // روزهای کار در جمعه
   fridayWorkHours: number; // ساعات کار در روز جمعه
   nightWorkHours: number; // ساعات شب‌کاری
   shiftWorkPercent: number; // درصد نوبت‌کاری (۰، ۱۰، ۱۵، ۲۲.۵)
+  /** آیا گردش واقعی شیفت در این ماه جهت احراز شرایط ماده ۵۶ تأیید شده است؟ */
+  verifiedShiftRotation?: boolean;
+  /** تفکیک علل کسری کار */
+  employerCausedDeficitHours?: number; // ساعات کسری ناشی از کمبود شیفت کارفرما (غیرقابل کسر از حقوق)
+  employeeCausedDeficitHours?: number; // ساعات کسری ناشی از کارمند
+  approvedDeficitHours?: number; // ساعات کسری ناشی از عوامل مجاز یا مورد تأیید
+  deductibleDeficitHours?: number; // ساعات کسری قابل کسر از حقوق (تأییدشده)
+  unapprovedDeficitHours?: number; // ساعات کسری تأییدنشده (در انتظار بررسی)
+  manualAdjustmentReason?: string; // علت اصلاح دستی مقادیر
+  isSubmitted?: boolean; // آیا به صورت قطعی ثبت شده است؟
+  submittedAt?: string;
+  revisionHistory?: AttendanceRevisionEntry[];
   agreedBonus: number; // پاداش ماهانه (تومان)
   otherBenefits: number; // سایر مزایای توافقی
   advancePayment: number; // مساعده دریافتی در ماه
@@ -345,6 +404,20 @@ export interface CalculatedPayrollResult {
   payslipNumber: string;
   issueDate: string;
   weeklyWorkHours: number;
+  contractDailyWorkHours: number;
+  workingDaysPerWeek: number;
+  normalHourlyRate: number; // نرخ ساعت عادی مستخرج از قرارداد (مزد روزانه ÷ ساعات روزانه قرارداد)
+  monthlyDutyHours: number; // ساعات موظفی محاسبه‌شده از تقویم و شیفت ماه
+  scheduledWorkHours: number; // ساعات برنامه‌ریزی‌شده کارفرما
+  employerCausedDeficitHours: number; // کسری ناشی از کارفرما (بدون کسر از حقوق)
+  employeeCausedDeficitHours: number; // کسری ناشی از کارمند
+  approvedDeficitHours: number; // کسری مجاز / تأییدشده
+  deductibleDeficitHours: number; // کسری قابل کسر از حقوق
+  unapprovedDeficitHours: number; // کسری تأییدنشده
+  workDeficitDeduction: number; // مبلغ کسری کار قابل کسر
+  contractBaseSalary: number; // حقوق پایه قرارداد پس از ضرایب دوره‌ای (قبل از کسر کار)
+  payableBaseSalary: number; // حقوق پایه قابل پرداخت پس از کسر کار تأییدشده
+  shiftAllowanceVerified: boolean;
   partTimeCoefficient: number; // مثلاً ۳۶ ÷ ۴۴ = ۰.۸۱۸۲
   monthlyWorkCoefficient: number; // مثلاً ۲۲ ÷ ۳۰ = ۰.۷۳۳۳
   finalCoefficient: number; // مثلاً ۰.۸۱۸۲ × ۰.۷۳۳۳ = ۰.۶۰۰۰

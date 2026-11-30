@@ -562,19 +562,35 @@ export default function App() {
 
   const handleSaveAttendance = (att: AttendanceRecord) => {
     setDb((prev) => {
-      const idx = prev.attendanceRecords.findIndex(
-        (a) =>
+      // جلوگیری از ثبت کارکرد تکراری برای یک کارمند و یک دوره (سال/ماه)
+      const finalizedId = `${att.employeeId}-${att.year}-${att.month}`;
+      if (prev.finalizedPayslips.some((fp) => fp.id === finalizedId)) {
+        return prev;
+      }
+
+      const matchingIndices = prev.attendanceRecords.reduce<number[]>((acc, a, i) => {
+        if (
           a.employeeId === att.employeeId &&
           a.year === att.year &&
           a.month === att.month
-      );
-      const nextList = [...prev.attendanceRecords];
-      const tagged = { ...att, isSeedData: false };
-      if (idx >= 0) {
-        nextList[idx] = tagged;
+        ) {
+          acc.push(i);
+        }
+        return acc;
+      }, []);
+
+      const tagged: AttendanceRecord = { ...att, isSeedData: false };
+      let nextList: AttendanceRecord[];
+
+      if (matchingIndices.length > 0) {
+        const keepIdx = matchingIndices[0];
+        nextList = prev.attendanceRecords
+          .map((item, idx) => (idx === keepIdx ? tagged : item))
+          .filter((_, idx) => idx === keepIdx || !matchingIndices.includes(idx));
       } else {
-        nextList.push(tagged);
+        nextList = [...prev.attendanceRecords, tagged];
       }
+
       const nextEmployees = prev.employees.map((e) =>
         e.id === att.employeeId ? { ...e, hasPayrollHistory: true } : e
       );
@@ -723,12 +739,12 @@ export default function App() {
 
   return (
     <div
-      className="min-h-screen flex bg-[#F4F7FB] dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+      className="min-h-screen md:h-screen md:overflow-hidden flex bg-[#F4F7FB] dark:bg-slate-950 text-slate-900 dark:text-slate-100"
       dir="rtl"
     >
-      {/* سایدبار اصلی سمت راست (نسخه دسکتاپ و ویندوز) */}
+      {/* سایدبار اصلی سمت راست (ثابت در نسخه دسکتاپ و ویندوز) */}
       <aside
-        className={`hidden md:flex flex-col bg-[#0E233E] text-white transition-all duration-200 shrink-0 no-print ${
+        className={`hidden md:flex md:h-screen flex-col bg-[#0E233E] text-white transition-all duration-200 shrink-0 no-print ${
           sidebarCollapsed ? 'w-20' : 'w-64'
         }`}
       >
@@ -788,7 +804,7 @@ export default function App() {
         {!sidebarCollapsed && (
           <div className="p-4 border-t border-white/10 text-[11px] text-slate-400 space-y-1">
             <div className="font-bold text-slate-200">سامانه جامع حقوق و دستمزد</div>
-            <div>نسخه تجاری v1.2.0</div>
+            <div>نسخه تجاری v1.3.0</div>
           </div>
         )}
       </aside>
@@ -835,10 +851,10 @@ export default function App() {
         </div>
       )}
 
-      {/* بخش محتوای اصلی */}
-      <div className="flex-1 flex flex-col min-w-0 pb-16 md:pb-0">
-        {/* نوار بالای صفحه */}
-        <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 no-print">
+      {/* بخش محتوای اصلی با هدر ثابت و اسکرول مستقل بدنه محتوا */}
+      <div className="flex-1 flex flex-col min-w-0 md:h-screen md:overflow-hidden pb-16 md:pb-0">
+        {/* نوار بالای صفحه (ثابت) */}
+        <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 shrink-0 z-30 no-print">
           <div className="flex items-center gap-3">
             <button
               onClick={() => setMobileDrawerOpen(true)}
@@ -923,8 +939,9 @@ export default function App() {
           </div>
         </header>
 
-        {/* محتوای صفحه بر اساس تب فعال */}
-        <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto space-y-6">
+        {/* محتوای صفحه بر اساس تب فعال — تنها ناحیه اسکرول‌شونده در دسکتاپ */}
+        <main className="flex-1 md:overflow-y-auto">
+          <div className="p-4 sm:p-6 max-w-[1440px] w-full mx-auto space-y-6">
           {/* نمای خلاصه موبایل (در صورت انتخاب دکمه «خانه» در نوار پایین موبایل) */}
           {activeTab === 'dashboard' && (
             <div className="space-y-6">
@@ -1071,21 +1088,33 @@ export default function App() {
           {activeTab === 'attendance' && (
             <AttendanceAndItemsView
               employees={db.employees}
+              workshops={db.workshops}
               contracts={db.contracts}
               selectedEmployeeId={selectedEmployeeId}
               onSelectEmployee={setSelectedEmployeeId}
+              fiscalYears={db.fiscalYears}
               selectedYear={selectedYear}
+              onSelectYear={setSelectedYear}
               selectedMonth={selectedMonth}
               onSelectMonth={setSelectedMonth}
-              currentAttendance={currentPayroll?.attendance}
+              savedAttendance={db.attendanceRecords.find(
+                (a) =>
+                  a.employeeId === (currentPayroll?.employee.id || selectedEmployeeId) &&
+                  a.year === selectedYear &&
+                  a.month === selectedMonth
+              )}
+              fallbackAttendance={currentPayroll?.attendance}
               onSaveAttendance={handleSaveAttendance}
               salaryItemConfigs={db.salaryItemConfigs}
-              onUpdateSalaryItemConfigs={(configs) =>
-                handleUpdateGlobalSalaryItemConfigs(configs)
-              }
-              currentPayroll={currentPayroll}
+              salaryItemOverrides={db.salaryItemOverrides}
+              loans={db.loans}
+              finalizedRecord={db.finalizedPayslips.find(
+                (fp) =>
+                  fp.id ===
+                  `${currentPayroll?.employee.id || selectedEmployeeId}-${selectedYear}-${selectedMonth}`
+              )}
+              onFinalizePayslip={handleFinalizePayslip}
               currentLaw={currentLaw}
-              initialSubTab="attendance"
             />
           )}
 
@@ -1171,6 +1200,7 @@ export default function App() {
               globalItemConfigs={db.salaryItemConfigs}
             />
           )}
+          </div>
         </main>
 
         {/* نوار ناوبری پایین ویژه نمایشگر موبایل (حفظ‌شده مطابق دستور قبلی) */}

@@ -530,15 +530,20 @@ export const INITIAL_CONTRACTS: EmploymentContractTemplate[] = [
   {
     id: 'cnt-labor-law-1404',
     code: 'CNT-LAW-1404',
-    title: 'قرارداد استاندارد مطابق قانون کار (تمام‌وقت ۴۴ ساعت)',
+    title: 'قرارداد استاندارد مطابق قانون کار (تمام‌وقت ۴۴ ساعت - شیفت ثابت صبح)',
     method: 'labor_law',
+    payBasis: 'monthly',
     contractType: 'full_time',
     referenceYear: 1404,
     validFrom: '1404/01/01',
-    validTo: '1404/12/29',
+    validTo: '1405/12/29',
     isActive: true,
     weeklyWorkHours: 44,
+    dailyWorkHours: 7.3333,
+    workingDaysPerWeek: 6,
+    shiftPattern: 'fixed_morning',
     shiftRotationType: 'fixed',
+    requiresVerifiedShiftRotation: true,
     baseMonthlySalary: null,
     seniorityMonthlySalary: null,
     housingOverride: null,
@@ -546,7 +551,7 @@ export const INITIAL_CONTRACTS: EmploymentContractTemplate[] = [
     marriageOverride: null,
     specialConditions: 'کلیه حقوق، مزایا، مرخصی و سنوات دقیقاً مطابق مصوبه سالانه شورای عالی کار محاسبه می‌شود.',
     contractBodyText: generateOfficialContractBodyText({
-      title: 'قرارداد استاندارد مطابق قانون کار (تمام‌وقت ۴۴ ساعت)',
+      title: 'قرارداد استاندارد مطابق قانون کار (تمام‌وقت ۴۴ ساعت - شیفت ثابت صبح)',
       method: 'labor_law',
       year: 1404,
       weeklyWorkHours: 44,
@@ -557,7 +562,7 @@ export const INITIAL_CONTRACTS: EmploymentContractTemplate[] = [
       marriage: INITIAL_LAWS[1404].marriageAllowance,
       seniority: INITIAL_LAWS[1404].monthlySeveranceBase,
       validFrom: '1404/01/01',
-      validTo: '1404/12/29',
+      validTo: '1405/12/29',
     }),
     description: 'قرائت خودکار مقادیر پایه، بن، مسکن و سنوات از بخشنامه سال مالی جاری',
     createdAt: '1404/01/01',
@@ -567,15 +572,20 @@ export const INITIAL_CONTRACTS: EmploymentContractTemplate[] = [
   {
     id: 'cnt-custom-tech-senior',
     code: 'CNT-TECH-30M',
-    title: 'قرارداد اختصاصی کارشناسان فناوری اطلاعات (تمام‌وقت)',
+    title: 'قرارداد اختصاصی کارشناسان فناوری اطلاعات (تمام‌وقت ۴۴ ساعت)',
     method: 'custom_employer',
+    payBasis: 'monthly',
     contractType: 'full_time',
     referenceYear: 1404,
     validFrom: '1404/01/01',
     validTo: '1405/12/29',
     isActive: true,
     weeklyWorkHours: 44,
+    dailyWorkHours: 7.3333,
+    workingDaysPerWeek: 6,
+    shiftPattern: 'fixed_morning',
     shiftRotationType: 'fixed',
+    requiresVerifiedShiftRotation: true,
     baseMonthlySalary: 30000000,
     seniorityMonthlySalary: 3000000,
     housingOverride: 9000000,
@@ -583,7 +593,7 @@ export const INITIAL_CONTRACTS: EmploymentContractTemplate[] = [
     marriageOverride: 500000,
     specialConditions: 'پرداخت مزایای رفاهی و تخصصی طبق آیین‌نامه شرکت توسعه فناوری پارسیان.',
     contractBodyText: generateOfficialContractBodyText({
-      title: 'قرارداد اختصاصی کارشناسان فناوری اطلاعات (تمام‌وقت)',
+      title: 'قرارداد اختصاصی کارشناسان فناوری اطلاعات (تمام‌وقت ۴۴ ساعت)',
       method: 'custom_employer',
       year: 1404,
       weeklyWorkHours: 44,
@@ -604,15 +614,20 @@ export const INITIAL_CONTRACTS: EmploymentContractTemplate[] = [
   {
     id: 'cnt-custom-manager',
     code: 'CNT-MGR-38M',
-    title: 'قرارداد اختصاصی مدیران و سرپرستان (تمام‌وقت)',
+    title: 'قرارداد اختصاصی مدیران و سرپرستان (تمام‌وقت ۴۴ ساعت)',
     method: 'custom_employer',
+    payBasis: 'monthly',
     contractType: 'full_time',
     referenceYear: 1404,
     validFrom: '1404/01/01',
     validTo: '1405/12/29',
     isActive: true,
     weeklyWorkHours: 44,
+    dailyWorkHours: 7.3333,
+    workingDaysPerWeek: 6,
+    shiftPattern: 'fixed_morning',
     shiftRotationType: 'fixed',
+    requiresVerifiedShiftRotation: true,
     baseMonthlySalary: 38000000,
     seniorityMonthlySalary: 4200000,
     housingOverride: 9000000,
@@ -620,7 +635,7 @@ export const INITIAL_CONTRACTS: EmploymentContractTemplate[] = [
     marriageOverride: 500000,
     specialConditions: 'مختص مدیران واحدهای مالی، اداری و سرپرستان ارشد.',
     contractBodyText: generateOfficialContractBodyText({
-      title: 'قرارداد اختصاصی مدیران و سرپرستان (تمام‌وقت)',
+      title: 'قرارداد اختصاصی مدیران و سرپرستان (تمام‌وقت ۴۴ ساعت)',
       method: 'custom_employer',
       year: 1404,
       weeklyWorkHours: 44,
@@ -643,19 +658,24 @@ export const INITIAL_CONTRACTS: EmploymentContractTemplate[] = [
     code: 'CNT-SHIFT-15',
     title: 'قرارداد نوبت‌کاری عملیات و پشتیبانی (گردش ۳ شیفت ۱۵٪)',
     method: 'custom_employer',
+    payBasis: 'monthly',
     contractType: 'full_time',
     referenceYear: 1404,
     validFrom: '1404/01/01',
     validTo: '1405/12/29',
     isActive: true,
     weeklyWorkHours: 44,
+    dailyWorkHours: 7.3333,
+    workingDaysPerWeek: 6,
+    shiftPattern: 'rotating_three_shifts',
     shiftRotationType: 'three_shifts',
+    requiresVerifiedShiftRotation: true,
     baseMonthlySalary: 28000000,
     seniorityMonthlySalary: 4500000,
     housingOverride: 9000000,
     groceryOverride: 12000000,
     marriageOverride: 500000,
-    specialConditions: 'شامل ۱۵٪ فوق‌العاده نوبت‌کاری گردش صبح، عصر و شب طبق ماده ۵۶ قانون کار.',
+    specialConditions: 'شامل ۱۵٪ فوق‌العاده نوبت‌کاری گردش صبح، عصر و شب طبق ماده ۵۶ قانون کار (منوط به گردش واقعی شیفت).',
     contractBodyText: generateOfficialContractBodyText({
       title: 'قرارداد نوبت‌کاری عملیات و پشتیبانی (گردش ۳ شیفت ۱۵٪)',
       method: 'custom_employer',
@@ -678,15 +698,20 @@ export const INITIAL_CONTRACTS: EmploymentContractTemplate[] = [
   {
     id: 'cnt-parttime-36-shift10',
     code: 'CNT-PT36-SH10',
-    title: 'قرارداد پاره‌وقت ۳۶ ساعت هفتگی + نوبت‌کاری صبح و عصر (۱۰٪)',
+    title: 'قرارداد ماهانه پاره‌وقت ۳۶ ساعت هفتگی — گردش صبح و عصر (۱۰٪)',
     method: 'custom_employer',
+    payBasis: 'monthly',
     contractType: 'part_time',
     referenceYear: 1405,
     validFrom: '1405/08/09',
     validTo: '1406/08/09',
     isActive: true,
     weeklyWorkHours: 36,
+    dailyWorkHours: 6,
+    workingDaysPerWeek: 6,
+    shiftPattern: 'rotating_morning_evening',
     shiftRotationType: 'morning_evening',
+    requiresVerifiedShiftRotation: true,
     baseMonthlySalary: 16625550,
     seniorityMonthlySalary: 0,
     housingOverride: 3000000,
@@ -695,7 +720,7 @@ export const INITIAL_CONTRACTS: EmploymentContractTemplate[] = [
     specialConditions:
       'ساعات کار روزانه ۶ ساعت (۳۶ ساعت در هفته، ضریب پاره‌وقت ۸۱.۸۲٪)، گردش یک‌روزدرمیان شیفت صبح (۹ تا ۱۵) و عصر (۱۵ تا ۲۱) مشمول ۱۰٪ فوق‌العاده نوبت‌کاری ماده ۵۶، و سیاست ارفاقی کارفرما برای بن و مسکن.',
     contractBodyText: generateOfficialContractBodyText({
-      title: 'قرارداد پاره‌وقت ۳۶ ساعت هفتگی + نوبت‌کاری صبح و عصر (۱۰٪)',
+      title: 'قرارداد ماهانه پاره‌وقت ۳۶ ساعت هفتگی — گردش صبح و عصر (۱۰٪)',
       method: 'custom_employer',
       year: 1405,
       weeklyWorkHours: 36,
@@ -713,6 +738,175 @@ export const INITIAL_CONTRACTS: EmploymentContractTemplate[] = [
     description: 'قرارداد پاره‌وقت ۳۶ ساعت هفتگی با گردش صبح و عصر (منطبق با سناریوی آموزشی ادریس رحمتی)',
     createdAt: '1405/08/09',
     updatedAt: '1405/08/09',
+    isSeedData: true,
+  },
+  {
+    id: 'cnt-parttime-30-morning',
+    code: 'CNT-PT30-MRN',
+    title: 'قرارداد ماهانه پاره‌وقت ۳۰ ساعت هفتگی — شیفت ثابت صبح',
+    method: 'labor_law',
+    payBasis: 'monthly',
+    contractType: 'part_time',
+    referenceYear: 1405,
+    validFrom: '1405/01/01',
+    validTo: '1405/12/29',
+    isActive: true,
+    weeklyWorkHours: 30,
+    dailyWorkHours: 5,
+    workingDaysPerWeek: 6,
+    shiftPattern: 'fixed_morning',
+    shiftRotationType: 'fixed',
+    requiresVerifiedShiftRotation: true,
+    baseMonthlySalary: null,
+    seniorityMonthlySalary: null,
+    housingOverride: null,
+    groceryOverride: null,
+    marriageOverride: null,
+    specialConditions: 'شیفت ثابت صبح (۵ ساعت روزانه در ۶ روز کاری هفته، بدون گردش نوبت‌کاری).',
+    contractBodyText: generateOfficialContractBodyText({
+      title: 'قرارداد ماهانه پاره‌وقت ۳۰ ساعت هفتگی — شیفت ثابت صبح',
+      method: 'labor_law',
+      year: 1405,
+      weeklyWorkHours: 30,
+      shiftRotationType: 'fixed',
+      baseMonthly: INITIAL_LAWS[1405].minMonthlyWage,
+      housing: INITIAL_LAWS[1405].housingAllowance,
+      grocery: INITIAL_LAWS[1405].groceryAllowance,
+      marriage: INITIAL_LAWS[1405].marriageAllowance,
+      seniority: INITIAL_LAWS[1405].monthlySeveranceBase,
+      validFrom: '1405/01/01',
+      validTo: '1405/12/29',
+    }),
+    description: 'الگوی آماده پاره‌وقت ۳۰ ساعت هفتگی با شیفت ثابت صبح',
+    createdAt: '1405/01/01',
+    updatedAt: '1405/01/01',
+    isSeedData: true,
+  },
+  {
+    id: 'cnt-parttime-24-shift10',
+    code: 'CNT-PT24-SH10',
+    title: 'قرارداد ماهانه پاره‌وقت ۲۴ ساعت هفتگی — گردش صبح و عصر',
+    method: 'labor_law',
+    payBasis: 'monthly',
+    contractType: 'part_time',
+    referenceYear: 1405,
+    validFrom: '1405/01/01',
+    validTo: '1405/12/29',
+    isActive: true,
+    weeklyWorkHours: 24,
+    dailyWorkHours: 4,
+    workingDaysPerWeek: 6,
+    shiftPattern: 'rotating_morning_evening',
+    shiftRotationType: 'morning_evening',
+    requiresVerifiedShiftRotation: true,
+    baseMonthlySalary: null,
+    seniorityMonthlySalary: null,
+    housingOverride: null,
+    groceryOverride: null,
+    marriageOverride: null,
+    specialConditions: 'پاره‌وقت ۲۴ ساعت هفتگی (۴ ساعت روزانه) با گردش صبح و عصر منوط به احراز گردش واقعی.',
+    contractBodyText: generateOfficialContractBodyText({
+      title: 'قرارداد ماهانه پاره‌وقت ۲۴ ساعت هفتگی — گردش صبح و عصر',
+      method: 'labor_law',
+      year: 1405,
+      weeklyWorkHours: 24,
+      shiftRotationType: 'morning_evening',
+      baseMonthly: INITIAL_LAWS[1405].minMonthlyWage,
+      housing: INITIAL_LAWS[1405].housingAllowance,
+      grocery: INITIAL_LAWS[1405].groceryAllowance,
+      marriage: INITIAL_LAWS[1405].marriageAllowance,
+      seniority: INITIAL_LAWS[1405].monthlySeveranceBase,
+      validFrom: '1405/01/01',
+      validTo: '1405/12/29',
+    }),
+    description: 'الگوی آماده پاره‌وقت ۲۴ ساعت هفتگی با گردش صبح و عصر',
+    createdAt: '1405/01/01',
+    updatedAt: '1405/01/01',
+    isSeedData: true,
+  },
+  {
+    id: 'cnt-parttime-36-evening',
+    code: 'CNT-PT36-EVN',
+    title: 'قرارداد ماهانه پاره‌وقت ۳۶ ساعت هفتگی — شیفت ثابت عصر',
+    method: 'labor_law',
+    payBasis: 'monthly',
+    contractType: 'part_time',
+    referenceYear: 1405,
+    validFrom: '1405/01/01',
+    validTo: '1405/12/29',
+    isActive: true,
+    weeklyWorkHours: 36,
+    dailyWorkHours: 6,
+    workingDaysPerWeek: 6,
+    shiftPattern: 'fixed_evening',
+    shiftRotationType: 'fixed',
+    requiresVerifiedShiftRotation: true,
+    baseMonthlySalary: null,
+    seniorityMonthlySalary: null,
+    housingOverride: null,
+    groceryOverride: null,
+    marriageOverride: null,
+    specialConditions: 'شیفت ثابت عصر (۶ ساعت روزانه در ۶ روز کاری هفته — فاقد گردش نوبت‌کاری).',
+    contractBodyText: generateOfficialContractBodyText({
+      title: 'قرارداد ماهانه پاره‌وقت ۳۶ ساعت هفتگی — شیفت ثابت عصر',
+      method: 'labor_law',
+      year: 1405,
+      weeklyWorkHours: 36,
+      shiftRotationType: 'fixed',
+      baseMonthly: INITIAL_LAWS[1405].minMonthlyWage,
+      housing: INITIAL_LAWS[1405].housingAllowance,
+      grocery: INITIAL_LAWS[1405].groceryAllowance,
+      marriage: INITIAL_LAWS[1405].marriageAllowance,
+      seniority: INITIAL_LAWS[1405].monthlySeveranceBase,
+      validFrom: '1405/01/01',
+      validTo: '1405/12/29',
+    }),
+    description: 'الگوی آماده پاره‌وقت ۳۶ ساعت هفتگی با شیفت ثابت عصر (بدون فوق‌العاده نوبت‌کاری)',
+    createdAt: '1405/01/01',
+    updatedAt: '1405/01/01',
+    isSeedData: true,
+  },
+  {
+    id: 'cnt-hourly-specialist',
+    code: 'CNT-HRL-1405',
+    title: 'قرارداد ساعتی تخصصی (محاسبه بر مبنای نرخ هر ساعت حضور)',
+    method: 'custom_employer',
+    payBasis: 'hourly',
+    contractType: 'hourly',
+    referenceYear: 1405,
+    validFrom: '1405/01/01',
+    validTo: '1405/12/29',
+    isActive: true,
+    weeklyWorkHours: 24,
+    dailyWorkHours: 4,
+    workingDaysPerWeek: 6,
+    shiftPattern: 'fixed_morning',
+    shiftRotationType: 'fixed',
+    requiresVerifiedShiftRotation: true,
+    hourlyRate: 185000,
+    baseMonthlySalary: INITIAL_LAWS[1405].minMonthlyWage,
+    seniorityMonthlySalary: 0,
+    housingOverride: 0,
+    groceryOverride: 0,
+    marriageOverride: 0,
+    specialConditions: 'پرداخت بر مبنای ساعات حضور واقعی و تأییدشده ضربدر نرخ ساعتی قرارداد.',
+    contractBodyText: generateOfficialContractBodyText({
+      title: 'قرارداد ساعتی تخصصی (محاسبه بر مبنای نرخ هر ساعت حضور)',
+      method: 'custom_employer',
+      year: 1405,
+      weeklyWorkHours: 24,
+      shiftRotationType: 'fixed',
+      baseMonthly: INITIAL_LAWS[1405].minMonthlyWage,
+      housing: 0,
+      grocery: 0,
+      marriage: 0,
+      seniority: 0,
+      validFrom: '1405/01/01',
+      validTo: '1405/12/29',
+    }),
+    description: 'الگوی قرارداد ساعتی با نرخ ساعتی ۱۸۵,۰۰۰ تومان',
+    createdAt: '1405/01/01',
+    updatedAt: '1405/01/01',
     isSeedData: true,
   },
 ];
@@ -1392,6 +1586,10 @@ const KNOWN_SEED_CONTRACT_IDS = new Set([
   'cnt-custom-manager',
   'cnt-custom-shift-prod',
   'cnt-parttime-36-shift10',
+  'cnt-parttime-30-morning',
+  'cnt-parttime-24-shift10',
+  'cnt-parttime-36-evening',
+  'cnt-hourly-specialist',
 ]);
 const KNOWN_SEED_EMPLOYEE_IDS = new Set([
   'emp-1023',
@@ -1416,7 +1614,7 @@ const KNOWN_SEED_SETTLEMENT_IDS = new Set(['settle-emp-1028']);
 
 export function getDefaultSnapshot(): PayrollDatabaseSnapshot {
   return {
-    version: '1.2.0',
+    version: '1.3.0',
     exportedAt: new Date().toISOString(),
     demoDataCleared: false,
     fiscalYears: INITIAL_FISCAL_YEARS.map((fy) => ({ ...fy })),
@@ -1687,10 +1885,35 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
       : defaults.contracts
     : defaults.contracts;
 
-  const contracts: EmploymentContractTemplate[] = rawContracts.map((c) => ({
-    ...c,
-    isSeedData: typeof c.isSeedData === 'boolean' ? c.isSeedData : KNOWN_SEED_CONTRACT_IDS.has(c.id),
-  }));
+  const contracts: EmploymentContractTemplate[] = rawContracts.map((c) => {
+    const workingDaysPerWeek = c.workingDaysPerWeek && c.workingDaysPerWeek > 0 ? c.workingDaysPerWeek : 6;
+    const weekly = c.weeklyWorkHours || 44;
+    const inferredDaily =
+      c.dailyWorkHours && c.dailyWorkHours > 0
+        ? c.dailyWorkHours
+        : weekly >= 44 && workingDaysPerWeek === 6
+        ? 7.3333
+        : Number((weekly / workingDaysPerWeek).toFixed(2));
+    const inferredShiftPattern =
+      c.shiftPattern ||
+      (c.shiftRotationType === 'morning_evening'
+        ? 'rotating_morning_evening'
+        : c.shiftRotationType === 'three_shifts'
+        ? 'rotating_three_shifts'
+        : c.shiftRotationType === 'night_combo'
+        ? 'rotating_morning_night'
+        : 'fixed_morning');
+    return {
+      ...c,
+      payBasis: c.payBasis || (c.contractType === 'hourly' ? 'hourly' : 'monthly'),
+      workingDaysPerWeek,
+      dailyWorkHours: inferredDaily,
+      shiftPattern: inferredShiftPattern,
+      requiresVerifiedShiftRotation:
+        typeof c.requiresVerifiedShiftRotation === 'boolean' ? c.requiresVerifiedShiftRotation : true,
+      isSeedData: typeof c.isSeedData === 'boolean' ? c.isSeedData : KNOWN_SEED_CONTRACT_IDS.has(c.id),
+    };
+  });
 
   // مهاجرت تنظیمات آیتم‌های حقوق و مزایا جهت پشتیبانی از دو ضریب مستقل، دسته‌بندی و اقلام قانونی
   const rawConfigs =
@@ -1831,7 +2054,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
   }));
 
   return {
-    version: '1.2.0',
+    version: '1.3.0',
     exportedAt: raw.exportedAt || new Date().toISOString(),
     demoDataCleared: isCleared,
     fiscalYears,
@@ -1851,6 +2074,8 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
   };
 }
 
+const LOCAL_STORAGE_FALLBACK_KEY = 'parsian_payroll_snapshot_fallback_v1';
+
 function openIndexedDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof window === 'undefined' || !window.indexedDB) {
@@ -1858,18 +2083,43 @@ function openIndexedDB(): Promise<IDBDatabase> {
       return;
     }
 
-    const request = window.indexedDB.open(DB_NAME, DB_VERSION);
+    try {
+      const request = window.indexedDB.open(DB_NAME, DB_VERSION);
 
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME);
-      }
-    };
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(STORE_NAME)) {
+          db.createObjectStore(STORE_NAME);
+        }
+      };
 
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+      request.onblocked = () => reject(new Error('IndexedDB blocked'));
+    } catch (err) {
+      reject(err);
+    }
   });
+}
+
+function loadFromLocalStorageFallback(): PayrollDatabaseSnapshot | null {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(LOCAL_STORAGE_FALLBACK_KEY);
+    if (!raw) return null;
+    return migrateDatabaseSnapshot(JSON.parse(raw) as Partial<PayrollDatabaseSnapshot>);
+  } catch {
+    return null;
+  }
+}
+
+function saveToLocalStorageFallback(snapshot: PayrollDatabaseSnapshot): void {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.setItem(LOCAL_STORAGE_FALLBACK_KEY, JSON.stringify(snapshot));
+  } catch {
+    // Ignore storage quota or security restrictions in restricted file:// contexts
+  }
 }
 
 export async function loadDatabaseFromIndexedDB(): Promise<PayrollDatabaseSnapshot> {
@@ -1885,6 +2135,12 @@ export async function loadDatabaseFromIndexedDB(): Promise<PayrollDatabaseSnapsh
           const migrated = migrateDatabaseSnapshot(req.result as Partial<PayrollDatabaseSnapshot>);
           resolve(migrated);
         } else {
+          const fallback = loadFromLocalStorageFallback();
+          if (fallback) {
+            saveDatabaseToIndexedDB(fallback).catch(() => {});
+            resolve(fallback);
+            return;
+          }
           const def = getDefaultSnapshot();
           saveDatabaseToIndexedDB(def).catch(() => {});
           resolve(def);
@@ -1893,22 +2149,27 @@ export async function loadDatabaseFromIndexedDB(): Promise<PayrollDatabaseSnapsh
       req.onerror = () => reject(req.error);
     });
   } catch {
-    return getDefaultSnapshot();
+    return loadFromLocalStorageFallback() || getDefaultSnapshot();
   }
 }
 
 export async function saveDatabaseToIndexedDB(snapshot: PayrollDatabaseSnapshot): Promise<void> {
+  const updated: PayrollDatabaseSnapshot = {
+    ...snapshot,
+    version: '1.3.0',
+    exportedAt: new Date().toISOString(),
+  };
+  saveToLocalStorageFallback(updated);
   try {
     const db = await openIndexedDB();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      const updated = { ...snapshot, version: '1.2.0', exportedAt: new Date().toISOString() };
       const req = store.put(updated, SNAPSHOT_KEY);
       req.onsuccess = () => resolve();
       req.onerror = () => reject(req.error);
     });
-  } catch (err) {
-    console.error('Error saving to IndexedDB:', err);
+  } catch {
+    // Already persisted via localStorage fallback when IndexedDB is unavailable
   }
 }

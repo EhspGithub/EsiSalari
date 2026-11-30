@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import vm from 'vm';
 import { execSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import esbuild from 'esbuild';
@@ -9,33 +10,42 @@ const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
 const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-const version = pkg.version || '1.1.0';
+const version = pkg.version || '1.3.0';
 
-console.log(`Building standalone offline HTML for v${version}...`);
+console.log(`Building self-contained offline standalone HTML for v${version}...`);
 
-// 1. Build standard production bundle with relative base path
-execSync('npx vite build --base=./', { cwd: rootDir, stdio: 'inherit' });
+// 1. Build single-chunk production bundle (inlineDynamicImports: true, cssCodeSplit: false)
+execSync('npx vite build --base=./', {
+  cwd: rootDir,
+  stdio: 'inherit',
+  env: {
+    ...process.env,
+    STANDALONE_SINGLEFILE: 'true',
+  },
+});
 
 const distDir = path.join(rootDir, 'dist');
 const indexHtmlPath = path.join(distDir, 'index.html');
 let html = fs.readFileSync(indexHtmlPath, 'utf8');
 
-// 2. Inline all local CSS stylesheets referenced in dist/index.html
-html = html.replace(
-  /<link\s+[^>]*rel=["']stylesheet["'][^>]*href=["']([^"']+)["'][^>]*>/gi,
-  (match, href) => {
-    if (/^https?:\/\//i.test(href)) {
-      return match;
-    }
-    const cleanRel = href.replace(/^\.\//, '').replace(/^\//, '');
-    const cssPath = path.join(distDir, cleanRel);
-    if (!fs.existsSync(cssPath)) return match;
-    const cssContent = fs.readFileSync(cssPath, 'utf8');
-    return `<style data-inlined-href="${cleanRel}">\n${cssContent}\n</style>`;
-  }
-);
+// 2. Remove external modulepreload hints (all code will be inlined)
+html = html.replace(/<link\s+[^>]*rel=["']modulepreload["'][^>]*>\s*/gi, '');
 
-// 3. Inline all local JS bundles and convert ES module bundle to IIFE for 100% file:// offline compatibility
+// 3. Inline all local CSS stylesheets referenced in dist/index.html (any attribute order)
+html = html.replace(/<link\b[^>]*>/gi, (tag) => {
+  if (!/rel=["']stylesheet["']/i.test(tag)) return tag;
+  const hrefMatch = tag.match(/href=["']([^"']+)["']/i);
+  if (!hrefMatch) return tag;
+  const href = hrefMatch[1];
+  if (/^https?:\/\//i.test(href)) return tag;
+  const cleanRel = href.replace(/^\.\//, '').replace(/^\//, '');
+  const cssPath = path.join(distDir, cleanRel);
+  if (!fs.existsSync(cssPath)) return tag;
+  const cssContent = fs.readFileSync(cssPath, 'utf8').replace(/<\/style>/gi, '<\\/style>');
+  return `<style data-inlined-css="${path.basename(cleanRel)}">\n${cssContent}\n</style>`;
+});
+
+// 4. Inline all local JS bundles, bundling into a single file://-safe IIFE with defined import.meta
 const inlinedScripts = [];
 html = html.replace(
   /<script\s+[^>]*src=["']([^"']+)["'][^>]*>\s*<\/script>/gi,
@@ -47,7 +57,6 @@ html = html.replace(
     const jsPath = path.join(distDir, cleanRel);
     if (!fs.existsSync(jsPath)) return match;
 
-    // Bundle into IIFE with esbuild so opening via file:// works without CORS or module issues
     const transformed = esbuild.buildSync({
       entryPoints: [jsPath],
       bundle: true,
@@ -55,30 +64,70 @@ html = html.replace(
       minify: true,
       write: false,
       target: ['es2020'],
+      define: {
+        'import.meta.resolve': 'undefined',
+        'import.meta.url': '"file:///index.html"',
+        'import.meta.env': JSON.stringify({
+          MODE: 'production',
+          PROD: true,
+          DEV: false,
+          BASE_URL: './',
+          SSR: false,
+        }),
+      },
     });
 
-    const jsCode = transformed.outputFiles[0].text.replace(/<\/script>/gi, '<\\/script>');
+    const jsCode = transformed.outputFiles[0].text
+      .replace(/<\/script>/gi, '<\\/script>')
+      .replace(/<!--/g, '<\\!--');
     inlinedScripts.push(jsCode);
     return '';
   }
 );
 
-// Inject inlined IIFE scripts right before </body> so #root is guaranteed in DOM
+if (inlinedScripts.length === 0) {
+  throw new Error('No local JS bundle found in dist/index.html to inline!');
+}
+
+// 5. Verify every inlined script parses cleanly with zero syntax errors BEFORE writing HTML
+for (let i = 0; i < inlinedScripts.length; i++) {
+  try {
+    new vm.Script(inlinedScripts[i], { filename: `standalone-chunk-${i}.js` });
+  } catch (err) {
+    throw new Error(`Inlined script #${i} failed JavaScript syntax verification: ${err.message}`);
+  }
+}
+
+// 6. CRITICAL: Use function replacer () => ... so $&, $', $` inside minified JS are NEVER corrupted!
 const combinedScriptsTag = inlinedScripts
   .map((code) => `<script>\n${code}\n</script>`)
   .join('\n');
 
-html = html.replace('</body>', `${combinedScriptsTag}\n</body>`);
+html = html.replace('</body>', () => `${combinedScriptsTag}\n</body>`);
 
-// 4. Write output into release-builds/
+// 7. Self-containment audit: ensure NO external ./assets/ links remain
+const leftoverAssetRefs = html.match(/\b(?:src|href)=["']\.?\/?assets\/[^"']+["']/gi);
+if (leftoverAssetRefs && leftoverAssetRefs.length > 0) {
+  throw new Error(`Standalone HTML still contains external asset references: ${leftoverAssetRefs.join(', ')}`);
+}
+
+// 8. Re-extract inline <script> from final written HTML and verify syntax end-to-end
 const outDir = path.join(rootDir, 'release-builds');
 fs.mkdirSync(outDir, { recursive: true });
 const outFileName = `ParsianPayroll-Standalone-v${version}.html`;
 const outFilePath = path.join(outDir, outFileName);
 fs.writeFileSync(outFilePath, html, 'utf8');
 
+const writtenHtml = fs.readFileSync(outFilePath, 'utf8');
+const scriptMatch = writtenHtml.match(/<script>([\s\S]*?)<\/script>/);
+if (!scriptMatch || !scriptMatch[1]) {
+  throw new Error('Final written standalone HTML does not contain an inline <script> block!');
+}
+new vm.Script(scriptMatch[1], { filename: outFileName });
+
 const sizeBytes = fs.statSync(outFilePath).size;
 const sizeKB = (sizeBytes / 1024).toFixed(1);
+console.log(`STANDALONE_HTML_SYNTAX_VERIFIED=OK`);
 console.log(`STANDALONE_HTML_READY=${outFileName}`);
 console.log(`STANDALONE_HTML_PATH=${outFilePath}`);
 console.log(`STANDALONE_HTML_BYTES=${sizeBytes}`);
