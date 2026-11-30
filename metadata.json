@@ -1,0 +1,6 @@
+{
+  "name": "سامانه جامع حقوق و دستمزد پارسیان",
+  "description": "نرم‌افزار تجاری مدیریت پرسنل، ثبت کارکرد، محاسبه حقوق و دستمزد، بیمه، مالیات، سنوات و صدور فیش حقوقی مطابق قانون کار ایران با قابلیت خروجی ویندوز، اندروید و iOS",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

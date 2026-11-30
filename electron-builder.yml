@@ -1,0 +1,28 @@
+appId: ir.parsian.payroll.desktop
+productName: ParsianPayroll
+copyright: Copyright © 2026 Parsian Tech Development Co.
+directories:
+  output: release-builds
+  buildResources: public
+files:
+  - dist/**/*
+  - electron/**/*
+  - schema.sql
+  - package.json
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: ParsianPayroll-Setup-v${version}.exe
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: سامانه جامع حقوق و دستمزد پارسیان
+mac:
+  target:
+    - dmg
+    - zip
+  artifactName: ParsianPayroll-macOS-v${version}.${ext}
