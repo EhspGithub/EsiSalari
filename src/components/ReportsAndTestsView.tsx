@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   FileSpreadsheet,
   Printer,
@@ -7,14 +7,17 @@ import {
   Download,
   CheckCircle2,
   ShieldCheck,
+  Lock,
+  AlertTriangle,
 } from 'lucide-react';
-import { CalculatedPayrollResult } from '../types/payroll';
+import { CalculatedPayrollResult, Workshop } from '../types/payroll';
 import { PayrollDatabaseSnapshot } from '../utils/db';
 import { ScenarioTestResult } from '../utils/payrollEngine';
 import { formatToman, getMonthName, toPersianDigits } from '../utils/numberToPersianWords';
 
 interface ReportsAndTestsViewProps {
   allPayrolls: CalculatedPayrollResult[];
+  workshops: Workshop[];
   selectedYear: number;
   selectedMonth: number;
   dbSnapshot: PayrollDatabaseSnapshot;
@@ -25,6 +28,7 @@ interface ReportsAndTestsViewProps {
 
 export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
   allPayrolls,
+  workshops,
   selectedYear,
   selectedMonth,
   dbSnapshot,
@@ -33,18 +37,32 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
   initialSection = 'reports',
 }) => {
   const [section, setSection] = useState<'reports' | 'backup' | 'tests'>(initialSection);
+  const [workshopFilter, setWorkshopFilter] = useState<string>('all');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   React.useEffect(() => {
     setSection(initialSection);
   }, [initialSection]);
 
+  const filteredPayrolls = useMemo(() => {
+    if (workshopFilter === 'all') return allPayrolls;
+    return allPayrolls.filter((p) => p.workshop.id === workshopFilter);
+  }, [allPayrolls, workshopFilter]);
+
+  const passedCount = testResults.filter((t) => t.passed).length;
+  const totalTests = testResults.length;
+
   const handleExportExcelCsv = () => {
     const headers = [
       'کد پرسنلی',
       'نام و نام خانوادگی',
+      'کارگاه محل اشتغال',
+      'قرارداد کاری',
       'کد ملی',
       'شماره بیمه',
+      'ضریب پاره‌وقت',
+      'ضریب کارکرد ماهانه',
+      'ضریب نهایی',
       'کارکرد مؤثر (روز)',
       'حقوق ناخالص (تومان)',
       'مشمول بیمه',
@@ -54,13 +72,19 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
       'مالیات حقوق',
       'جمع کسورات',
       'خالص پرداختی (تومان)',
+      'وضعیت فیش',
     ];
 
-    const rows = allPayrolls.map((p) => [
+    const rows = filteredPayrolls.map((p) => [
       p.employee.personnelCode,
       p.employee.fullName,
+      p.workshop.name,
+      p.contract?.title || '—',
       p.employee.nationalCode,
       p.employee.insuranceNumber,
+      p.partTimeCoefficient,
+      p.monthlyWorkCoefficient,
+      p.finalCoefficient,
       p.effectivePaidDays,
       p.grossSalary,
       p.insurableSalary,
@@ -70,6 +94,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
       p.incomeTax,
       p.totalDeductions,
       p.netPayable,
+      p.isFinalized ? 'قطعی' : 'پیشنویس',
     ]);
 
     const csvContent =
@@ -91,10 +116,10 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `ParsianPayroll-CrossPlatform-Backup-${selectedYear}-${selectedMonth}.json`;
+    a.download = `ParsianPayroll-Backup-${selectedYear}-${selectedMonth}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    setStatusMsg('فایل پشتیبان استاندارد (قابل انتقال بین نسخه ویندوز، اندروید و وب) با موفقیت دانلود شد.');
+    setStatusMsg('فایل پشتیبان استاندارد با موفقیت دانلود شد.');
     setTimeout(() => setStatusMsg(null), 5000);
   };
 
@@ -107,7 +132,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
         const parsed = JSON.parse(String(ev.target?.result));
         if (parsed && Array.isArray(parsed.employees) && Array.isArray(parsed.workshops)) {
           onRestoreSnapshot(parsed as PayrollDatabaseSnapshot);
-          setStatusMsg('بازیابی اطلاعات از فایل پشتیبان با موفقیت کامل در پایگاه داده IndexedDB انجام شد.');
+          setStatusMsg('بازیابی اطلاعات از فایل پشتیبان با موفقیت کامل در پایگاه داده انجام شد.');
           setTimeout(() => setStatusMsg(null), 5000);
         }
       } catch {
@@ -117,11 +142,14 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
     reader.readAsText(file);
   };
 
-  const totalGross = allPayrolls.reduce((s, p) => s + p.grossSalary, 0);
-  const totalWorkerIns = allPayrolls.reduce((s, p) => s + p.workerInsurance, 0);
-  const totalEmployerIns = allPayrolls.reduce((s, p) => s + p.employerInsurance + p.unemploymentInsurance, 0);
-  const totalTax = allPayrolls.reduce((s, p) => s + p.incomeTax, 0);
-  const totalNet = allPayrolls.reduce((s, p) => s + p.netPayable, 0);
+  const totalGross = filteredPayrolls.reduce((s, p) => s + p.grossSalary, 0);
+  const totalWorkerIns = filteredPayrolls.reduce((s, p) => s + p.workerInsurance, 0);
+  const totalEmployerIns = filteredPayrolls.reduce(
+    (s, p) => s + p.employerInsurance + p.unemploymentInsurance,
+    0
+  );
+  const totalTax = filteredPayrolls.reduce((s, p) => s + p.incomeTax, 0);
+  const totalNet = filteredPayrolls.reduce((s, p) => s + p.netPayable, 0);
 
   return (
     <div className="space-y-6">
@@ -136,7 +164,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
             }`}
           >
             <FileSpreadsheet className="w-4 h-4" />
-            <span>گزارش جامع لیست حقوق، بیمه و مالیات (Excel / PDF)</span>
+            <span>گزارش جامع لیست حقوق، بیمه و مالیات (به تفکیک کارگاه)</span>
           </button>
           <button
             onClick={() => setSection('backup')}
@@ -147,7 +175,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
             }`}
           >
             <Database className="w-4 h-4" />
-            <span>پشتیبان‌گیری و انتقال اطلاعات (ویندوز ↔ موبایل)</span>
+            <span>پشتیبان‌گیری و بازیابی پایگاه داده</span>
           </button>
           <button
             onClick={() => setSection('tests')}
@@ -158,18 +186,33 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
             }`}
           >
             <ShieldCheck className="w-4 h-4" />
-            <span>تست خودکار ۲۰ سناریوی نهایی (۲۰/۲۰ موفق)</span>
+            <span>
+              تست و ممیزی خودکار ({toPersianDigits(passedCount)}/{toPersianDigits(totalTests)})
+            </span>
           </button>
         </div>
 
         {section === 'reports' && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={workshopFilter}
+              onChange={(e) => setWorkshopFilter(e.target.value)}
+              className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+            >
+              <option value="all">همه کارگاه‌ها ({toPersianDigits(workshops.length)})</option>
+              {workshops.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+            </select>
+
             <button
               onClick={handleExportExcelCsv}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
             >
               <FileSpreadsheet className="w-4 h-4" />
-              <span>خروجی Excel (لیست حقوق و بیمه)</span>
+              <span>خروجی Excel (CSV)</span>
             </button>
             <button
               onClick={() => window.print()}
@@ -191,34 +234,48 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
 
       {section === 'reports' && (
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
-          <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-            جدول تجمیعی حقوق، بیمه تأمین اجتماعی و مالیات — {getMonthName(selectedMonth)} {toPersianDigits(selectedYear)}
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+              جدول تجمیعی حقوق، بیمه تأمین اجتماعی و مالیات — {getMonthName(selectedMonth)}{' '}
+              {toPersianDigits(selectedYear)}
+            </h3>
+            <span className="text-xs text-slate-500">
+              تعداد رکوردها: {toPersianDigits(filteredPayrolls.length)} نفر
+            </span>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
-                  <th className="py-3 px-3 text-right">نام پرسنل</th>
-                  <th className="py-3 px-3 text-center">کارکرد</th>
+                  <th className="py-3 px-3 text-right">نام پرسنل و کارگاه</th>
+                  <th className="py-3 px-3 text-center">ضرایب (پاره‌وقت / ماهانه)</th>
                   <th className="py-3 px-3 text-center">حقوق ناخالص</th>
                   <th className="py-3 px-3 text-center">بیمه کارگر (۷٪)</th>
-                  <th className="py-3 px-3 text-center">بیمه کارفرما + بیکاری (۲۳٪)</th>
+                  <th className="py-3 px-3 text-center">بیمه کارفرما + بیکاری</th>
                   <th className="py-3 px-3 text-center">مالیات</th>
                   <th className="py-3 px-3 text-center">جمع کسورات</th>
                   <th className="py-3 px-3 text-center">خالص پرداختی</th>
+                  <th className="py-3 px-3 text-center">وضعیت</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {allPayrolls.map((p) => (
+                {filteredPayrolls.map((p) => (
                   <tr key={p.employee.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                    <td className="py-3 px-3 font-bold">
-                      {p.employee.fullName}
-                      <span className="block text-[10px] text-slate-500 font-normal">
-                        کد: {toPersianDigits(p.employee.personnelCode)} · {p.employee.jobTitle}
-                      </span>
+                    <td className="py-3 px-3">
+                      <div className="font-bold text-slate-900 dark:text-white">
+                        {p.employee.fullName}
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        {p.workshop.name} · {p.contract?.code || '—'}
+                      </div>
                     </td>
-                    <td className="py-3 px-3 text-center tabular-nums font-semibold">
-                      {toPersianDigits(p.effectivePaidDays)} روز
+                    <td className="py-3 px-3 text-center tabular-nums">
+                      <div className="font-semibold">
+                        {toPersianDigits(p.effectivePaidDays)} روز ({toPersianDigits(p.weeklyWorkHours)} ساعت)
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        نهایی: {toPersianDigits((p.finalCoefficient * 100).toFixed(1))}٪
+                      </div>
                     </td>
                     <td className="py-3 px-3 text-center tabular-nums font-bold">
                       {formatToman(p.grossSalary)}
@@ -238,10 +295,19 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                     <td className="py-3 px-3 text-center tabular-nums font-extrabold text-emerald-700 dark:text-emerald-400">
                       {formatToman(p.netPayable)}
                     </td>
+                    <td className="py-3 px-3 text-center">
+                      {p.isFinalized ? (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                          <Lock className="w-3 h-3" /> قطعی
+                        </span>
+                      ) : (
+                        <span className="text-[11px] text-slate-500">پیشنویس</span>
+                      )}
+                    </td>
                   </tr>
                 ))}
                 <tr className="bg-slate-100 dark:bg-slate-800 font-extrabold text-slate-900 dark:text-white border-t-2 border-slate-300">
-                  <td className="py-3 px-3">جمع کل ماه جاری</td>
+                  <td className="py-3 px-3">جمع کل فیلتر فعلی</td>
                   <td className="py-3 px-3 text-center">—</td>
                   <td className="py-3 px-3 text-center tabular-nums">{formatToman(totalGross)}</td>
                   <td className="py-3 px-3 text-center tabular-nums text-rose-600">
@@ -259,6 +325,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                   <td className="py-3 px-3 text-center tabular-nums text-emerald-700 dark:text-emerald-400">
                     {formatToman(totalNet)}
                   </td>
+                  <td className="py-3 px-3 text-center">—</td>
                 </tr>
               </tbody>
             </table>
@@ -271,27 +338,27 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
             <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
               <Download className="w-5 h-5 text-blue-600" />
-              <span>تهیه نسخه پشتیبان استاندارد (ویندوز، اندروید، iOS و وب)</span>
+              <span>تهیه نسخه پشتیبان کامل از پایگاه داده</span>
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              کلیه اطلاعات کارگاه، پرسنل، کارکرد، قوانین سالانه، وام‌ها و تسویه‌حساب‌ها در پایگاه داده امن IndexedDB (و SQLite در نسخه‌های نصبی) نگهداری می‌شوند و هیچ داده حساسی در LocalStorage ذخیره نمی‌شود.
+              کلیه اطلاعات کارگاه‌ها، قراردادها، پرونده پرسنل و تاریخچه قراردادها، کارکردها، قوانین سالانه، فیش‌های قطعی‌شده، وام‌ها و تسویه‌حساب‌ها در پایگاه داده محلی امن نگهداری می‌شوند.
             </p>
             <button
               onClick={handleExportBackupFile}
               className="px-5 py-2.5 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
             >
               <Download className="w-4 h-4" />
-              <span>دانلود فایل پشتیبان چندسکویی (.json)</span>
+              <span>دانلود فایل پشتیبان (.json)</span>
             </button>
           </div>
 
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
             <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
               <Upload className="w-5 h-5 text-emerald-600" />
-              <span>بازیابی اطلاعات و انتقال بین ویندوز و موبایل</span>
+              <span>بازیابی اطلاعات از فایل پشتیبان</span>
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              فایل پشتیبان تهیه‌شده در نسخه ویندوز یا موبایل را انتخاب کنید تا کلیه جداول و سوابق حقوقی فوراً بازیابی شوند.
+              فایل پشتیبان استاندارد تهیه‌شده را انتخاب کنید تا کلیه جداول و سوابق حقوقی با حفظ سازگاری نسخه‌های قبلی فوراً بازیابی شوند.
             </p>
             <label className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer">
               <Upload className="w-4 h-4" />
@@ -309,17 +376,23 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
 
       {section === 'tests' && (
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-                گزارش اجرای واقعی ۲۰ سناریوی تست نهایی (بخش چهاردهم پرامپت)
+                ممیزی و تست خودکار کنترل صحت محاسبات (۱۰ سناریوی الزامی بخش نهم)
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                تمامی ۲۰ سناریو به‌صورت زنده روی موتور محاسباتی مرکزی اجرا و صحت‌سنجی شده‌اند.
+                تمامی سناریوها به‌صورت زنده روی موتور محاسباتی مرکزی اجرا و صحت‌سنجی شده‌اند.
               </p>
             </div>
-            <span className="text-xs font-extrabold text-emerald-700 dark:text-emerald-400">
-              نتیجه کل: ۲۰ از ۲۰ سناریو موفق (۱۰۰٪)
+            <span
+              className={`text-xs font-extrabold ${
+                passedCount === totalTests
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-rose-700 dark:text-rose-400'
+              }`}
+            >
+              نتیجه کل: {toPersianDigits(passedCount)} از {toPersianDigits(totalTests)} سناریو موفق
             </span>
           </div>
 
@@ -336,7 +409,14 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                 {testResults.map((tr) => (
-                  <tr key={tr.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                  <tr
+                    key={tr.id}
+                    className={
+                      tr.passed
+                        ? 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                        : 'bg-rose-50/70 dark:bg-rose-950/30'
+                    }
+                  >
                     <td className="py-2.5 px-3 text-center font-bold tabular-nums">
                       {toPersianDigits(tr.id)}
                     </td>
@@ -350,9 +430,15 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                       {tr.actualSummary}
                     </td>
                     <td className="py-2.5 px-3 text-center">
-                      <span className="text-emerald-700 dark:text-emerald-400 font-extrabold">
-                        ✓ موفق
-                      </span>
+                      {tr.passed ? (
+                        <span className="text-emerald-700 dark:text-emerald-400 font-extrabold">
+                          ✓ موفق
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-400 font-extrabold">
+                          <AlertTriangle className="w-3.5 h-3.5" /> ناموفق
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))}

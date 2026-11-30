@@ -1,6 +1,7 @@
 -- ============================================================================
--- سامانه جامع حقوق و دستمزد پارسیان (Parsian Comprehensive Payroll System)
+-- سامانه جامع حقوق و دستمزد پارسیان (Parsian Comprehensive Payroll System v1.1.0)
 -- ساختار استاندارد پایگاه داده رابطه‌ای SQLite ویژه نسخه‌های نصبی ویندوز و موبایل
+-- شامل جداول قراردادها، تاریخچه قرارداد پرسنل، ضرایب مستقل و فیش‌های قطعی تغییرناپذیر
 -- ============================================================================
 
 PRAGMA foreign_keys = ON;
@@ -9,6 +10,7 @@ PRAGMA foreign_keys = ON;
 CREATE TABLE IF NOT EXISTS workshops (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
+    department_subtitle TEXT,
     employer_name TEXT NOT NULL,
     national_id TEXT NOT NULL,
     social_security_code TEXT NOT NULL,
@@ -21,10 +23,39 @@ CREATE TABLE IF NOT EXISTS workshops (
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
--- ۲. جدول پرسنل (Employees) - حذف فیزیکی پرسنل دارای سابقه ممنوع است
+-- ۲. جدول قراردادهای کاری (Employment Contract Templates)
+CREATE TABLE IF NOT EXISTS contract_templates (
+    id TEXT PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    method TEXT CHECK(method IN ('labor_law', 'custom_employer')) NOT NULL,
+    contract_type TEXT CHECK(contract_type IN ('full_time', 'part_time', 'hourly', 'daily')) NOT NULL,
+    reference_year INTEGER NOT NULL,
+    valid_from TEXT NOT NULL,
+    valid_to TEXT NOT NULL,
+    is_active INTEGER DEFAULT 1,
+    weekly_work_hours REAL DEFAULT 44.0,
+    shift_rotation_type TEXT CHECK(shift_rotation_type IN ('fixed', 'morning_evening', 'three_shifts', 'night_combo')) DEFAULT 'fixed',
+    base_monthly_salary INTEGER,
+    seniority_monthly_salary INTEGER,
+    housing_override INTEGER,
+    grocery_override INTEGER,
+    marriage_override INTEGER,
+    item_rules_json TEXT,
+    special_conditions TEXT,
+    contract_body_text TEXT NOT NULL,
+    description TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ۳. جدول پرسنل (Employees) - متصل به کارگاه و قرارداد؛ بدون فیلد مستقل حقوق پایه و پایه سنوات
 CREATE TABLE IF NOT EXISTS employees (
     id TEXT PRIMARY KEY,
     workshop_id TEXT NOT NULL,
+    current_contract_id TEXT NOT NULL,
+    contract_start_date TEXT NOT NULL,
+    contract_end_date TEXT NOT NULL,
     personnel_code TEXT NOT NULL UNIQUE,
     full_name TEXT NOT NULL,
     father_name TEXT NOT NULL,
@@ -50,17 +81,39 @@ CREATE TABLE IF NOT EXISTS employees (
     sheba_number TEXT,
     tax_exemption_status TEXT DEFAULT 'normal',
     insurance_status TEXT DEFAULT 'insured',
-    agreed_base_salary INTEGER DEFAULT 0,
     previous_years_experience INTEGER DEFAULT 0,
     last_severance_base_date TEXT,
-    accumulated_daily_severance INTEGER DEFAULT 0,
+    has_payroll_history INTEGER DEFAULT 0,
     is_active INTEGER DEFAULT 1,
     description TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (workshop_id) REFERENCES workshops(id) ON DELETE RESTRICT,
+    FOREIGN KEY (current_contract_id) REFERENCES contract_templates(id) ON DELETE RESTRICT
+);
+
+-- ۴. جدول تاریخچه تغییر قراردادهای پرسنل (Employee Contract History)
+CREATE TABLE IF NOT EXISTS employee_contract_history (
+    id TEXT PRIMARY KEY,
+    employee_id TEXT NOT NULL,
+    contract_id TEXT NOT NULL,
+    contract_title TEXT NOT NULL,
+    contract_code TEXT NOT NULL,
+    workshop_id TEXT NOT NULL,
+    workshop_name TEXT NOT NULL,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    status TEXT CHECK(status IN ('active', 'expired', 'replaced', 'terminated')) NOT NULL,
+    base_monthly_snapshot INTEGER,
+    weekly_work_hours_snapshot REAL DEFAULT 44.0,
+    shift_rotation_snapshot TEXT DEFAULT 'fixed',
+    note TEXT,
+    assigned_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE RESTRICT,
+    FOREIGN KEY (contract_id) REFERENCES contract_templates(id) ON DELETE RESTRICT,
     FOREIGN KEY (workshop_id) REFERENCES workshops(id) ON DELETE RESTRICT
 );
 
--- ۳. جدول قوانین و بخشنامه‌های سالانه (Annual Labor Laws)
+-- ۵. جدول قوانین و بخشنامه‌های سالانه (Annual Labor Laws)
 CREATE TABLE IF NOT EXISTS annual_laws (
     year INTEGER PRIMARY KEY,
     min_daily_wage INTEGER NOT NULL,
@@ -69,7 +122,7 @@ CREATE TABLE IF NOT EXISTS annual_laws (
     housing_allowance INTEGER NOT NULL,
     grocery_allowance INTEGER NOT NULL,
     marriage_allowance INTEGER NOT NULL,
-    child_allowancePerChild INTEGER NOT NULL,
+    child_allowance_per_child INTEGER NOT NULL,
     daily_severance_base INTEGER NOT NULL,
     monthly_severance_base INTEGER NOT NULL,
     overtime_rate_percent REAL DEFAULT 40.0,
@@ -89,7 +142,7 @@ CREATE TABLE IF NOT EXISTS annual_laws (
     updated_at TEXT
 );
 
--- ۴. جدول آیتم‌های حقوق و مزایا (Salary Items Configuration)
+-- ۶. جدول آیتم‌های حقوق و مزایا با کنترل مستقل دو ضریب پاره‌وقت و کارکرد ماهانه
 CREATE TABLE IF NOT EXISTS salary_item_configs (
     id TEXT PRIMARY KEY,
     code TEXT NOT NULL UNIQUE,
@@ -98,19 +151,21 @@ CREATE TABLE IF NOT EXISTS salary_item_configs (
     default_amount INTEGER DEFAULT 0,
     is_insurable INTEGER DEFAULT 1,
     is_taxable INTEGER DEFAULT 1,
-    apply_work_coefficient INTEGER DEFAULT 1,
+    apply_part_time_coefficient INTEGER DEFAULT 0,
+    apply_monthly_work_coefficient INTEGER DEFAULT 1,
     is_active INTEGER DEFAULT 1,
     is_editable INTEGER DEFAULT 1,
     legal_reference TEXT
 );
 
--- ۵. جدول ثبت کارکرد ماهانه (Monthly Attendance Records)
+-- ۷. جدول ثبت کارکرد ماهانه (Monthly Attendance Records)
 CREATE TABLE IF NOT EXISTS attendance_records (
     id TEXT PRIMARY KEY,
     employee_id TEXT NOT NULL,
     year INTEGER NOT NULL,
     month INTEGER NOT NULL,
     standard_month_days INTEGER DEFAULT 30,
+    weekly_work_hours REAL,
     actual_work_days INTEGER NOT NULL,
     actual_work_hours REAL NOT NULL,
     overtime_hours REAL DEFAULT 0,
@@ -136,7 +191,7 @@ CREATE TABLE IF NOT EXISTS attendance_records (
     FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE RESTRICT
 );
 
--- ۶. جدول وام‌ها و مساعده‌ها (Loans & Installments)
+-- ۸. جدول وام‌ها و مساعده‌ها (Loans & Installments)
 CREATE TABLE IF NOT EXISTS employee_loans (
     id TEXT PRIMARY KEY,
     employee_id TEXT NOT NULL,
@@ -152,15 +207,20 @@ CREATE TABLE IF NOT EXISTS employee_loans (
     FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE RESTRICT
 );
 
--- ۷. جدول فیش‌های حقوقی صادر شده (Issued Payslips)
+-- ۹. جدول فیش‌های حقوقی قطعی و تغییرناپذیر (Finalized Immutable Payslips)
 CREATE TABLE IF NOT EXISTS payslips (
     id TEXT PRIMARY KEY,
     payslip_number TEXT NOT NULL UNIQUE,
     employee_id TEXT NOT NULL,
     workshop_id TEXT NOT NULL,
+    contract_id TEXT,
     year INTEGER NOT NULL,
     month INTEGER NOT NULL,
     issue_date TEXT NOT NULL,
+    weekly_work_hours REAL DEFAULT 44.0,
+    part_time_coefficient REAL DEFAULT 1.0,
+    monthly_work_coefficient REAL DEFAULT 1.0,
+    final_coefficient REAL DEFAULT 1.0,
     gross_salary INTEGER NOT NULL,
     insurable_amount INTEGER NOT NULL,
     taxable_amount INTEGER NOT NULL,
@@ -173,11 +233,15 @@ CREATE TABLE IF NOT EXISTS payslips (
     net_in_words TEXT NOT NULL,
     items_json TEXT NOT NULL,
     deductions_json TEXT NOT NULL,
+    snapshot_json TEXT NOT NULL,
     is_finalized INTEGER DEFAULT 1,
-    FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE RESTRICT
+    finalized_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(employee_id, year, month),
+    FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE RESTRICT,
+    FOREIGN KEY (workshop_id) REFERENCES workshops(id) ON DELETE RESTRICT
 );
 
--- ۸. جدول تسویه‌حساب و سنوات پایان کار (End of Service Settlements - Article 24)
+-- ۱۰. جدول تسویه‌حساب و سنوات پایان کار (End of Service Settlements - Article 24)
 CREATE TABLE IF NOT EXISTS settlements (
     id TEXT PRIMARY KEY,
     employee_id TEXT NOT NULL,

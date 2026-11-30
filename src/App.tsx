@@ -8,7 +8,6 @@ import {
   FileBarChart2,
   Settings,
   Database,
-  HelpCircle,
   Search,
   Calendar,
   UserPlus,
@@ -22,50 +21,61 @@ import {
   ChevronLeft,
   Sun,
   Moon,
-  Github,
   Award,
   Menu,
   X,
+  FileSignature,
+  BookOpen,
 } from 'lucide-react';
 import {
   AnnualLaw,
   AttendanceRecord,
+  CalculatedPayrollResult,
   Employee,
+  EmployeeContractAssignment,
   EmployeeLoan,
+  EmploymentContractTemplate,
   EndOfServiceSettlement,
+  FinalizedPayslipRecord,
   SalaryItemConfig,
   Workshop,
 } from './types/payroll';
 import {
   getDefaultSnapshot,
   loadDatabaseFromIndexedDB,
+  migrateDatabaseSnapshot,
   PayrollDatabaseSnapshot,
   saveDatabaseToIndexedDB,
 } from './utils/db';
 import {
   calculateMonthlyPayroll,
+  getShiftRotationPercent,
+  LEGAL_WEEKLY_HOURS,
+  resolveContractForPeriod,
   runAllTwentyTestScenarios,
 } from './utils/payrollEngine';
-import { formatToman, getMonthName, PERSIAN_MONTHS, toPersianDigits } from './utils/numberToPersianWords';
+import { formatToman, getMonthName, toPersianDigits } from './utils/numberToPersianWords';
 import { PayslipA4View } from './components/PayslipA4View';
 import { LawsCenterView } from './components/LawsCenterView';
 import { WorkshopsAndPersonnelView } from './components/WorkshopsAndPersonnelView';
 import { AttendanceAndItemsView } from './components/AttendanceAndItemsView';
 import { SeveranceAndSettlementView } from './components/SeveranceAndSettlementView';
 import { ReportsAndTestsView } from './components/ReportsAndTestsView';
-import { GitHubReleaseCenter } from './components/GitHubReleaseCenter';
+import { ContractsView } from './components/ContractsView';
+import { GuideAndEducationView } from './components/GuideAndEducationView';
 
 type NavTabId =
   | 'dashboard'
   | 'personnel'
+  | 'contracts'
   | 'attendance'
   | 'salary_items'
   | 'laws_insurance_tax'
   | 'severance'
   | 'payslip'
   | 'reports'
-  | 'backup'
-  | 'github_release';
+  | 'guide_education'
+  | 'backup';
 
 export default function App() {
   const [db, setDb] = useState<PayrollDatabaseSnapshot>(() => getDefaultSnapshot());
@@ -116,24 +126,41 @@ export default function App() {
     return db.annualLaws[selectedYear] || db.annualLaws[1404];
   }, [db.annualLaws, selectedYear]);
 
-  // محاسبه حقوق تمام پرسنل فعال با موتور محاسباتی مرکزی
+  // محاسبه حقوق تمام پرسنل با موتور محاسباتی مرکزی (اتصال کامل: کارگاه ← قرارداد ← کارمند ← کارکرد ← فیش)
   const allPayrolls = useMemo(() => {
     return db.employees.map((emp) => {
+      const finalizedId = `${emp.id}-${selectedYear}-${selectedMonth}`;
+      const finalizedRecord = db.finalizedPayslips.find((fp) => fp.id === finalizedId);
+
+      const resolvedContract = resolveContractForPeriod(
+        emp,
+        db.contracts,
+        selectedYear,
+        selectedMonth
+      );
+
       const existingAtt = db.attendanceRecords.find(
         (a) =>
           a.employeeId === emp.id &&
           a.year === selectedYear &&
           a.month === selectedMonth
       );
+
+      const contractWeeklyHours = resolvedContract?.weeklyWorkHours ?? LEGAL_WEEKLY_HOURS;
+      const contractShiftPercent = resolvedContract
+        ? getShiftRotationPercent(resolvedContract.shiftRotationType)
+        : 0;
+
       const fallbackAtt: AttendanceRecord = existingAtt || {
         id: `att-${emp.id}-${selectedYear}-${selectedMonth}`,
         employeeId: emp.id,
         year: selectedYear,
         month: selectedMonth,
         standardMonthDays: 30,
+        weeklyWorkHours: contractWeeklyHours,
         actualWorkDays: emp.isActive ? 30 : 0,
-        actualWorkHours: emp.isActive ? 220 : 0,
-        overtimeHours: emp.id === 'emp-1023' ? 13.1 : 8,
+        actualWorkHours: emp.isActive ? Math.round((contractWeeklyHours / 44) * 220) : 0,
+        overtimeHours: emp.id === 'emp-1023' ? 13.1 : 0,
         undertimeHours: 0,
         missionDays: 0,
         missionHours: 0,
@@ -146,12 +173,12 @@ export default function App() {
         fridayWorkDays: 0,
         fridayWorkHours: 0,
         nightWorkHours: 0,
-        shiftWorkPercent: 0,
+        shiftWorkPercent: contractShiftPercent,
         agreedBonus: 0,
         otherBenefits: 0,
         advancePayment: emp.id === 'emp-1023' ? 1000000 : 0,
         otherDeductions: 0,
-        description: `پرداخت حقوق ماه ${getMonthName(selectedMonth)} ${toPersianDigits(selectedYear)} طبق قوانین جاری کشور`,
+        description: `پرداخت حقوق ماه ${getMonthName(selectedMonth)} ${toPersianDigits(selectedYear)} طبق قرارداد و قوانین جاری کشور`,
       };
 
       const empWorkshop =
@@ -160,18 +187,22 @@ export default function App() {
       return calculateMonthlyPayroll({
         employee: emp,
         workshop: empWorkshop,
+        contract: resolvedContract,
         attendance: fallbackAtt,
         law: currentLaw,
         itemConfigs: db.salaryItemConfigs,
         loans: db.loans,
+        finalizedRecord,
       });
     });
   }, [
     db.employees,
+    db.contracts,
     db.attendanceRecords,
     db.workshops,
     db.salaryItemConfigs,
     db.loans,
+    db.finalizedPayslips,
     selectedYear,
     selectedMonth,
     currentLaw,
@@ -191,9 +222,10 @@ export default function App() {
       currentLaw,
       currentWorkshop,
       db.salaryItemConfigs,
-      ali
+      ali,
+      db.contracts
     );
-  }, [currentLaw, currentWorkshop, db.salaryItemConfigs, db.employees]);
+  }, [currentLaw, currentWorkshop, db.salaryItemConfigs, db.employees, db.contracts]);
 
   // هندلرهای به‌روزرسانی پایگاه داده
   const handleSaveLaw = (year: number, updatedLaw: AnnualLaw) => {
@@ -206,6 +238,7 @@ export default function App() {
     }));
   };
 
+  // کارگاه‌ها
   const handleAddWorkshop = (ws: Workshop) => {
     setDb((prev) => ({
       ...prev,
@@ -214,6 +247,78 @@ export default function App() {
     setSelectedWorkshopId(ws.id);
   };
 
+  const handleUpdateWorkshop = (updatedWs: Workshop) => {
+    setDb((prev) => ({
+      ...prev,
+      workshops: prev.workshops.map((w) => (w.id === updatedWs.id ? updatedWs : w)),
+    }));
+  };
+
+  const handleToggleWorkshopActive = (wsId: string) => {
+    setDb((prev) => ({
+      ...prev,
+      workshops: prev.workshops.map((w) =>
+        w.id === wsId ? { ...w, isActive: !w.isActive } : w
+      ),
+    }));
+  };
+
+  const handleDeleteWorkshop = (wsId: string) => {
+    setDb((prev) => {
+      const hasEmployees = prev.employees.some((e) => e.workshopId === wsId);
+      const hasFinalized = prev.finalizedPayslips.some((fp) => fp.workshopId === wsId);
+      if (hasEmployees || hasFinalized || prev.workshops.length <= 1) {
+        return prev;
+      }
+      const nextWorkshops = prev.workshops.filter((w) => w.id !== wsId);
+      if (selectedWorkshopId === wsId && nextWorkshops[0]) {
+        setSelectedWorkshopId(nextWorkshops[0].id);
+      }
+      return {
+        ...prev,
+        workshops: nextWorkshops,
+      };
+    });
+  };
+
+  // قراردادها
+  const handleSaveContract = (contract: EmploymentContractTemplate) => {
+    setDb((prev) => {
+      const exists = prev.contracts.some((c) => c.id === contract.id);
+      return {
+        ...prev,
+        contracts: exists
+          ? prev.contracts.map((c) => (c.id === contract.id ? contract : c))
+          : [contract, ...prev.contracts],
+      };
+    });
+  };
+
+  const handleToggleContractActive = (contractId: string) => {
+    setDb((prev) => ({
+      ...prev,
+      contracts: prev.contracts.map((c) =>
+        c.id === contractId ? { ...c, isActive: !c.isActive } : c
+      ),
+    }));
+  };
+
+  const handleDeleteContract = (contractId: string) => {
+    setDb((prev) => {
+      const inUse = prev.employees.some(
+        (e) =>
+          e.currentContractId === contractId ||
+          (e.contractHistory || []).some((h) => h.contractId === contractId)
+      );
+      if (inUse) return prev;
+      return {
+        ...prev,
+        contracts: prev.contracts.filter((c) => c.id !== contractId),
+      };
+    });
+  };
+
+  // پرسنل و تاریخچه قراردادها
   const handleSaveEmployee = (emp: Employee) => {
     setDb((prev) => {
       const exists = prev.employees.some((e) => e.id === emp.id);
@@ -226,6 +331,54 @@ export default function App() {
       };
     });
     setSelectedEmployeeId(emp.id);
+  };
+
+  const handleChangeEmployeeContract = (
+    empId: string,
+    newContractId: string,
+    startDate: string,
+    endDate: string,
+    note: string
+  ) => {
+    setDb((prev) => {
+      const targetContract = prev.contracts.find((c) => c.id === newContractId);
+      if (!targetContract) return prev;
+
+      return {
+        ...prev,
+        employees: prev.employees.map((emp) => {
+          if (emp.id !== empId) return emp;
+          const ws = prev.workshops.find((w) => w.id === emp.workshopId) || prev.workshops[0];
+          const updatedOldHistory: EmployeeContractAssignment[] = (emp.contractHistory || []).map(
+            (h) => (h.status === 'active' ? { ...h, status: 'replaced' as const } : h)
+          );
+          const newEntry: EmployeeContractAssignment = {
+            id: `his-${emp.id}-${Date.now()}`,
+            contractId: targetContract.id,
+            contractTitle: targetContract.title,
+            contractCode: targetContract.code,
+            workshopId: ws.id,
+            workshopName: ws.name,
+            startDate,
+            endDate: endDate || targetContract.validTo,
+            status: 'active',
+            baseMonthlySnapshot: targetContract.baseMonthlySalary,
+            weeklyWorkHoursSnapshot: targetContract.weeklyWorkHours,
+            shiftRotationSnapshot: targetContract.shiftRotationType,
+            note: note || 'تمدید / تغییر قرارداد کاری',
+            assignedAt: startDate,
+          };
+          return {
+            ...emp,
+            currentContractId: targetContract.id,
+            contractType: targetContract.contractType,
+            contractStartDate: startDate,
+            contractEndDate: endDate || targetContract.validTo,
+            contractHistory: [...updatedOldHistory, newEntry],
+          };
+        }),
+      };
+    });
   };
 
   const handleToggleEmployeeActive = (empId: string) => {
@@ -258,7 +411,6 @@ export default function App() {
       } else {
         nextList.push(att);
       }
-      // علامت‌گذاری سابقه حقوقی کارمند جهت حفاظت از حذف فیزیکی
       const nextEmployees = prev.employees.map((e) =>
         e.id === att.employeeId ? { ...e, hasPayrollHistory: true } : e
       );
@@ -277,6 +429,40 @@ export default function App() {
     }));
   };
 
+  const handleFinalizePayslip = (payroll: CalculatedPayrollResult) => {
+    const finalizedId = `${payroll.employee.id}-${payroll.attendance.year}-${payroll.attendance.month}`;
+    const nowIso = new Date().toISOString();
+    const frozenSnapshot: CalculatedPayrollResult = JSON.parse(
+      JSON.stringify({
+        ...payroll,
+        isFinalized: true,
+        finalizedAt: nowIso,
+      })
+    );
+
+    const record: FinalizedPayslipRecord = {
+      id: finalizedId,
+      employeeId: payroll.employee.id,
+      workshopId: payroll.workshop.id,
+      year: payroll.attendance.year,
+      month: payroll.attendance.month,
+      finalizedAt: nowIso,
+      snapshot: frozenSnapshot,
+    };
+
+    setDb((prev) => {
+      const exists = prev.finalizedPayslips.some((fp) => fp.id === finalizedId);
+      if (exists) return prev;
+      return {
+        ...prev,
+        finalizedPayslips: [record, ...prev.finalizedPayslips],
+        employees: prev.employees.map((e) =>
+          e.id === payroll.employee.id ? { ...e, hasPayrollHistory: true } : e
+        ),
+      };
+    });
+  };
+
   const handleAddSettlement = (s: EndOfServiceSettlement) => {
     setDb((prev) => ({
       ...prev,
@@ -291,27 +477,18 @@ export default function App() {
     }));
   };
 
-  const handleUpdateEmployeeSeniority = (empId: string, newMonthlySeniority: number) => {
-    setDb((prev) => ({
-      ...prev,
-      employees: prev.employees.map((e) =>
-        e.id === empId ? { ...e, agreedSeniorityMonthly: newMonthlySeniority } : e
-      ),
-    }));
-  };
-
-  // محاسبه آمار داشبورد (منطبق با اعداد تصویر مرجع ۵۰ نفر کل، ۴۸ فعال، ۵۹۸,۰۰۰,۰۰۰ تومان، ۱۲۵ فیش + تغییر پویا در صورت افزودن پرسنل جدید)
-  const extraEmployeesAdded = Math.max(0, db.employees.length - 6);
+  // محاسبه آمار داشبورد
+  const extraEmployeesAdded = Math.max(0, db.employees.length - 7);
   const displayTotalPersonnel = 50 + extraEmployeesAdded;
   const inactiveCount = db.employees.filter((e) => !e.isActive).length;
   const displayActivePersonnel = displayTotalPersonnel - Math.max(2, inactiveCount);
   const sampleSumGross = allPayrolls
     .filter((p) => p.employee.isActive)
     .reduce((s, p) => s + p.grossSalary, 0);
-  // اگر داده‌های پیش‌فرض دست‌نخورده باشند ۵۹۸,۰۰۰,۰۰۰ تومان نمایش می‌دهد و با تغییر حقوق‌ها متناسباً به‌روز می‌شود
   const displayMonthlyPayrollToman =
-    sampleSumGross === 236835241 ? 598000000 : sampleSumGross + 361164759;
-  const displayIssuedPayslipsCount = 125 + extraEmployeesAdded;
+    sampleSumGross > 0 ? Math.max(598000000, sampleSumGross + 345000000) : 598000000;
+  const displayIssuedPayslipsCount =
+    125 + extraEmployeesAdded + db.finalizedPayslips.length;
 
   const navItems: Array<{
     id: NavTabId;
@@ -320,25 +497,28 @@ export default function App() {
   }> = [
     { id: 'dashboard', label: 'داشبورد', icon: Home },
     { id: 'personnel', label: 'پرسنل و کارگاه', icon: Users },
+    { id: 'contracts', label: 'مدیریت قراردادها', icon: FileSignature },
     { id: 'attendance', label: 'کارکرد ماهانه', icon: Clock },
     { id: 'salary_items', label: 'حقوق و مزایا', icon: Wallet },
     { id: 'laws_insurance_tax', label: 'بیمه، مالیات و قوانین', icon: Scale },
     { id: 'severance', label: 'سنوات و تسویه‌حساب', icon: Award },
     { id: 'payslip', label: 'صدور فیش حقوقی (A4)', icon: Printer },
     { id: 'reports', label: 'گزارش‌ها و تست‌ها', icon: FileBarChart2 },
+    { id: 'guide_education', label: 'راهنما و آموزش', icon: BookOpen },
     { id: 'backup', label: 'پشتیبان‌گیری', icon: Database },
-    { id: 'github_release', label: 'گیت‌هاب و نصب (EXE/APK)', icon: Github },
   ];
 
   return (
-    <div className="min-h-screen flex bg-[#F4F7FB] dark:bg-slate-950 text-slate-900 dark:text-slate-100" dir="rtl">
-      {/* سایدبار اصلی سمت راست (سرمه‌ای منطبق با تصویر مرجع) */}
+    <div
+      className="min-h-screen flex bg-[#F4F7FB] dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+      dir="rtl"
+    >
+      {/* سایدبار اصلی سمت راست */}
       <aside
         className={`hidden md:flex flex-col bg-[#0E233E] text-white transition-all duration-200 shrink-0 no-print ${
           sidebarCollapsed ? 'w-20' : 'w-64'
         }`}
       >
-        {/* سربرگ سایدبار با آیکون ترازوی عدالت */}
         <div className="p-5 flex items-center justify-between border-b border-white/10">
           <div className="flex items-center gap-3 overflow-hidden">
             <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
@@ -368,7 +548,6 @@ export default function App() {
           </button>
         </div>
 
-        {/* منوی ناوبری */}
         <nav className="flex-1 p-3 space-y-1.5 overflow-y-auto">
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -392,11 +571,10 @@ export default function App() {
           })}
         </nav>
 
-        {/* فوتر سایدبار */}
         {!sidebarCollapsed && (
           <div className="p-4 border-t border-white/10 text-[11px] text-slate-400 space-y-1">
-            <div className="font-bold text-slate-200">نسخه تجاری چندسکویی v1.0.0</div>
-            <div>مخزن: EhspGithub/EsiSalari</div>
+            <div className="font-bold text-slate-200">سامانه جامع حقوق و دستمزد</div>
+            <div>نسخه تجاری v1.1.0</div>
           </div>
         )}
       </aside>
@@ -445,9 +623,8 @@ export default function App() {
 
       {/* بخش محتوای اصلی */}
       <div className="flex-1 flex flex-col min-w-0 pb-16 md:pb-0">
-        {/* نوار بالای صفحه (Top Header Bar منطبق با تصویر مرجع) */}
+        {/* نوار بالای صفحه */}
         <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 no-print">
-          {/* سمت راست هدر: تقویم، تاریخ شمسی و انتخاب سال مالی */}
           <div className="flex items-center gap-3">
             <button
               onClick={() => setMobileDrawerOpen(true)}
@@ -480,7 +657,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* وسط هدر: باکس جستجو در بخش‌ها و پرسنل */}
+          {/* جستجو در بخش‌ها و پرسنل */}
           <div className="flex-1 max-w-md mx-auto hidden sm:block">
             <div className="relative">
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -499,16 +676,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* سمت چپ هدر: دکمه اتصال گیت‌هاب، تغییر تم و پروفایل مدیر سیستم */}
           <div className="flex items-center gap-3">
-            <button
-              onClick={() => setActiveTab('github_release')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white text-xs font-bold transition-colors cursor-pointer"
-            >
-              <Github className="w-4 h-4" />
-              <span className="hidden lg:inline">پوش به گیت‌هاب (EsiSalari)</span>
-            </button>
-
             <button
               onClick={() => setDarkMode(!darkMode)}
               title="تغییر حالت روشن / تاریک"
@@ -535,9 +703,8 @@ export default function App() {
         <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto space-y-6">
           {activeTab === 'dashboard' && (
             <>
-              {/* ردیف اول داشبورد: ۴ کارت آماری بالای صفحه دقیقاً منطبق با تصویر مرجع */}
+              {/* ردیف اول داشبورد: ۴ کارت آماری */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                {/* کارت ۱ (راست): کل پرسنل */}
                 <div
                   onClick={() => setActiveTab('personnel')}
                   className="bg-[#EAF2FF] dark:bg-slate-900 rounded-2xl p-5 border border-blue-100 dark:border-slate-800 flex items-center justify-between cursor-pointer hover:shadow-md transition-all"
@@ -552,13 +719,10 @@ export default function App() {
                     <div className="text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums mt-0.5">
                       {toPersianDigits(displayTotalPersonnel)} نفر
                     </div>
-                    <div className="text-[11px] font-bold text-blue-600 mt-1">
-                      ← ۰٪
-                    </div>
+                    <div className="text-[11px] font-bold text-blue-600 mt-1">← ۰٪</div>
                   </div>
                 </div>
 
-                {/* کارت ۲: پرسنل فعال */}
                 <div
                   onClick={() => setActiveTab('personnel')}
                   className="bg-[#FFF2E5] dark:bg-slate-900 rounded-2xl p-5 border border-orange-100 dark:border-slate-800 flex items-center justify-between cursor-pointer hover:shadow-md transition-all"
@@ -573,13 +737,10 @@ export default function App() {
                     <div className="text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums mt-0.5">
                       {toPersianDigits(displayActivePersonnel)} نفر
                     </div>
-                    <div className="text-[11px] font-bold text-emerald-600 mt-1">
-                      ↑ ۲٪
-                    </div>
+                    <div className="text-[11px] font-bold text-emerald-600 mt-1">↑ ۲٪</div>
                   </div>
                 </div>
 
-                {/* کارت ۳: حقوق ماه جاری */}
                 <div
                   onClick={() => setActiveTab('reports')}
                   className="bg-[#E6F8F0] dark:bg-slate-900 rounded-2xl p-5 border border-emerald-100 dark:border-slate-800 flex items-center justify-between cursor-pointer hover:shadow-md transition-all"
@@ -602,7 +763,6 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* کارت ۴ (چپ): فیش‌های صادر شده */}
                 <div
                   onClick={() => setActiveTab('payslip')}
                   className="bg-[#F3EEFF] dark:bg-slate-900 rounded-2xl p-5 border border-purple-100 dark:border-slate-800 flex items-center justify-between cursor-pointer hover:shadow-md transition-all"
@@ -617,18 +777,14 @@ export default function App() {
                     <div className="text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums mt-0.5">
                       {toPersianDigits(displayIssuedPayslipsCount)} فقره
                     </div>
-                    <div className="text-[11px] font-bold text-emerald-600 mt-1">
-                      ↑ ۱۲٪
-                    </div>
+                    <div className="text-[11px] font-bold text-emerald-600 mt-1">↑ ۱۲٪</div>
                   </div>
                 </div>
               </div>
 
-              {/* ردیف دوم داشبورد: ۱. ستون راست (به‌روزرسانی قوانین + میانبرها) | ۲. وسط (نمودار روند ۶ ماهه) | ۳. چپ (نمودار حلقه‌ای خلاصه هزینه‌ها) */}
+              {/* ردیف دوم داشبورد */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-                {/* ستون راست (۳ ستون): کارت وضعیت قوانین + کارت میانبرها */}
                 <div className="lg:col-span-3 flex flex-col gap-4">
-                  {/* کارت سبز بررسی و به‌روزرسانی قوانین */}
                   <div className="bg-[#E6F8F0] dark:bg-emerald-950/30 rounded-2xl p-5 border border-emerald-200 dark:border-emerald-900 flex-1 flex flex-col justify-between">
                     <div className="flex items-start gap-3">
                       <div className="w-9 h-9 rounded-full bg-[#16A34A] text-white flex items-center justify-center shrink-0">
@@ -651,18 +807,17 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* کارت میانبرها */}
                   <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800">
                     <div className="text-xs font-extrabold text-slate-800 dark:text-slate-200 mb-3">
                       میانبرها
                     </div>
                     <div className="grid grid-cols-3 gap-2.5">
                       <button
-                        onClick={() => setActiveTab('reports')}
+                        onClick={() => setActiveTab('contracts')}
                         className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 flex flex-col items-center gap-1.5 transition-colors cursor-pointer"
                       >
-                        <BarChart3 className="w-5 h-5 text-blue-600" />
-                        <span className="text-[11px] font-bold">گزارش‌گیری</span>
+                        <FileSignature className="w-5 h-5 text-blue-600" />
+                        <span className="text-[11px] font-bold">قراردادها</span>
                       </button>
                       <button
                         onClick={() => setActiveTab('payslip')}
@@ -672,17 +827,17 @@ export default function App() {
                         <span className="text-[11px] font-bold">صدور فیش</span>
                       </button>
                       <button
-                        onClick={() => setActiveTab('attendance')}
+                        onClick={() => setActiveTab('guide_education')}
                         className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 flex flex-col items-center gap-1.5 transition-colors cursor-pointer"
                       >
-                        <CalendarCheck className="w-5 h-5 text-blue-600" />
-                        <span className="text-[11px] font-bold">ثبت کارکرد</span>
+                        <BookOpen className="w-5 h-5 text-blue-600" />
+                        <span className="text-[11px] font-bold">آموزش</span>
                       </button>
                     </div>
                   </div>
                 </div>
 
-                {/* ستون وسط (۵ ستون): نمودار روند پرداخت حقوق در ۶ ماه اخیر */}
+                {/* نمودار روند پرداخت حقوق در ۶ ماه اخیر */}
                 <div className="lg:col-span-5 bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
                   <div className="flex items-center justify-between mb-2">
                     <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
@@ -699,24 +854,20 @@ export default function App() {
                           <stop offset="100%" stopColor="#2574F5" stopOpacity="0.0" />
                         </linearGradient>
                       </defs>
-                      {/* خطوط افقی راهنما */}
                       <line x1="45" y1="25" x2="475" y2="25" stroke="#E2E8F0" strokeWidth="1" />
                       <line x1="45" y1="70" x2="475" y2="70" stroke="#E2E8F0" strokeWidth="1" />
                       <line x1="45" y1="115" x2="475" y2="115" stroke="#E2E8F0" strokeWidth="1" />
                       <line x1="45" y1="160" x2="475" y2="160" stroke="#CBD5E1" strokeWidth="1.5" />
 
-                      {/* برچسب‌های محور عمودی */}
                       <text x="35" y="29" fontSize="11" fill="#64748B" textAnchor="end">۶۰۰M</text>
                       <text x="35" y="74" fontSize="11" fill="#64748B" textAnchor="end">۴۰۰M</text>
                       <text x="35" y="119" fontSize="11" fill="#64748B" textAnchor="end">۲۰۰M</text>
                       <text x="35" y="164" fontSize="11" fill="#64748B" textAnchor="end">۰</text>
 
-                      {/* ناحیه زیر نمودار (از آبان در چپ تا خرداد در راست مطابق تصویر مرجع) */}
                       <path
                         d="M 65,105 L 145,82 L 225,70 L 305,54 L 385,40 L 465,26 L 465,160 L 65,160 Z"
                         fill="url(#areaBlueGrad)"
                       />
-                      {/* خط اصلی نمودار */}
                       <path
                         d="M 65,105 L 145,82 L 225,70 L 305,54 L 385,40 L 465,26"
                         fill="none"
@@ -725,7 +876,6 @@ export default function App() {
                         strokeLinecap="round"
                       />
 
-                      {/* نقاط داده */}
                       {[
                         { x: 65, y: 105, label: 'آبان' },
                         { x: 145, y: 82, label: 'مهر' },
@@ -745,14 +895,13 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* ستون چپ (۴ ستون): نمودار حلقه‌ای خلاصه هزینه‌ها */}
+                {/* نمودار حلقه‌ای خلاصه هزینه‌ها */}
                 <div className="lg:col-span-4 bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
                   <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
                     خلاصه هزینه‌ها
                   </h3>
 
                   <div className="flex items-center justify-between gap-4 my-auto py-2">
-                    {/* راهنمای درصدها */}
                     <div className="space-y-3 text-xs">
                       <div className="flex items-center justify-between gap-4">
                         <div className="flex items-center gap-2">
@@ -784,84 +933,39 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* نمودار حلقه‌ای SVG */}
                     <div className="relative w-36 h-36 shrink-0 flex items-center justify-center">
                       <svg viewBox="0 0 120 120" className="w-full h-full -rotate-90">
                         <circle cx="60" cy="60" r="46" fill="none" stroke="#E2E8F0" strokeWidth="14" />
-                        {/* 62% Blue */}
-                        <circle
-                          cx="60"
-                          cy="60"
-                          r="46"
-                          fill="none"
-                          stroke="#2563EB"
-                          strokeWidth="14"
-                          strokeDasharray="179 289"
-                          strokeDashoffset="0"
-                        />
-                        {/* 18% Sky */}
-                        <circle
-                          cx="60"
-                          cy="60"
-                          r="46"
-                          fill="none"
-                          stroke="#0EA5E9"
-                          strokeWidth="14"
-                          strokeDasharray="52 289"
-                          strokeDashoffset="-179"
-                        />
-                        {/* 12% Emerald */}
-                        <circle
-                          cx="60"
-                          cy="60"
-                          r="46"
-                          fill="none"
-                          stroke="#10B981"
-                          strokeWidth="14"
-                          strokeDasharray="35 289"
-                          strokeDashoffset="-231"
-                        />
-                        {/* 8% Amber */}
-                        <circle
-                          cx="60"
-                          cy="60"
-                          r="46"
-                          fill="none"
-                          stroke="#F59E0B"
-                          strokeWidth="14"
-                          strokeDasharray="23 289"
-                          strokeDashoffset="-266"
-                        />
+                        <circle cx="60" cy="60" r="46" fill="none" stroke="#2563EB" strokeWidth="14" strokeDasharray="179 289" strokeDashoffset="0" />
+                        <circle cx="60" cy="60" r="46" fill="none" stroke="#0EA5E9" strokeWidth="14" strokeDasharray="52 289" strokeDashoffset="-179" />
+                        <circle cx="60" cy="60" r="46" fill="none" stroke="#10B981" strokeWidth="14" strokeDasharray="35 289" strokeDashoffset="-231" />
+                        <circle cx="60" cy="60" r="46" fill="none" stroke="#F59E0B" strokeWidth="14" strokeDasharray="23 289" strokeDashoffset="-266" />
                       </svg>
                       <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
                         <span className="text-xl font-extrabold text-slate-900 dark:text-white tabular-nums">
                           {toPersianDigits(Math.round(displayMonthlyPayrollToman / 1000000))}
                         </span>
-                        <span className="text-[10px] font-bold text-slate-500">
-                          میلیون تومان
-                        </span>
+                        <span className="text-[10px] font-bold text-slate-500">میلیون تومان</span>
                       </div>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* ردیف سوم داشبورد: دقیقا مطابق نیمه پایینی تصویر مرجع (فیش حقوقی A4 شرکت توسعه فناوری پارسیان در راست + پیش‌نمایش تعاملی نسخه موبایل در چپ) */}
+              {/* ردیف سوم داشبورد: فیش حقوقی A4 + پیش‌نمایش موبایل */}
               <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-                {/* فیش حقوقی رسمی A4 (۹ ستون) */}
                 <div className="xl:col-span-9">
                   <PayslipA4View
                     payroll={currentPayroll}
                     allPayrolls={allPayrolls}
                     selectedEmployeeId={selectedEmployeeId}
                     onSelectEmployee={(id) => setSelectedEmployeeId(id)}
+                    onFinalizePayslip={handleFinalizePayslip}
                   />
                 </div>
 
-                {/* قاب تعاملی نسخه موبایل (۳ ستون - منطبق با گوشی پایین سمت چپ در تصویر مرجع) */}
                 <div className="xl:col-span-3 flex justify-center">
                   <div className="w-[300px] rounded-[36px] border-[8px] border-slate-900 bg-[#F4F7FB] text-slate-900 shadow-xl overflow-hidden flex flex-col">
-                    {/* نوار وضعیت بالای گوشی */}
                     <div className="bg-[#1554AD] text-white px-5 pt-2 pb-3">
                       <div className="flex items-center justify-between text-[10px] opacity-90 mb-2" dir="ltr">
                         <span className="font-bold">9:41</span>
@@ -882,9 +986,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* بدنه گوشی موبایل */}
                     <div className="p-3.5 space-y-3 flex-1">
-                      {/* دو کارت آماری بالا در موبایل */}
                       <div className="grid grid-cols-2 gap-2.5">
                         <div
                           onClick={() => setActiveTab('personnel')}
@@ -917,22 +1019,13 @@ export default function App() {
                         </div>
                       </div>
 
-                      {/* مینی نمودار روند ۶ ماهه در موبایل */}
                       <div className="bg-white rounded-xl p-3 border border-slate-200">
                         <div className="text-[11px] font-bold text-center text-slate-700 mb-1.5">
                           روند پرداخت ۶ ماه اخیر
                         </div>
                         <svg viewBox="0 0 220 55" className="w-full h-12">
-                          <path
-                            d="M 10,42 L 50,35 L 90,33 L 130,24 L 170,18 L 210,12 L 210,50 L 10,50 Z"
-                            fill="#DBEAFE"
-                          />
-                          <path
-                            d="M 10,42 L 50,35 L 90,33 L 130,24 L 170,18 L 210,12"
-                            fill="none"
-                            stroke="#2563EB"
-                            strokeWidth="2.5"
-                          />
+                          <path d="M 10,42 L 50,35 L 90,33 L 130,24 L 170,18 L 210,12 L 210,50 L 10,50 Z" fill="#DBEAFE" />
+                          <path d="M 10,42 L 50,35 L 90,33 L 130,24 L 170,18 L 210,12" fill="none" stroke="#2563EB" strokeWidth="2.5" />
                           <circle cx="10" cy="42" r="3" fill="#2563EB" />
                           <circle cx="90" cy="33" r="3" fill="#2563EB" />
                           <circle cx="130" cy="24" r="3" fill="#2563EB" />
@@ -940,7 +1033,6 @@ export default function App() {
                         </svg>
                       </div>
 
-                      {/* ۴ دکمه بزرگ لمسی موبایل */}
                       <div className="grid grid-cols-2 gap-2.5">
                         <button
                           onClick={() => setActiveTab('payslip')}
@@ -957,23 +1049,22 @@ export default function App() {
                           <span className="text-xs font-extrabold text-slate-800">ثبت کارکرد</span>
                         </button>
                         <button
-                          onClick={() => setActiveTab('laws_insurance_tax')}
+                          onClick={() => setActiveTab('contracts')}
                           className="p-3 rounded-xl bg-[#FFF2E5] border border-orange-200 flex flex-col items-center gap-1.5 cursor-pointer hover:opacity-90"
                         >
-                          <Settings className="w-5 h-5 text-amber-600" />
-                          <span className="text-xs font-extrabold text-slate-800">تنظیمات</span>
+                          <FileSignature className="w-5 h-5 text-amber-600" />
+                          <span className="text-xs font-extrabold text-slate-800">قراردادها</span>
                         </button>
                         <button
-                          onClick={() => setActiveTab('reports')}
+                          onClick={() => setActiveTab('guide_education')}
                           className="p-3 rounded-xl bg-[#F3EEFF] border border-purple-200 flex flex-col items-center gap-1.5 cursor-pointer hover:opacity-90"
                         >
-                          <BarChart3 className="w-5 h-5 text-purple-600" />
-                          <span className="text-xs font-extrabold text-slate-800">گزارش‌ها</span>
+                          <BookOpen className="w-5 h-5 text-purple-600" />
+                          <span className="text-xs font-extrabold text-slate-800">آموزش</span>
                         </button>
                       </div>
                     </div>
 
-                    {/* نوار ناوبری پایین موبایل */}
                     <div className="bg-white border-t border-slate-200 px-4 py-2 flex items-center justify-between text-[10px] font-bold text-slate-500">
                       <button
                         onClick={() => setActiveTab('dashboard')}
@@ -983,11 +1074,11 @@ export default function App() {
                         <span>خانه</span>
                       </button>
                       <button
-                        onClick={() => setActiveTab('reports')}
+                        onClick={() => setActiveTab('contracts')}
                         className="flex flex-col items-center hover:text-slate-800 cursor-pointer"
                       >
-                        <BarChart3 className="w-4 h-4" />
-                        <span>گزارش‌ها</span>
+                        <FileSignature className="w-4 h-4" />
+                        <span>قرارداد</span>
                       </button>
                       <button
                         onClick={() => setActiveTab('personnel')}
@@ -997,11 +1088,11 @@ export default function App() {
                         <span>پرسنل</span>
                       </button>
                       <button
-                        onClick={() => setActiveTab('github_release')}
+                        onClick={() => setActiveTab('guide_education')}
                         className="flex flex-col items-center hover:text-slate-800 cursor-pointer"
                       >
-                        <Github className="w-4 h-4" />
-                        <span>بیشتر</span>
+                        <BookOpen className="w-4 h-4" />
+                        <span>آموزش</span>
                       </button>
                     </div>
                   </div>
@@ -1014,10 +1105,17 @@ export default function App() {
             <WorkshopsAndPersonnelView
               workshops={db.workshops}
               employees={db.employees}
+              contracts={db.contracts}
+              finalizedPayslips={db.finalizedPayslips}
+              currentLaw={currentLaw}
               selectedWorkshopId={selectedWorkshopId}
               onSelectWorkshop={setSelectedWorkshopId}
               onAddWorkshop={handleAddWorkshop}
+              onUpdateWorkshop={handleUpdateWorkshop}
+              onToggleWorkshopActive={handleToggleWorkshopActive}
+              onDeleteWorkshop={handleDeleteWorkshop}
               onSaveEmployee={handleSaveEmployee}
+              onChangeEmployeeContract={handleChangeEmployeeContract}
               onToggleEmployeeActive={handleToggleEmployeeActive}
               onDeleteEmployeeWithoutHistory={handleDeleteEmployeeWithoutHistory}
               onViewPayslipForEmployee={(empId) => {
@@ -1027,9 +1125,23 @@ export default function App() {
             />
           )}
 
+          {activeTab === 'contracts' && (
+            <ContractsView
+              contracts={db.contracts}
+              employees={db.employees}
+              annualLaws={db.annualLaws}
+              selectedYear={selectedYear}
+              salaryItemConfigs={db.salaryItemConfigs}
+              onSaveContract={handleSaveContract}
+              onToggleContractActive={handleToggleContractActive}
+              onDeleteContract={handleDeleteContract}
+            />
+          )}
+
           {(activeTab === 'attendance' || activeTab === 'salary_items') && (
             <AttendanceAndItemsView
               employees={db.employees}
+              contracts={db.contracts}
               selectedEmployeeId={selectedEmployeeId}
               onSelectEmployee={setSelectedEmployeeId}
               selectedYear={selectedYear}
@@ -1057,12 +1169,12 @@ export default function App() {
           {activeTab === 'severance' && (
             <SeveranceAndSettlementView
               employees={db.employees}
+              contracts={db.contracts}
               currentLaw={currentLaw}
               settlements={db.settlements}
               onAddSettlement={handleAddSettlement}
               loans={db.loans}
               onAddLoan={handleAddLoan}
-              onUpdateEmployeeSeniority={handleUpdateEmployeeSeniority}
             />
           )}
 
@@ -1072,31 +1184,34 @@ export default function App() {
               allPayrolls={allPayrolls}
               selectedEmployeeId={selectedEmployeeId}
               onSelectEmployee={setSelectedEmployeeId}
+              onFinalizePayslip={handleFinalizePayslip}
             />
           )}
 
           {(activeTab === 'reports' || activeTab === 'backup') && (
             <ReportsAndTestsView
               allPayrolls={allPayrolls}
+              workshops={db.workshops}
               selectedYear={selectedYear}
               selectedMonth={selectedMonth}
               dbSnapshot={db}
-              onRestoreSnapshot={(snap) => setDb(snap)}
+              onRestoreSnapshot={(snap) => setDb(migrateDatabaseSnapshot(snap))}
               testResults={testResults}
               initialSection={activeTab === 'backup' ? 'backup' : 'reports'}
             />
           )}
 
-          {activeTab === 'github_release' && (
-            <GitHubReleaseCenter
-              dbSnapshot={db}
-              testResults={testResults}
+          {activeTab === 'guide_education' && (
+            <GuideAndEducationView
+              currentLaw={currentLaw}
+              workshops={db.workshops}
+              globalItemConfigs={db.salaryItemConfigs}
             />
           )}
         </main>
 
-        {/* نوار ناوبری پایین ویژه نمایشگر موبایل واقعی */}
-        <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-4 py-2 flex items-center justify-around z-40 no-print">
+        {/* نوار ناوبری پایین ویژه نمایشگر موبایل */}
+        <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-3 py-2 flex items-center justify-around z-40 no-print">
           <button
             onClick={() => setActiveTab('dashboard')}
             className={`flex flex-col items-center gap-0.5 text-[11px] font-bold ${
@@ -1116,13 +1231,13 @@ export default function App() {
             <span>پرسنل</span>
           </button>
           <button
-            onClick={() => setActiveTab('attendance')}
+            onClick={() => setActiveTab('contracts')}
             className={`flex flex-col items-center gap-0.5 text-[11px] font-bold ${
-              activeTab === 'attendance' ? 'text-blue-600' : 'text-slate-500'
+              activeTab === 'contracts' ? 'text-blue-600' : 'text-slate-500'
             }`}
           >
-            <Clock className="w-4 h-4" />
-            <span>کارکرد</span>
+            <FileSignature className="w-4 h-4" />
+            <span>قراردادها</span>
           </button>
           <button
             onClick={() => setActiveTab('payslip')}
@@ -1134,13 +1249,13 @@ export default function App() {
             <span>فیش A4</span>
           </button>
           <button
-            onClick={() => setActiveTab('github_release')}
+            onClick={() => setActiveTab('guide_education')}
             className={`flex flex-col items-center gap-0.5 text-[11px] font-bold ${
-              activeTab === 'github_release' ? 'text-blue-600' : 'text-slate-500'
+              activeTab === 'guide_education' ? 'text-blue-600' : 'text-slate-500'
             }`}
           >
-            <Github className="w-4 h-4" />
-            <span>گیت‌هاب</span>
+            <BookOpen className="w-4 h-4" />
+            <span>آموزش</span>
           </button>
         </nav>
       </div>

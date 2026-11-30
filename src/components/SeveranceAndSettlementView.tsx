@@ -11,6 +11,7 @@ import {
   AnnualLaw,
   Employee,
   EmployeeLoan,
+  EmploymentContractTemplate,
   EndOfServiceSettlement,
 } from '../types/payroll';
 import { calculateEndOfServiceSettlement } from '../utils/payrollEngine';
@@ -18,22 +19,22 @@ import { formatToman, numberToPersianWords, toPersianDigits } from '../utils/num
 
 interface SeveranceAndSettlementViewProps {
   employees: Employee[];
+  contracts: EmploymentContractTemplate[];
   currentLaw: AnnualLaw;
   settlements: EndOfServiceSettlement[];
   onAddSettlement: (s: EndOfServiceSettlement) => void;
   loans: EmployeeLoan[];
   onAddLoan: (loan: EmployeeLoan) => void;
-  onUpdateEmployeeSeniority: (empId: string, newMonthlySeniority: number) => void;
 }
 
 export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProps> = ({
   employees,
+  contracts,
   currentLaw,
   settlements,
   onAddSettlement,
   loans,
   onAddLoan,
-  onUpdateEmployeeSeniority,
 }) => {
   const [activeTab, setActiveTab] = useState<'daily_base' | 'end_of_service' | 'loans'>('daily_base');
   const [selectedEmpId, setSelectedEmpId] = useState(employees[0]?.id || 'emp-1023');
@@ -52,10 +53,37 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
   const [loanTotal, setLoanTotal] = useState(36000000);
   const [loanCount, setLoanCount] = useState(12);
 
+  const resolveEmployeeContract = (emp: Employee): EmploymentContractTemplate | undefined =>
+    contracts.find((c) => c.id === emp.currentContractId);
+
+  const resolveEmployeeBaseMonthly = (emp: Employee): number => {
+    const cnt = resolveEmployeeContract(emp);
+    if (cnt?.method === 'labor_law') return currentLaw.minMonthlyWage;
+    if (cnt?.baseMonthlySalary && cnt.baseMonthlySalary > 0) return cnt.baseMonthlySalary;
+    if (emp.agreedBaseMonthly && emp.agreedBaseMonthly > 0) return emp.agreedBaseMonthly;
+    return currentLaw.minMonthlyWage;
+  };
+
+  const resolveEmployeeSeniorityMonthly = (emp: Employee): number => {
+    const cnt = resolveEmployeeContract(emp);
+    if (cnt?.method === 'labor_law') {
+      return emp.previousYearsExperience >= 1 ? currentLaw.monthlySeveranceBase : 0;
+    }
+    if (cnt && cnt.seniorityMonthlySalary !== null && cnt.seniorityMonthlySalary !== undefined) {
+      return cnt.seniorityMonthlySalary;
+    }
+    if (emp.agreedSeniorityMonthly !== undefined) return emp.agreedSeniorityMonthly;
+    return emp.previousYearsExperience >= 1 ? currentLaw.monthlySeveranceBase : 0;
+  };
+
   const selectedEmployee = employees.find((e) => e.id === selectedEmpId) || employees[0];
+  const selectedEmployeeContract = selectedEmployee
+    ? resolveEmployeeContract(selectedEmployee)
+    : undefined;
 
   const livePreviewSettlement = calculateEndOfServiceSettlement({
     employee: selectedEmployee,
+    contract: selectedEmployeeContract,
     law: currentLaw,
     totalServiceDays,
     currentYearWorkDays,
@@ -92,13 +120,15 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
       isActive: true,
     };
     onAddLoan(newLoan);
-    setNotice(`وام جدید با قسط ماهانه ${formatToman(monthlyInstallment)} تومان ثبت شد و به‌طور خودکار در فیش حقوقی کسر می‌گردد.`);
+    setNotice(
+      `وام جدید با قسط ماهانه ${formatToman(monthlyInstallment)} تومان ثبت شد و به‌طور خودکار در فیش حقوقی کسر می‌گردد.`
+    );
     setTimeout(() => setNotice(null), 5000);
   };
 
-  // مجموع ذخیره سنوات تعهدشده به کل پرسنل
+  // مجموع ذخیره سنوات تعهدشده به کل پرسنل بر مبنای قرارداد فعال هر کارمند
   const totalSeveranceReserve = employees.reduce(
-    (sum, emp) => sum + emp.agreedBaseMonthly * Math.max(1, emp.previousYearsExperience),
+    (sum, emp) => sum + resolveEmployeeBaseMonthly(emp) * Math.max(1, emp.previousYearsExperience),
     0
   );
 
@@ -115,7 +145,7 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
             }`}
           >
             <Award className="w-4 h-4" />
-            <span>الف) مدیریت پایه سنوات ماهانه/روزانه</span>
+            <span>الف) وضعیت پایه سنوات بر اساس قرارداد و قانون کار</span>
           </button>
           <button
             onClick={() => setActiveTab('end_of_service')}
@@ -160,10 +190,10 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
           <div>
             <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-              الف) جدول استحقاق و مبالغ «پایه سنوات» کارکنان (مستقل از سنوات پایان خدمت ماده ۲۴)
+              الف) جدول استحقاق و مبالغ «پایه سنوات» کارکنان (خوانده‌شده از قرارداد کاری و قوانین سالانه)
             </h3>
             <p className="text-xs text-slate-500 mt-1">
-              پایه سنوات جزء مزد ثابت/مبنا بوده و پس از تکمیل یک سال سابقه در کارگاه یا طبق جدول طبقه‌بندی مشاغل به صورت روزانه/ماهانه پرداخت می‌شود.
+              مبنای پایه سنوات هر کارمند به‌صورت خودکار از قرارداد تخصیص‌یافته در بخش «مدیریت قراردادها» و بخشنامه سالانه (سال {toPersianDigits(currentLaw.year)}: {formatToman(currentLaw.monthlySeveranceBase)} تومان) محاسبه می‌شود.
             </p>
           </div>
 
@@ -172,21 +202,27 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
               <thead>
                 <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
                   <th className="py-3 px-3 text-right">نام کارمند</th>
+                  <th className="py-3 px-3 text-right">قرارداد فعال</th>
                   <th className="py-3 px-3 text-center">تاریخ شروع همکاری</th>
-                  <th className="py-3 px-3 text-center">سنوات سابقه (سال)</th>
+                  <th className="py-3 px-3 text-center">سابقه (سال)</th>
                   <th className="py-3 px-3 text-center">وضعیت استحقاق قانونی</th>
                   <th className="py-3 px-3 text-center">پایه سنوات روزانه (تومان)</th>
-                  <th className="py-3 px-3 text-center">پایه سنوات ماهانه ۳۰ روزه (تومان)</th>
+                  <th className="py-3 px-3 text-center">پایه سنوات ماهانه ۳۰ روزه</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                 {employees.map((emp) => {
+                  const cnt = resolveEmployeeContract(emp);
                   const eligible = emp.previousYearsExperience >= 1;
-                  const dailySen = Math.round(emp.agreedSeniorityMonthly / 30);
+                  const monthlySen = resolveEmployeeSeniorityMonthly(emp);
+                  const dailySen = Math.round(monthlySen / 30);
                   return (
                     <tr key={emp.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                       <td className="py-3 px-3 font-bold text-slate-900 dark:text-white">
                         {emp.fullName}
+                      </td>
+                      <td className="py-3 px-3 text-slate-600 dark:text-slate-300">
+                        {cnt?.title || '—'}
                       </td>
                       <td className="py-3 px-3 text-center tabular-nums">
                         {toPersianDigits(emp.startDate)}
@@ -206,15 +242,8 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
                       <td className="py-3 px-3 text-center tabular-nums font-semibold">
                         {formatToman(dailySen)}
                       </td>
-                      <td className="py-3 px-3 text-center">
-                        <input
-                          type="number"
-                          value={emp.agreedSeniorityMonthly}
-                          onChange={(e) =>
-                            onUpdateEmployeeSeniority(emp.id, Number(e.target.value))
-                          }
-                          className="w-36 px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-center font-bold tabular-nums"
-                        />
+                      <td className="py-3 px-3 text-center font-extrabold tabular-nums text-[#163B6D] dark:text-sky-300">
+                        {formatToman(monthlySen)} تومان
                       </td>
                     </tr>
                   );
@@ -246,7 +275,7 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
                 >
                   {employees.map((emp) => (
                     <option key={emp.id} value={emp.id}>
-                      {emp.fullName} (حقوق مبنا: {formatToman(emp.agreedBaseMonthly)} تومان)
+                      {emp.fullName} (مبنای قرارداد: {formatToman(resolveEmployeeBaseMonthly(emp))} تومان)
                     </option>
                   ))}
                 </select>
@@ -312,7 +341,18 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
                 />
               </div>
 
-              <div className="sm:col-span-2">
+              <div>
+                <label className="block text-xs font-bold mb-1">سایر مطالبات توافقی (تومان)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={otherClaims}
+                  onChange={(e) => setOtherClaims(Number(e.target.value))}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums"
+                />
+              </div>
+
+              <div>
                 <label className="block text-xs font-bold mb-1">کسورات نهایی و تسویه بدهی وام (تومان)</label>
                 <input
                   type="number"
@@ -388,6 +428,25 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
                 به حروف: {numberToPersianWords(livePreviewSettlement.netSettlementPayable, 'تومان')}
               </div>
             </div>
+
+            {settlements.length > 0 && (
+              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                <div className="text-xs font-bold text-slate-600 dark:text-slate-400">
+                  سوابق تسویه‌حساب ثبت‌شده ({toPersianDigits(settlements.length)} مورد):
+                </div>
+                {settlements.slice(0, 3).map((st) => (
+                  <div
+                    key={st.id}
+                    className="flex justify-between text-[11px] p-2 rounded-lg bg-slate-50 dark:bg-slate-800"
+                  >
+                    <span className="font-bold">{st.employeeName}</span>
+                    <span className="tabular-nums text-emerald-700 dark:text-emerald-400 font-bold">
+                      {formatToman(st.netSettlementPayable)} تومان
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

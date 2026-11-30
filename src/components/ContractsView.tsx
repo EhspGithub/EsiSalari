@@ -1,0 +1,972 @@
+import React, { useState } from 'react';
+import {
+  FileSignature,
+  Plus,
+  Search,
+  Edit3,
+  Eye,
+  Printer,
+  Power,
+  Trash2,
+  CheckCircle2,
+  ShieldAlert,
+  Scale,
+  Briefcase,
+  X,
+  RefreshCw,
+} from 'lucide-react';
+import {
+  AnnualLaw,
+  ContractItemRule,
+  ContractTemplateMethod,
+  ContractType,
+  Employee,
+  EmploymentContractTemplate,
+  SalaryItemConfig,
+  ShiftRotationType,
+} from '../types/payroll';
+import { generateOfficialContractBodyText } from '../utils/db';
+import { getShiftRotationLabel, getShiftRotationPercent, LEGAL_WEEKLY_HOURS } from '../utils/payrollEngine';
+import { formatToman, toPersianDigits } from '../utils/numberToPersianWords';
+
+interface ContractsViewProps {
+  contracts: EmploymentContractTemplate[];
+  employees: Employee[];
+  annualLaws: Record<number, AnnualLaw>;
+  selectedYear: number;
+  salaryItemConfigs: SalaryItemConfig[];
+  onSaveContract: (contract: EmploymentContractTemplate) => void;
+  onToggleContractActive: (contractId: string) => void;
+  onDeleteContract: (contractId: string) => void;
+}
+
+export const ContractsView: React.FC<ContractsViewProps> = ({
+  contracts,
+  employees,
+  annualLaws,
+  selectedYear,
+  salaryItemConfigs,
+  onSaveContract,
+  onToggleContractActive,
+  onDeleteContract,
+}) => {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [methodFilter, setMethodFilter] = useState<'all' | ContractTemplateMethod>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const [showFormModal, setShowFormModal] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [previewContract, setPreviewContract] = useState<EmploymentContractTemplate | null>(null);
+  const [useCustomItemRules, setUseCustomItemRules] = useState(false);
+
+  const defaultLaw = annualLaws[selectedYear] || annualLaws[1404];
+
+  const buildEmptyContract = (method: ContractTemplateMethod): EmploymentContractTemplate => {
+    const codeNum = contracts.length + 1;
+    const yearLaw = annualLaws[selectedYear] || defaultLaw;
+    const isLawMethod = method === 'labor_law';
+    const title = isLawMethod
+      ? `قرارداد کار مطابق قانون کار سال ${toPersianDigits(selectedYear)}`
+      : `قرارداد اختصاصی کارفرما #${toPersianDigits(codeNum)}`;
+    const validFrom = `${selectedYear}/01/01`;
+    const validTo = `${selectedYear}/12/29`;
+
+    return {
+      id: `cnt-${Date.now()}`,
+      code: `${isLawMethod ? 'CNT-LAW' : 'CNT-CUS'}-${selectedYear}-${String(codeNum).padStart(2, '0')}`,
+      title,
+      method,
+      contractType: 'full_time',
+      referenceYear: selectedYear,
+      validFrom,
+      validTo,
+      isActive: true,
+      weeklyWorkHours: 44,
+      shiftRotationType: 'fixed',
+      baseMonthlySalary: isLawMethod ? null : yearLaw.minMonthlyWage,
+      seniorityMonthlySalary: isLawMethod ? null : yearLaw.monthlySeveranceBase,
+      housingOverride: isLawMethod ? null : yearLaw.housingAllowance,
+      groceryOverride: isLawMethod ? null : yearLaw.groceryAllowance,
+      marriageOverride: isLawMethod ? null : yearLaw.marriageAllowance,
+      itemRules: undefined,
+      specialConditions: '',
+      contractBodyText: generateOfficialContractBodyText({
+        title,
+        method,
+        year: selectedYear,
+        weeklyWorkHours: 44,
+        shiftRotationType: 'fixed',
+        baseMonthly: yearLaw.minMonthlyWage,
+        housing: yearLaw.housingAllowance,
+        grocery: yearLaw.groceryAllowance,
+        marriage: yearLaw.marriageAllowance,
+        seniority: yearLaw.monthlySeveranceBase,
+        validFrom,
+        validTo,
+      }),
+      description: '',
+      createdAt: validFrom,
+      updatedAt: validFrom,
+    };
+  };
+
+  const [form, setForm] = useState<EmploymentContractTemplate>(() => buildEmptyContract('labor_law'));
+
+  const openCreateModal = (method: ContractTemplateMethod) => {
+    setEditingId(null);
+    setUseCustomItemRules(false);
+    setForm(buildEmptyContract(method));
+    setShowFormModal(true);
+  };
+
+  const openEditModal = (cnt: EmploymentContractTemplate) => {
+    setEditingId(cnt.id);
+    setUseCustomItemRules(Boolean(cnt.itemRules && cnt.itemRules.length > 0));
+    setForm({ ...cnt, itemRules: cnt.itemRules ? cnt.itemRules.map((r) => ({ ...r })) : undefined });
+    setShowFormModal(true);
+  };
+
+  const handleRegenerateContractText = (nextForm: EmploymentContractTemplate) => {
+    const yearLaw = annualLaws[nextForm.referenceYear] || defaultLaw;
+    const baseMonthly =
+      nextForm.method === 'labor_law'
+        ? yearLaw.minMonthlyWage
+        : nextForm.baseMonthlySalary ?? yearLaw.minMonthlyWage;
+    const housing =
+      nextForm.method === 'labor_law'
+        ? yearLaw.housingAllowance
+        : nextForm.housingOverride ?? yearLaw.housingAllowance;
+    const grocery =
+      nextForm.method === 'labor_law'
+        ? yearLaw.groceryAllowance
+        : nextForm.groceryOverride ?? yearLaw.groceryAllowance;
+    const marriage =
+      nextForm.method === 'labor_law'
+        ? yearLaw.marriageAllowance
+        : nextForm.marriageOverride ?? yearLaw.marriageAllowance;
+    const seniority =
+      nextForm.method === 'labor_law'
+        ? yearLaw.monthlySeveranceBase
+        : nextForm.seniorityMonthlySalary ?? yearLaw.monthlySeveranceBase;
+
+    const generated = generateOfficialContractBodyText({
+      title: nextForm.title,
+      method: nextForm.method,
+      year: nextForm.referenceYear,
+      weeklyWorkHours: nextForm.weeklyWorkHours,
+      shiftRotationType: nextForm.shiftRotationType,
+      baseMonthly,
+      housing,
+      grocery,
+      marriage,
+      seniority,
+      validFrom: nextForm.validFrom,
+      validTo: nextForm.validTo,
+      specialConditions: nextForm.specialConditions,
+    });
+    setForm({ ...nextForm, contractBodyText: generated });
+  };
+
+  const handleSwitchMethod = (method: ContractTemplateMethod) => {
+    const yearLaw = annualLaws[form.referenceYear] || defaultLaw;
+    const updated: EmploymentContractTemplate = {
+      ...form,
+      method,
+      baseMonthlySalary: method === 'labor_law' ? null : form.baseMonthlySalary ?? yearLaw.minMonthlyWage,
+      seniorityMonthlySalary:
+        method === 'labor_law' ? null : form.seniorityMonthlySalary ?? yearLaw.monthlySeveranceBase,
+      housingOverride: method === 'labor_law' ? null : form.housingOverride ?? yearLaw.housingAllowance,
+      groceryOverride: method === 'labor_law' ? null : form.groceryOverride ?? yearLaw.groceryAllowance,
+      marriageOverride: method === 'labor_law' ? null : form.marriageOverride ?? yearLaw.marriageAllowance,
+      itemRules: method === 'labor_law' ? undefined : form.itemRules,
+    };
+    if (method === 'labor_law') {
+      setUseCustomItemRules(false);
+    }
+    handleRegenerateContractText(updated);
+  };
+
+  const handleToggleCustomRules = (checked: boolean) => {
+    setUseCustomItemRules(checked);
+    if (checked) {
+      const initialRules: ContractItemRule[] = salaryItemConfigs.map((cfg) => ({
+        code: cfg.code,
+        title: cfg.title,
+        isActive: cfg.isActive,
+        isInsurable: cfg.isInsurable,
+        isTaxable: cfg.isTaxable,
+        applyPartTimeCoefficient: cfg.applyPartTimeCoefficient,
+        applyMonthlyWorkCoefficient: cfg.applyMonthlyWorkCoefficient,
+      }));
+      setForm((prev) => ({ ...prev, itemRules: initialRules }));
+    } else {
+      setForm((prev) => ({ ...prev, itemRules: undefined }));
+    }
+  };
+
+  const handleUpdateCustomRule = (
+    code: SalaryItemConfig['code'],
+    field: keyof Pick<
+      ContractItemRule,
+      'isActive' | 'isInsurable' | 'isTaxable' | 'applyPartTimeCoefficient' | 'applyMonthlyWorkCoefficient'
+    >
+  ) => {
+    setForm((prev) => ({
+      ...prev,
+      itemRules: (prev.itemRules || []).map((r) =>
+        r.code === code ? { ...r, [field]: !r[field] } : r
+      ),
+    }));
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!form.title.trim() || !form.code.trim()) {
+      setNotice({ type: 'error', text: 'لطفاً عنوان و کد قرارداد را وارد نمایید.' });
+      return;
+    }
+    if (form.weeklyWorkHours <= 0 || form.weeklyWorkHours > 60) {
+      setNotice({ type: 'error', text: 'ساعات کار هفتگی باید بین ۱ تا ۶۰ ساعت باشد.' });
+      return;
+    }
+    const payload: EmploymentContractTemplate = {
+      ...form,
+      itemRules: form.method === 'custom_employer' && useCustomItemRules ? form.itemRules : undefined,
+      updatedAt: `${selectedYear}/08/30`,
+    };
+    onSaveContract(payload);
+    setShowFormModal(false);
+    setNotice({
+      type: 'success',
+      text: editingId
+        ? `قرارداد «${payload.title}» با موفقیت ویرایش شد (فیش‌های قطعی ماه‌های گذشته محفوظ ماندند).`
+        : `قرارداد جدید «${payload.title}» ثبت شد و اکنون در فرم تعریف پرسنل قابل انتخاب است.`,
+    });
+    setTimeout(() => setNotice(null), 5000);
+  };
+
+  const handleAttemptDelete = (cnt: EmploymentContractTemplate) => {
+    const assignedCount = employees.filter(
+      (e) =>
+        e.currentContractId === cnt.id ||
+        (e.contractHistory || []).some((h) => h.contractId === cnt.id)
+    ).length;
+
+    if (assignedCount > 0) {
+      setNotice({
+        type: 'error',
+        text: `حذف قرارداد «${cnt.title}» مجاز نیست؛ زیرا در پرونده یا تاریخچه ${toPersianDigits(assignedCount)} کارمند ثبت شده است. می‌توانید آن را غیرفعال کنید.`,
+      });
+      setTimeout(() => setNotice(null), 6000);
+      return;
+    }
+
+    onDeleteContract(cnt.id);
+    setNotice({ type: 'success', text: `قرارداد «${cnt.title}» حذف شد.` });
+    setTimeout(() => setNotice(null), 4000);
+  };
+
+  const filteredContracts = contracts.filter((c) => {
+    const matchSearch =
+      c.title.includes(searchQuery) ||
+      c.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      c.description.includes(searchQuery);
+    const matchMethod = methodFilter === 'all' ? true : c.method === methodFilter;
+    const matchStatus =
+      statusFilter === 'all' ? true : statusFilter === 'active' ? c.isActive : !c.isActive;
+    return matchSearch && matchMethod && matchStatus;
+  });
+
+  const activeYearLaw = annualLaws[form.referenceYear] || defaultLaw;
+
+  return (
+    <div className="space-y-6">
+      {/* هدر مدیریت قراردادها */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 flex flex-wrap items-center justify-between gap-4 no-print">
+        <div className="flex items-center gap-3">
+          <div className="w-12 h-12 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+            <FileSignature className="w-6 h-6" />
+          </div>
+          <div>
+            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
+              مدیریت قراردادهای کاری (قانون کار و اختصاصی کارفرما)
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              انواع قراردادهای تمام‌وقت، پاره‌وقت و نوبت‌کاری را یک‌بار تعریف کنید و هنگام تعریف یا ویرایش پرسنل به آن‌ها اختصاص دهید.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            onClick={() => openCreateModal('labor_law')}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Scale className="w-4 h-4" />
+            <span>قرارداد جدید مطابق قانون کار</span>
+          </button>
+          <button
+            onClick={() => openCreateModal('custom_employer')}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold shadow-sm transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            <span>قرارداد اختصاصی کارفرما</span>
+          </button>
+        </div>
+      </div>
+
+      {notice && (
+        <div
+          className={`p-4 rounded-xl border text-xs font-bold flex items-center gap-2.5 no-print ${
+            notice.type === 'error'
+              ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+              : 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+          }`}
+        >
+          {notice.type === 'error' ? (
+            <ShieldAlert className="w-5 h-5 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-5 h-5 shrink-0" />
+          )}
+          <span>{notice.text}</span>
+        </div>
+      )}
+
+      {/* فیلتر و جستجو */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-5 no-print">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="relative flex-1 min-w-[240px] max-w-md">
+            <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="جستجو بر اساس عنوان یا کد قرارداد..."
+              className="w-full pr-10 pl-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs">
+              {[
+                { id: 'all', label: 'همه روش‌ها' },
+                { id: 'labor_law', label: 'مطابق قانون کار' },
+                { id: 'custom_employer', label: 'اختصاصی کارفرما' },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setMethodFilter(t.id as any)}
+                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
+                    methodFilter === t.id
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs">
+              {[
+                { id: 'all', label: 'همه وضعیت‌ها' },
+                { id: 'active', label: 'فعال' },
+                { id: 'inactive', label: 'غیرفعال' },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setStatusFilter(t.id as any)}
+                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
+                    statusFilter === t.id
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* جدول قراردادها */}
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs border-collapse">
+            <thead>
+              <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
+                <th className="py-3 px-3 text-right">کد / عنوان قرارداد</th>
+                <th className="py-3 px-3 text-center">روش و نوع</th>
+                <th className="py-3 px-3 text-center">ساعت هفتگی / ضریب پاره‌وقت</th>
+                <th className="py-3 px-3 text-center">نوبت‌کاری</th>
+                <th className="py-3 px-3 text-center">حقوق پایه مبنا</th>
+                <th className="py-3 px-3 text-center">اعتبار قرارداد</th>
+                <th className="py-3 px-3 text-center">پرسنل متصل</th>
+                <th className="py-3 px-3 text-center">وضعیت</th>
+                <th className="py-3 px-3 text-center">عملیات</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              {filteredContracts.map((cnt) => {
+                const yearLaw = annualLaws[cnt.referenceYear] || defaultLaw;
+                const effectiveBase =
+                  cnt.method === 'labor_law'
+                    ? yearLaw.minMonthlyWage
+                    : cnt.baseMonthlySalary ?? yearLaw.minMonthlyWage;
+                const ptPercent =
+                  cnt.weeklyWorkHours >= LEGAL_WEEKLY_HOURS
+                    ? 100
+                    : Number(((cnt.weeklyWorkHours / LEGAL_WEEKLY_HOURS) * 100).toFixed(2));
+                const linkedCount = employees.filter((e) => e.currentContractId === cnt.id).length;
+
+                return (
+                  <tr key={cnt.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                    <td className="py-3 px-3">
+                      <div className="font-bold text-slate-900 dark:text-white">{cnt.title}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        کد: <span className="font-mono font-semibold">{cnt.code}</span>
+                        {cnt.itemRules && cnt.itemRules.length > 0 && ' · دارای تنظیمات ضریب اختصاصی'}
+                      </div>
+                    </td>
+                    <td className="py-3 px-3 text-center">
+                      <div className="font-bold text-slate-800 dark:text-slate-200">
+                        {cnt.method === 'labor_law' ? 'مطابق قانون کار' : 'اختصاصی کارفرما'}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {cnt.contractType === 'full_time'
+                          ? 'تمام‌وقت'
+                          : cnt.contractType === 'part_time'
+                          ? 'پاره‌وقت'
+                          : cnt.contractType === 'hourly'
+                          ? 'ساعتی'
+                          : 'روزمزد'}
+                      </div>
+                    </td>
+                    <td className="py-3 px-3 text-center tabular-nums">
+                      <div className="font-bold">{toPersianDigits(cnt.weeklyWorkHours)} ساعت</div>
+                      <div className="text-[11px] text-blue-600 dark:text-blue-400 font-semibold">
+                        ضریب: {toPersianDigits(ptPercent)}٪
+                      </div>
+                    </td>
+                    <td className="py-3 px-3 text-center text-[11px] font-semibold">
+                      {getShiftRotationPercent(cnt.shiftRotationType) > 0
+                        ? `${toPersianDigits(getShiftRotationPercent(cnt.shiftRotationType))}٪ نوبت‌کاری`
+                        : 'ثابت (۰٪)'}
+                    </td>
+                    <td className="py-3 px-3 text-center tabular-nums">
+                      <div className="font-bold text-slate-900 dark:text-white">
+                        {formatToman(effectiveBase)} تومان
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        {cnt.method === 'labor_law'
+                          ? `خودکار از بخشنامه ${toPersianDigits(cnt.referenceYear)}`
+                          : 'مبلغ توافقی قرارداد'}
+                      </div>
+                    </td>
+                    <td className="py-3 px-3 text-center tabular-nums text-[11px]">
+                      <div>{toPersianDigits(cnt.validFrom)}</div>
+                      <div className="text-slate-500">تا {toPersianDigits(cnt.validTo)}</div>
+                    </td>
+                    <td className="py-3 px-3 text-center font-bold tabular-nums">
+                      {toPersianDigits(linkedCount)} نفر
+                    </td>
+                    <td className="py-3 px-3 text-center">
+                      {cnt.isActive ? (
+                        <span className="text-emerald-700 dark:text-emerald-400 font-bold">فعال</span>
+                      ) : (
+                        <span className="text-amber-600 font-bold">غیرفعال</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-3 text-center">
+                      <div className="flex items-center justify-center gap-1">
+                        <button
+                          onClick={() => setPreviewContract(cnt)}
+                          title="پیش‌نمایش و چاپ قرارداد"
+                          className="p-1.5 rounded-lg text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/50 cursor-pointer"
+                        >
+                          <Eye className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => openEditModal(cnt)}
+                          title="ویرایش قرارداد"
+                          className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => onToggleContractActive(cnt.id)}
+                          title={cnt.isActive ? 'غیرفعال‌سازی' : 'فعال‌سازی'}
+                          className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-50 cursor-pointer"
+                        >
+                          <Power className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => handleAttemptDelete(cnt)}
+                          title="حذف قرارداد (فقط در صورت عدم اتصال به پرسنل)"
+                          className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* مودال تعریف / ویرایش قرارداد */}
+      {showFormModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto no-print">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-4xl w-full p-6 space-y-5 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
+              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                {editingId ? `ویرایش قرارداد: ${form.title}` : 'تعریف قرارداد کاری جدید'}
+              </h3>
+              <button
+                onClick={() => setShowFormModal(false)}
+                className="p-1 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* انتخاب روش تعریف قرارداد */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => handleSwitchMethod('labor_law')}
+                className={`p-4 rounded-xl border text-right transition-all cursor-pointer ${
+                  form.method === 'labor_law'
+                    ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/30'
+                    : 'border-slate-200 dark:border-slate-800'
+                }`}
+              >
+                <div className="flex items-center gap-2 font-extrabold text-sm text-slate-900 dark:text-white">
+                  <Scale className="w-4 h-4 text-emerald-600" />
+                  <span>روش اول: قرارداد مطابق قانون کار</span>
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">
+                  مقادیر حقوق پایه، بن، حق مسکن، حق تأهل و پایه سنوات به‌صورت خودکار از بخشنامه سال انتخاب‌شده خوانده می‌شوند.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSwitchMethod('custom_employer')}
+                className={`p-4 rounded-xl border text-right transition-all cursor-pointer ${
+                  form.method === 'custom_employer'
+                    ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/30'
+                    : 'border-slate-200 dark:border-slate-800'
+                }`}
+              >
+                <div className="flex items-center gap-2 font-extrabold text-sm text-slate-900 dark:text-white">
+                  <Briefcase className="w-4 h-4 text-blue-600" />
+                  <span>روش دوم: قرارداد اختصاصی کارفرما</span>
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">
+                  تعیین آزاد مبلغ حقوق پایه، مزایا، ساعات کار هفتگی، نوبت‌کاری، مشمولیت بیمه/مالیات و ضرایب اختصاصی هر آیتم.
+                </p>
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmit} className="space-y-5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-bold mb-1">عنوان قرارداد *</label>
+                  <input
+                    type="text"
+                    value={form.title}
+                    onChange={(e) => setForm({ ...form, title: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold mb-1">کد قرارداد *</label>
+                  <input
+                    type="text"
+                    value={form.code}
+                    onChange={(e) => setForm({ ...form, code: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
+                    dir="ltr"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">نوع قرارداد</label>
+                  <select
+                    value={form.contractType}
+                    onChange={(e) => {
+                      const nextType = e.target.value as ContractType;
+                      setForm({
+                        ...form,
+                        contractType: nextType,
+                        weeklyWorkHours: nextType === 'part_time' && form.weeklyWorkHours === 44 ? 36 : form.weeklyWorkHours,
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                  >
+                    <option value="full_time">تمام‌وقت</option>
+                    <option value="part_time">پاره‌وقت</option>
+                    <option value="hourly">ساعتی</option>
+                    <option value="daily">روزمزد</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">سال مبنای قوانین و بخشنامه</label>
+                  <select
+                    value={form.referenceYear}
+                    onChange={(e) => {
+                      const yr = Number(e.target.value);
+                      const next = { ...form, referenceYear: yr };
+                      handleRegenerateContractText(next);
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                  >
+                    {Object.keys(annualLaws)
+                      .map(Number)
+                      .sort()
+                      .map((yr) => (
+                        <option key={yr} value={yr}>
+                          سال مالی {toPersianDigits(yr)}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">
+                    ساعات کار هفتگی (ضریب پاره‌وقت:{' '}
+                    {toPersianDigits(
+                      (Math.min(1, form.weeklyWorkHours / LEGAL_WEEKLY_HOURS) * 100).toFixed(2)
+                    )}
+                    ٪)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={60}
+                    step="0.5"
+                    value={form.weeklyWorkHours}
+                    onChange={(e) => setForm({ ...form, weeklyWorkHours: Number(e.target.value) })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">تاریخ شروع اعتبار (شمسی)</label>
+                  <input
+                    type="text"
+                    value={form.validFrom}
+                    onChange={(e) => setForm({ ...form, validFrom: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">تاریخ پایان اعتبار (شمسی)</label>
+                  <input
+                    type="text"
+                    value={form.validTo}
+                    onChange={(e) => setForm({ ...form, validTo: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">الگوی شیفت و نوبت‌کاری (ماده ۵۶)</label>
+                  <select
+                    value={form.shiftRotationType}
+                    onChange={(e) =>
+                      setForm({ ...form, shiftRotationType: e.target.value as ShiftRotationType })
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                  >
+                    <option value="fixed">شیفت ثابت بدون گردش (۰٪)</option>
+                    <option value="morning_evening">گردش صبح و عصر (۱۰٪)</option>
+                    <option value="three_shifts">گردش صبح، عصر و شب (۱۵٪)</option>
+                    <option value="night_combo">گردش صبح و شب یا عصر و شب (۲۲.۵٪)</option>
+                  </select>
+                </div>
+              </div>
+
+              {/* مبالغ قرارداد: خواندن خودکار در روش قانون کار یا ورودی دستی در روش اختصاصی */}
+              {form.method === 'labor_law' ? (
+                <div className="p-4 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 space-y-2">
+                  <div className="text-xs font-extrabold text-emerald-900 dark:text-emerald-200">
+                    مقادیر خودکار خوانده‌شده از تنظیمات قانونی سال {toPersianDigits(form.referenceYear)} (بخشنامه {activeYearLaw.circularNumber}):
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs tabular-nums">
+                    <div>
+                      <span className="text-slate-500 block">حقوق پایه:</span>
+                      <strong>{formatToman(activeYearLaw.minMonthlyWage)}</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">بن کارگری:</span>
+                      <strong>{formatToman(activeYearLaw.groceryAllowance)}</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">حق مسکن:</span>
+                      <strong>{formatToman(activeYearLaw.housingAllowance)}</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">حق تأهل:</span>
+                      <strong>{formatToman(activeYearLaw.marriageAllowance)}</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">پایه سنوات:</span>
+                      <strong>{formatToman(activeYearLaw.monthlySeveranceBase)}</strong>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="p-4 rounded-xl bg-blue-50/60 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 space-y-4">
+                  <div className="text-xs font-extrabold text-blue-950 dark:text-blue-200">
+                    مبالغ مبنای ماهانه قرارداد اختصاصی کارفرما (تومان):
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold mb-1">حقوق پایه ماهانه</label>
+                      <input
+                        type="number"
+                        value={form.baseMonthlySalary ?? 0}
+                        onChange={(e) =>
+                          setForm({ ...form, baseMonthlySalary: Number(e.target.value) })
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold mb-1">پایه سنوات ماهانه</label>
+                      <input
+                        type="number"
+                        value={form.seniorityMonthlySalary ?? 0}
+                        onChange={(e) =>
+                          setForm({ ...form, seniorityMonthlySalary: Number(e.target.value) })
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold mb-1">بن کارگری</label>
+                      <input
+                        type="number"
+                        value={form.groceryOverride ?? 0}
+                        onChange={(e) =>
+                          setForm({ ...form, groceryOverride: Number(e.target.value) })
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold mb-1">حق مسکن</label>
+                      <input
+                        type="number"
+                        value={form.housingOverride ?? 0}
+                        onChange={(e) =>
+                          setForm({ ...form, housingOverride: Number(e.target.value) })
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold tabular-nums"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold mb-1">حق تأهل</label>
+                      <input
+                        type="number"
+                        value={form.marriageOverride ?? 0}
+                        onChange={(e) =>
+                          setForm({ ...form, marriageOverride: Number(e.target.value) })
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold tabular-nums"
+                      />
+                    </div>
+                  </div>
+
+                  {/* تنظیمات اختصاصی ضرایب، بیمه و مالیات در سطح قرارداد */}
+                  <div className="pt-2 border-t border-blue-200 dark:border-blue-800 space-y-2">
+                    <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={useCustomItemRules}
+                        onChange={(e) => handleToggleCustomRules(e.target.checked)}
+                        className="w-4 h-4 accent-blue-600"
+                      />
+                      <span>
+                        تعیین قوانین اختصاصی بیمه، مالیات و ضرایب پاره‌وقت/کارکرد ماهانه برای این قرارداد (در غیر این صورت از تنظیمات منوی «حقوق و مزایا» پیروی می‌کند)
+                      </span>
+                    </label>
+
+                    {useCustomItemRules && form.itemRules && (
+                      <div className="overflow-x-auto bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-2">
+                        <table className="w-full text-[11px] border-collapse">
+                          <thead>
+                            <tr className="bg-slate-100 dark:bg-slate-800">
+                              <th className="py-2 px-2 text-right">آیتم</th>
+                              <th className="py-2 px-2 text-center">فعال</th>
+                              <th className="py-2 px-2 text-center">ضریب پاره‌وقت</th>
+                              <th className="py-2 px-2 text-center">ضریب کارکرد ماهانه</th>
+                              <th className="py-2 px-2 text-center">بیمه</th>
+                              <th className="py-2 px-2 text-center">مالیات</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                            {form.itemRules.map((rule) => (
+                              <tr key={rule.code}>
+                                <td className="py-1.5 px-2 font-bold">{rule.title}</td>
+                                <td className="py-1.5 px-2 text-center">
+                                  <input
+                                    type="checkbox"
+                                    checked={rule.isActive}
+                                    onChange={() => handleUpdateCustomRule(rule.code, 'isActive')}
+                                  />
+                                </td>
+                                <td className="py-1.5 px-2 text-center">
+                                  <input
+                                    type="checkbox"
+                                    checked={rule.applyPartTimeCoefficient}
+                                    onChange={() =>
+                                      handleUpdateCustomRule(rule.code, 'applyPartTimeCoefficient')
+                                    }
+                                  />
+                                </td>
+                                <td className="py-1.5 px-2 text-center">
+                                  <input
+                                    type="checkbox"
+                                    checked={rule.applyMonthlyWorkCoefficient}
+                                    onChange={() =>
+                                      handleUpdateCustomRule(
+                                        rule.code,
+                                        'applyMonthlyWorkCoefficient'
+                                      )
+                                    }
+                                  />
+                                </td>
+                                <td className="py-1.5 px-2 text-center">
+                                  <input
+                                    type="checkbox"
+                                    checked={rule.isInsurable}
+                                    onChange={() =>
+                                      handleUpdateCustomRule(rule.code, 'isInsurable')
+                                    }
+                                  />
+                                </td>
+                                <td className="py-1.5 px-2 text-center">
+                                  <input
+                                    type="checkbox"
+                                    checked={rule.isTaxable}
+                                    onChange={() => handleUpdateCustomRule(rule.code, 'isTaxable')}
+                                  />
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-bold mb-1">شرایط اختصاصی و توضیحات قرارداد</label>
+                <input
+                  type="text"
+                  value={form.specialConditions}
+                  onChange={(e) => setForm({ ...form, specialConditions: e.target.value })}
+                  placeholder="مثلاً: شیفت چرخشی یک‌روزدرمیان، محرمانگی، پاداش بهره‌وری..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs font-bold">متن رسمی قرارداد (قابل ویرایش و چاپ A4)</label>
+                  <button
+                    type="button"
+                    onClick={() => handleRegenerateContractText(form)}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:underline cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>تولید مجدد متن استاندارد از مقادیر بالا</span>
+                  </button>
+                </div>
+                <textarea
+                  rows={8}
+                  value={form.contractBodyText}
+                  onChange={(e) => setForm({ ...form, contractBodyText: e.target.value })}
+                  className="w-full p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs leading-relaxed"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setShowFormModal(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold cursor-pointer"
+                >
+                  انصراف
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2.5 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold cursor-pointer"
+                >
+                  ذخیره قرارداد
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* مودال پیش‌نمایش و چاپ رسمی قرارداد (A4 / PDF) */}
+      {previewContract && (
+        <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white text-slate-900 rounded-2xl border border-slate-300 max-w-3xl w-full p-7 space-y-5 max-h-[92vh] overflow-y-auto shadow-2xl">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200 no-print">
+              <h3 className="text-base font-extrabold text-[#102C54]">
+                پیش‌نمایش رسمی و چاپ قرارداد — {previewContract.code}
+              </h3>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#163B6D] text-white text-xs font-bold cursor-pointer"
+                >
+                  <Printer className="w-4 h-4" />
+                  <span>چاپ / خروجی PDF</span>
+                </button>
+                <button
+                  onClick={() => setPreviewContract(null)}
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div id="printable-payslip-area" className="space-y-4">
+              <div className="text-center border-b-2 border-[#133863] pb-3">
+                <div className="text-lg font-extrabold text-[#102C54]">{previewContract.title}</div>
+                <div className="text-xs text-slate-600 mt-1">
+                  کد قرارداد: {previewContract.code} · اعتبار: {toPersianDigits(previewContract.validFrom)} الی{' '}
+                  {toPersianDigits(previewContract.validTo)} · ساعات کار هفتگی:{' '}
+                  {toPersianDigits(previewContract.weeklyWorkHours)} ساعت
+                </div>
+              </div>
+
+              <pre className="whitespace-pre-wrap font-sans text-xs leading-7 text-slate-800 bg-slate-50 p-5 rounded-xl border border-slate-200">
+                {previewContract.contractBodyText}
+              </pre>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -16,9 +16,74 @@ export type MaritalStatus = 'single' | 'married';
 export type EmploymentType = 'official' | 'contractual' | 'project' | 'hourly';
 export type ContractType = 'full_time' | 'part_time' | 'hourly' | 'daily';
 
+export type ShiftRotationType =
+  | 'fixed' // شیفت ثابت (بدون فوق‌العاده نوبت‌کاری - ۰٪)
+  | 'morning_evening' // گردش صبح و عصر (۱۰٪ ماده ۵۶ قانون کار)
+  | 'three_shifts' // گردش صبح، عصر و شب (۱۵٪ ماده ۵۶ قانون کار)
+  | 'night_combo'; // گردش صبح و شب یا عصر و شب (۲۲.۵٪ ماده ۵۶ قانون کار)
+
+export interface ContractItemRule {
+  code: SalaryItemConfig['code'];
+  title: string;
+  isActive: boolean;
+  customAmount?: number | null; // null/undefined means read from AnnualLaw
+  isInsurable: boolean;
+  isTaxable: boolean;
+  applyPartTimeCoefficient: boolean;
+  applyMonthlyWorkCoefficient: boolean;
+}
+
+export type ContractTemplateMethod = 'labor_law' | 'custom_employer';
+
+export interface EmploymentContractTemplate {
+  id: string;
+  code: string;
+  title: string;
+  method: ContractTemplateMethod; // روش اول: مطابق قانون کار | روش دوم: اختصاصی کارفرما
+  contractType: ContractType;
+  referenceYear: number; // سال مبنای قوانین برای قرارداد قانون کار
+  validFrom: string; // تاریخ شروع اعتبار (شمسی)
+  validTo: string; // تاریخ پایان اعتبار (شمسی)
+  isActive: boolean;
+  weeklyWorkHours: number; // مثلاً ۴۴ (تمام‌وقت) یا ۳۶ (پاره‌وقت)
+  shiftRotationType: ShiftRotationType;
+  baseMonthlySalary: number | null; // null برای قرارداد مطابق قانون کار (از تنظیمات سال خوانده می‌شود)
+  seniorityMonthlySalary: number | null; // null = خواندن از بخشنامه سال
+  housingOverride: number | null;
+  groceryOverride: number | null;
+  marriageOverride: number | null;
+  itemRules?: ContractItemRule[];
+  specialConditions: string;
+  contractBodyText: string;
+  description: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EmployeeContractAssignment {
+  id: string;
+  contractId: string;
+  contractTitle: string;
+  contractCode: string;
+  workshopId: string;
+  workshopName: string;
+  startDate: string; // تاریخ شروع قرارداد (شمسی)
+  endDate: string; // تاریخ پایان قرارداد (شمسی)
+  status: 'active' | 'expired' | 'replaced' | 'terminated';
+  baseMonthlySnapshot: number | null;
+  weeklyWorkHoursSnapshot: number;
+  shiftRotationSnapshot: ShiftRotationType;
+  note?: string;
+  assignedAt: string;
+}
+
 export interface Employee {
   id: string;
   workshopId: string;
+  currentContractId: string;
+  contractStartDate: string;
+  contractEndDate: string;
+  contractHistory: EmployeeContractAssignment[];
   personnelCode: string;
   fullName: string;
   fatherName: string;
@@ -44,8 +109,10 @@ export interface Employee {
   shebaNumber: string;
   taxExemptionStatus: 'normal' | 'free_zone' | 'veteran_exempt';
   insuranceStatus: 'insured' | 'retired_exempt' | 'employer_exempt';
-  agreedBaseMonthly: number; // مبلغ حقوق پایه توافقی/قانونی (تومان)
-  agreedSeniorityMonthly: number; // پایه سنوات ماهانه فرد بر اساس سابقه (تومان)
+  /** @deprecated Kept optional solely for backward-compatible migration; authoritative salary comes from assigned contract */
+  agreedBaseMonthly?: number;
+  /** @deprecated Kept optional solely for backward-compatible migration; authoritative seniority comes from contract/law */
+  agreedSeniorityMonthly?: number;
   previousYearsExperience: number;
   lastSeveranceBaseDate: string;
   hasPayrollHistory: boolean;
@@ -72,7 +139,7 @@ export interface AnnualLaw {
   overtimeRatePercent: number; // ۴۰٪
   nightShiftRatePercent: number; // ۳۵٪
   fridayWorkRatePercent: number; // ۴۰٪ فوق‌العاده جمعه‌کاری ماده ۶۲
-  shiftWorkRatePercent: number; // نوبت‌کاری ۱۵٪
+  shiftWorkRatePercent: number; // نوبت‌کاری پیش‌فرض ۱۵٪
   missionDailyMin: number; // حداقل فوق‌العاده روزانه مأموریت
   taxExemptionMonthlyCeiling: number; // سقف معافیت مالیاتی ماهانه
   taxBrackets: TaxBracket[];
@@ -110,7 +177,12 @@ export interface SalaryItemConfig {
   defaultAmount: number;
   isInsurable: boolean;
   isTaxable: boolean;
-  applyWorkCoefficient: boolean; // اعمال ضریب کارکرد (مثلاً ۲۰/۳۰)
+  /** اعمال ضریب پاره‌وقت (ساعات کار هفتگی ÷ ۴۴) */
+  applyPartTimeCoefficient: boolean;
+  /** اعمال ضریب کارکرد ماهانه (روزهای تقویمی اشتغال ÷ روزهای مبنای ماه) */
+  applyMonthlyWorkCoefficient: boolean;
+  /** @deprecated Legacy alias preserved for migration compatibility */
+  applyWorkCoefficient?: boolean;
   isActive: boolean;
   isEditable: boolean;
   mandatoryWorkCoefficientWarning?: string;
@@ -123,7 +195,10 @@ export interface AttendanceRecord {
   year: number;
   month: number; // 1..12
   standardMonthDays: number; // 30
-  actualWorkDays: number; // روزهای کارکرد واقعی
+  /** ساعات کار هفتگی مبنای این ماه (اگر خالی باشد از قرارداد خوانده می‌شود) */
+  weeklyWorkHours?: number;
+  /** تعداد روزهای تقویمی اشتغال در ماه (شامل جمعه‌های تعطیل با مزد) */
+  actualWorkDays: number;
   actualWorkHours: number; // ساعات حضور و کارکرد واقعی
   overtimeHours: number; // ساعات اضافه‌کاری
   undertimeHours: number; // ساعات کسر کار
@@ -164,10 +239,17 @@ export interface PayslipLineItem {
   row: number;
   code: string;
   title: string;
-  amount: number;
+  baseAmount: number; // مبلغ مبنای ماهانه قبل از اعمال ضرایب
+  amount: number; // مبلغ نهایی پس از اعمال ضرایب
   isInsurable: boolean;
   isTaxable: boolean;
-  coefficientApplied: boolean;
+  partTimeCoefficientApplied: boolean;
+  monthlyCoefficientApplied: boolean;
+  effectiveCoefficient: number;
+  coefficientLabel: string; // توضیح شفاف ضریب اعمال‌شده برای نمایش در فیش
+  formulaSummary: string;
+  /** @deprecated Legacy alias */
+  coefficientApplied?: boolean;
 }
 
 export interface PayslipDeductionItem {
@@ -180,11 +262,17 @@ export interface PayslipDeductionItem {
 export interface CalculatedPayrollResult {
   employee: Employee;
   workshop: Workshop;
+  contract?: EmploymentContractTemplate;
   attendance: AttendanceRecord;
   law: AnnualLaw;
   payslipNumber: string;
   issueDate: string;
-  workCoefficient: number; // مثلاً ۲۰/۳۰ = ۰.۶۶۶۷
+  weeklyWorkHours: number;
+  partTimeCoefficient: number; // مثلاً ۳۶ ÷ ۴۴ = ۰.۸۱۸۲
+  monthlyWorkCoefficient: number; // مثلاً ۲۲ ÷ ۳۰ = ۰.۷۳۳۳
+  finalCoefficient: number; // مثلاً ۰.۸۱۸۲ × ۰.۷۳۳۳ = ۰.۶۰۰۰
+  /** @deprecated Alias of monthlyWorkCoefficient */
+  workCoefficient: number;
   effectivePaidDays: number;
   earnings: PayslipLineItem[];
   deductions: PayslipDeductionItem[];
@@ -202,6 +290,18 @@ export interface CalculatedPayrollResult {
   netPayable: number;
   netPayableInWords: string;
   warnings: string[];
+  isFinalized?: boolean;
+  finalizedAt?: string;
+}
+
+export interface FinalizedPayslipRecord {
+  id: string; // `${employeeId}-${year}-${month}`
+  employeeId: string;
+  workshopId: string;
+  year: number;
+  month: number;
+  finalizedAt: string;
+  snapshot: CalculatedPayrollResult;
 }
 
 export interface EndOfServiceSettlement {

@@ -3,21 +3,27 @@ import {
   AttendanceRecord,
   Employee,
   EmployeeLoan,
+  EmploymentContractTemplate,
   EndOfServiceSettlement,
+  FinalizedPayslipRecord,
   SalaryItemConfig,
   Workshop,
 } from '../types/payroll';
+import { formatToman, toPersianDigits } from './numberToPersianWords';
+import { getShiftRotationLabel } from './payrollEngine';
 
 export interface PayrollDatabaseSnapshot {
   version: string;
   exportedAt: string;
   workshops: Workshop[];
+  contracts: EmploymentContractTemplate[];
   employees: Employee[];
   annualLaws: Record<number, AnnualLaw>;
   salaryItemConfigs: SalaryItemConfig[];
   attendanceRecords: AttendanceRecord[];
   loans: EmployeeLoan[];
   settlements: EndOfServiceSettlement[];
+  finalizedPayslips: FinalizedPayslipRecord[];
 }
 
 const DB_NAME = 'ParsianPayrollIndexedDB_v1';
@@ -25,7 +31,77 @@ const DB_VERSION = 1;
 const STORE_NAME = 'app_state';
 const SNAPSHOT_KEY = 'primary_snapshot';
 
-// داده‌های اولیه غنی و واقعی منطبق با تصویر مرجع («شرکت توسعه فناوری پارسیان» و فیش «علی محمدی»)
+/**
+ * تولید متن استاندارد قرارداد کار مطابق ماده ۱۰ قانون کار جمهوری اسلامی ایران
+ */
+export function generateOfficialContractBodyText(params: {
+  title: string;
+  method: 'labor_law' | 'custom_employer';
+  year: number;
+  weeklyWorkHours: number;
+  shiftRotationType: EmploymentContractTemplate['shiftRotationType'];
+  baseMonthly: number;
+  housing: number;
+  grocery: number;
+  marriage: number;
+  seniority: number;
+  validFrom: string;
+  validTo: string;
+  specialConditions?: string;
+}): string {
+  const {
+    title,
+    method,
+    year,
+    weeklyWorkHours,
+    shiftRotationType,
+    baseMonthly,
+    housing,
+    grocery,
+    marriage,
+    seniority,
+    validFrom,
+    validTo,
+    specialConditions,
+  } = params;
+
+  const workMode =
+    weeklyWorkHours >= 44
+      ? 'تمام‌وقت (۴۴ ساعت کار هفتگی مطابق ماده ۵۱ قانون کار)'
+      : `پاره‌وقت (${toPersianDigits(weeklyWorkHours)} ساعت کار هفتگی با ضریب پاره‌وقت ${toPersianDigits(((weeklyWorkHours / 44) * 100).toFixed(2))} درصد)`;
+
+  return `بسمه تعالی
+قرارداد کار ${method === 'labor_law' ? 'مطابق قانون کار جمهوری اسلامی ایران' : 'اختصاصی کارفرما'} — ${title}
+
+ماده ۱ - موضوع قرارداد:
+انجام امور محوله در کارگاه محل اشتغال وفق ضوابط، شرح وظایف و آیین‌نامه انضباطی کارفرما، منطبق با ماده ۱۰ قانون کار جمهوری اسلامی ایران برای سال مالی ${toPersianDigits(year)}.
+
+ماده ۲ - مدت اعتبار قرارداد:
+این قرارداد از تاریخ ${toPersianDigits(validFrom)} لغایت ${toPersianDigits(validTo)} معتبر بوده و تمدید آن منوط به توافق کتبی طرفین و ثبت در تاریخچه قراردادهای پرسنلی است.
+
+ماده ۳ - ساعات کار و نوبت‌کاری:
+الگوی اشتغال کارمند به‌صورت ${workMode} تعیین می‌گردد.
+وضعیت شیفت کاری: ${getShiftRotationLabel(shiftRotationType)}.
+روز تعطیل هفتگی کارمند جمعه (با استفاده از مزد طبق ماده ۶۲ قانون کار) بوده و مرخصی استحقاقی سالانه مطابق ماده ۶۴ قانون کار محاسبه می‌شود.
+
+ماده ۴ - حق‌السعی، حقوق و مزایای مبنای ماهانه (تومان):
+- حقوق پایه ماهانه مبنا: ${formatToman(baseMonthly)} تومان
+- کمک‌هزینه اقلام مصرفی خانوار (بن کارگری): ${formatToman(grocery)} تومان
+- حق مسکن ماهانه: ${formatToman(housing)} تومان
+- حق تأهل (در صورت تأهل): ${formatToman(marriage)} تومان
+- پایه سنوات ماهانه (در صورت احراز سابقه قانونی): ${formatToman(seniority)} تومان
+- فوق‌العاده اضافه‌کاری (ماده ۵۹): ۴۰٪ مازاد بر مزد هر ساعت کار عادی
+- فوق‌العاده جمعه‌کاری (ماده ۶۲) و نوبت‌کاری (ماده ۵۶): مطابق بخشنامه مصوب سال ${toPersianDigits(year)} و جدول ضرایب مصوب کارفرما.
+
+ماده ۵ - بیمه و مالیات:
+کارفرما مکلف است مطابق ماده ۱۴۸ قانون کار نسبت به بیمه نمودن کارمند نزد سازمان تأمین اجتماعی و کسر و پرداخت مالیات حقوق طبق قانون مالیات‌های مستقیم اقدام نماید.
+
+ماده ۶ - شرایط اختصاصی:
+${specialConditions?.trim() || 'رعایت محرمانگی اطلاعات کارگاه، حفظ اموال شرکت و پیروی از مقررات ایمنی و بهداشت کار الزامی است.'}
+
+امضاء و مهر کارفرما: ___________________          امضاء و اثر انگشت کارمند: ___________________`;
+}
+
 export const INITIAL_WORKSHOPS: Workshop[] = [
   {
     id: 'ws-parsian-1',
@@ -51,6 +127,19 @@ export const INITIAL_WORKSHOPS: Workshop[] = [
     phone: '026-34559010',
     address: 'البرز، شهرک صنعتی اشتهارد، بلوار حسابی، قطعه ۲۴',
     description: 'شعبه تولیدی و مونتاژ تجهیزات الکترونیکی',
+    isActive: true,
+  },
+  {
+    id: 'ws-parsian-3',
+    name: 'داروخانه و کلینیک شبانه‌روزی مهر پارسیان',
+    departmentSubtitle: 'مدیریت امور پرسنلی و شیفت‌های درمانی',
+    employerName: 'دکتر مهران مهرآور',
+    nationalId: '14009981240',
+    socialSecurityCode: '0419823311',
+    economicCode: '411512987654',
+    phone: '021-44221100',
+    address: 'تهران، بلوار فردوس شرق، نبش خیابان ولیعصر، پلاک ۱۱۸',
+    description: 'کارگاه خدماتی و درمانی با الگوی شیفت‌های چرخشی صبح و عصر',
     isActive: true,
   },
 ];
@@ -94,18 +183,18 @@ export const INITIAL_LAWS: Record<number, AnnualLaw> = {
     minDailyWage: 346365,
     minMonthlyWage: 10390968,
     hourlyWage: 47231,
-    housingAllowance: 9000000, // در تصویر مرجع: حق مسکن و رفاه توافقی/سازمانی ۹,۰۰۰,۰۰۰ تومان
-    groceryAllowance: 12000000, // در تصویر مرجع: بن خواروبار و رفاهی ۱۲,۰۰۰,۰۰۰ تومان
+    housingAllowance: 9000000,
+    groceryAllowance: 12000000,
     marriageAllowance: 500000,
-    childAllowancePerChild: 3000000, // در تصویر مرجع: حق اولاد (۱ فرزند) ۳,۰۰۰,۰۰۰ تومان
+    childAllowancePerChild: 3000000,
     dailySeveranceBase: 100000,
-    monthlySeveranceBase: 3000000, // در تصویر مرجع: پایه سنوات ۳,۰۰۰,۰۰۰ تومان
+    monthlySeveranceBase: 3000000,
     overtimeRatePercent: 40,
     nightShiftRatePercent: 35,
     fridayWorkRatePercent: 40,
     shiftWorkRatePercent: 15,
     missionDailyMin: 350000,
-    taxExemptionMonthlyCeiling: 30900000, // تنظیم‌شده تا مالیات فیش علی محمدی دقیقاً ۲,۸۵۰,۰۰۰ تومان شود
+    taxExemptionMonthlyCeiling: 30900000,
     taxBrackets: [
       { upToMonthly: 55000000, ratePercent: 10 },
       { upToMonthly: 75000000, ratePercent: 15 },
@@ -124,19 +213,19 @@ export const INITIAL_LAWS: Record<number, AnnualLaw> = {
   },
   1405: {
     year: 1405,
-    minDailyWage: 450000,
-    minMonthlyWage: 13500000,
-    hourlyWage: 61363,
-    housingAllowance: 10000000,
-    groceryAllowance: 14500000,
+    minDailyWage: 554185,
+    minMonthlyWage: 16625550,
+    hourlyWage: 75570,
+    housingAllowance: 3000000,
+    groceryAllowance: 2200000,
     marriageAllowance: 1000000,
-    childAllowancePerChild: 3500000,
-    dailySeveranceBase: 125000,
-    monthlySeveranceBase: 3750000,
+    childAllowancePerChild: 1662555,
+    dailySeveranceBase: 12500,
+    monthlySeveranceBase: 375000,
     overtimeRatePercent: 40,
     nightShiftRatePercent: 35,
     fridayWorkRatePercent: 40,
-    shiftWorkRatePercent: 15,
+    shiftWorkRatePercent: 10,
     missionDailyMin: 450000,
     taxExemptionMonthlyCeiling: 36000000,
     taxBrackets: [
@@ -153,10 +242,14 @@ export const INITIAL_LAWS: Record<number, AnnualLaw> = {
     sourceReference: 'بخشنامه سال مالی ۱۴۰۵ شورای عالی کار و سازمان امور مالیاتی',
     circularNumber: 'بخشنامه ۱۴۰۵ / شماره ۳۱۰۴۵۲',
     effectiveDate: '۱۴۰۵/۰۱/۰۱',
-    updatedAt: '۱۴۰۴/۱۲/۲۸',
+    updatedAt: '۱۴۰۵/۰۱/۱۰',
   },
 };
 
+/**
+ * سیاست پیش‌فرض کارفرما برای کنترل مستقل ضریب پاره‌وقت و ضریب کارکرد ماهانه
+ * (کاملاً قابل ویرایش در منوی حقوق و مزایا؛ به هیچ وجه ثابت و غیرقابل تغییر نیست)
+ */
 export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
   {
     id: 'cfg-1',
@@ -166,10 +259,12 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     defaultAmount: 30000000,
     isInsurable: true,
     isTaxable: true,
+    applyPartTimeCoefficient: true,
+    applyMonthlyWorkCoefficient: true,
     applyWorkCoefficient: true,
     isActive: true,
     isEditable: true,
-    mandatoryWorkCoefficientWarning: 'حقوق پایه طبق قانون کار باید مشمول ضریب کارکرد باشد.',
+    mandatoryWorkCoefficientWarning: 'حقوق پایه طبق قانون کار مشمول ضریب پاره‌وقت و کارکرد ماهانه است.',
     legalReference: 'ماده ۳۵ و ۴۱ قانون کار',
   },
   {
@@ -180,6 +275,8 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     defaultAmount: 3000000,
     isInsurable: true,
     isTaxable: true,
+    applyPartTimeCoefficient: false,
+    applyMonthlyWorkCoefficient: true,
     applyWorkCoefficient: true,
     isActive: true,
     isEditable: true,
@@ -193,6 +290,8 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     defaultAmount: 9000000,
     isInsurable: true,
     isTaxable: true,
+    applyPartTimeCoefficient: false,
+    applyMonthlyWorkCoefficient: true,
     applyWorkCoefficient: true,
     isActive: true,
     isEditable: true,
@@ -201,11 +300,13 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
   {
     id: 'cfg-4',
     code: 'grocery',
-    title: 'بن خواروبار',
+    title: 'بن کارگری (خواروبار)',
     calcType: 'monthly',
     defaultAmount: 12000000,
     isInsurable: true,
     isTaxable: true,
+    applyPartTimeCoefficient: false,
+    applyMonthlyWorkCoefficient: true,
     applyWorkCoefficient: true,
     isActive: true,
     isEditable: true,
@@ -219,10 +320,12 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     defaultAmount: 500000,
     isInsurable: true,
     isTaxable: true,
+    applyPartTimeCoefficient: false,
+    applyMonthlyWorkCoefficient: true,
     applyWorkCoefficient: true,
-    isActive: false, // در فیش مرجع تصویر، ۶ ردیف مشخص وجود دارد؛ کاربر می‌تواند در تنظیمات فعال کند
+    isActive: false,
     isEditable: true,
-    legalReference: 'بخشنامه مزد ۱۴۰۳ و ۱۴۰۴ شورای عالی کار',
+    legalReference: 'بخشنامه مزد سالانه شورای عالی کار',
   },
   {
     id: 'cfg-6',
@@ -230,9 +333,11 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     title: 'حق اولاد',
     calcType: 'monthly',
     defaultAmount: 3000000,
-    isInsurable: false, // حق اولاد معاف از کسر حق بیمه است
+    isInsurable: false,
     isTaxable: true,
-    applyWorkCoefficient: false, // قابل تنظیم توسط کارفرما
+    applyPartTimeCoefficient: false,
+    applyMonthlyWorkCoefficient: false,
+    applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
     legalReference: 'ماده ۸۶ قانون تأمین اجتماعی',
@@ -245,6 +350,8 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     defaultAmount: 2500000,
     isInsurable: true,
     isTaxable: true,
+    applyPartTimeCoefficient: false,
+    applyMonthlyWorkCoefficient: true,
     applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
@@ -258,6 +365,8 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     defaultAmount: 0,
     isInsurable: true,
     isTaxable: true,
+    applyPartTimeCoefficient: false,
+    applyMonthlyWorkCoefficient: true,
     applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
@@ -271,6 +380,8 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     defaultAmount: 0,
     isInsurable: true,
     isTaxable: true,
+    applyPartTimeCoefficient: false,
+    applyMonthlyWorkCoefficient: false,
     applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
@@ -284,10 +395,12 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     defaultAmount: 0,
     isInsurable: true,
     isTaxable: true,
+    applyPartTimeCoefficient: false,
+    applyMonthlyWorkCoefficient: true,
     applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
-    legalReference: 'ماده ۵۶ قانون کار (۱۰٪، ۱۵٪ یا ۲۲.۵٪)',
+    legalReference: 'مواد ۵۵ و ۵۶ قانون کار (۱۰٪، ۱۵٪ یا ۲۲.۵٪)',
   },
   {
     id: 'cfg-11',
@@ -295,8 +408,10 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     title: 'فوق‌العاده مأموریت',
     calcType: 'daily',
     defaultAmount: 0,
-    isInsurable: false, // فوق‌العاده مأموریت معاف از بیمه و مالیات است
+    isInsurable: false,
     isTaxable: false,
+    applyPartTimeCoefficient: false,
+    applyMonthlyWorkCoefficient: false,
     applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
@@ -310,7 +425,9 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     defaultAmount: 0,
     isInsurable: true,
     isTaxable: true,
-    applyWorkCoefficient: false, // بدون ضریب کارکرد طبق دستور پرامپت
+    applyPartTimeCoefficient: false,
+    applyMonthlyWorkCoefficient: false,
+    applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
     legalReference: 'ماده ۴۷ قانون کار (پاداش افزایش تولید و عملکرد)',
@@ -323,6 +440,8 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     defaultAmount: 0,
     isInsurable: true,
     isTaxable: true,
+    applyPartTimeCoefficient: false,
+    applyMonthlyWorkCoefficient: false,
     applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
@@ -330,11 +449,233 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
   },
 ];
 
-// کارمندان نمونه (شامل علی محمدی دقیقاً مطابق فیش حقوقی تصویر مرجع + سایر پرسنل)
+export const INITIAL_CONTRACTS: EmploymentContractTemplate[] = [
+  {
+    id: 'cnt-labor-law-1404',
+    code: 'CNT-LAW-1404',
+    title: 'قرارداد استاندارد مطابق قانون کار (تمام‌وقت ۴۴ ساعت)',
+    method: 'labor_law',
+    contractType: 'full_time',
+    referenceYear: 1404,
+    validFrom: '1404/01/01',
+    validTo: '1404/12/29',
+    isActive: true,
+    weeklyWorkHours: 44,
+    shiftRotationType: 'fixed',
+    baseMonthlySalary: null,
+    seniorityMonthlySalary: null,
+    housingOverride: null,
+    groceryOverride: null,
+    marriageOverride: null,
+    specialConditions: 'کلیه حقوق، مزایا، مرخصی و سنوات دقیقاً مطابق مصوبه سالانه شورای عالی کار محاسبه می‌شود.',
+    contractBodyText: generateOfficialContractBodyText({
+      title: 'قرارداد استاندارد مطابق قانون کار (تمام‌وقت ۴۴ ساعت)',
+      method: 'labor_law',
+      year: 1404,
+      weeklyWorkHours: 44,
+      shiftRotationType: 'fixed',
+      baseMonthly: INITIAL_LAWS[1404].minMonthlyWage,
+      housing: INITIAL_LAWS[1404].housingAllowance,
+      grocery: INITIAL_LAWS[1404].groceryAllowance,
+      marriage: INITIAL_LAWS[1404].marriageAllowance,
+      seniority: INITIAL_LAWS[1404].monthlySeveranceBase,
+      validFrom: '1404/01/01',
+      validTo: '1404/12/29',
+    }),
+    description: 'قرائت خودکار مقادیر پایه، بن، مسکن و سنوات از بخشنامه سال مالی جاری',
+    createdAt: '1404/01/01',
+    updatedAt: '1404/01/01',
+  },
+  {
+    id: 'cnt-custom-tech-senior',
+    code: 'CNT-TECH-30M',
+    title: 'قرارداد اختصاصی کارشناسان فناوری اطلاعات (تمام‌وقت)',
+    method: 'custom_employer',
+    contractType: 'full_time',
+    referenceYear: 1404,
+    validFrom: '1404/01/01',
+    validTo: '1405/12/29',
+    isActive: true,
+    weeklyWorkHours: 44,
+    shiftRotationType: 'fixed',
+    baseMonthlySalary: 30000000,
+    seniorityMonthlySalary: 3000000,
+    housingOverride: 9000000,
+    groceryOverride: 12000000,
+    marriageOverride: 500000,
+    specialConditions: 'پرداخت مزایای رفاهی و تخصصی طبق آیین‌نامه شرکت توسعه فناوری پارسیان.',
+    contractBodyText: generateOfficialContractBodyText({
+      title: 'قرارداد اختصاصی کارشناسان فناوری اطلاعات (تمام‌وقت)',
+      method: 'custom_employer',
+      year: 1404,
+      weeklyWorkHours: 44,
+      shiftRotationType: 'fixed',
+      baseMonthly: 30000000,
+      housing: 9000000,
+      grocery: 12000000,
+      marriage: 500000,
+      seniority: 3000000,
+      validFrom: '1404/01/01',
+      validTo: '1405/12/29',
+    }),
+    description: 'قرارداد کارشناسی ارشد و توسعه نرم‌افزار با حقوق پایه ۳۰ میلیون تومان',
+    createdAt: '1404/01/01',
+    updatedAt: '1404/01/01',
+  },
+  {
+    id: 'cnt-custom-manager',
+    code: 'CNT-MGR-38M',
+    title: 'قرارداد اختصاصی مدیران و سرپرستان (تمام‌وقت)',
+    method: 'custom_employer',
+    contractType: 'full_time',
+    referenceYear: 1404,
+    validFrom: '1404/01/01',
+    validTo: '1405/12/29',
+    isActive: true,
+    weeklyWorkHours: 44,
+    shiftRotationType: 'fixed',
+    baseMonthlySalary: 38000000,
+    seniorityMonthlySalary: 4200000,
+    housingOverride: 9000000,
+    groceryOverride: 12000000,
+    marriageOverride: 500000,
+    specialConditions: 'مختص مدیران واحدهای مالی، اداری و سرپرستان ارشد.',
+    contractBodyText: generateOfficialContractBodyText({
+      title: 'قرارداد اختصاصی مدیران و سرپرستان (تمام‌وقت)',
+      method: 'custom_employer',
+      year: 1404,
+      weeklyWorkHours: 44,
+      shiftRotationType: 'fixed',
+      baseMonthly: 38000000,
+      housing: 9000000,
+      grocery: 12000000,
+      marriage: 500000,
+      seniority: 4200000,
+      validFrom: '1404/01/01',
+      validTo: '1405/12/29',
+    }),
+    description: 'قرارداد مدیریتی با حقوق پایه ۳۸ میلیون تومان',
+    createdAt: '1404/01/01',
+    updatedAt: '1404/01/01',
+  },
+  {
+    id: 'cnt-custom-shift-prod',
+    code: 'CNT-SHIFT-15',
+    title: 'قرارداد نوبت‌کاری خط تولید (گردش ۳ شیفت ۱۵٪)',
+    method: 'custom_employer',
+    contractType: 'full_time',
+    referenceYear: 1404,
+    validFrom: '1404/01/01',
+    validTo: '1405/12/29',
+    isActive: true,
+    weeklyWorkHours: 44,
+    shiftRotationType: 'three_shifts',
+    baseMonthlySalary: 28000000,
+    seniorityMonthlySalary: 4500000,
+    housingOverride: 9000000,
+    groceryOverride: 12000000,
+    marriageOverride: 500000,
+    specialConditions: 'شامل ۱۵٪ فوق‌العاده نوبت‌کاری گردش صبح، عصر و شب طبق ماده ۵۶ قانون کار.',
+    contractBodyText: generateOfficialContractBodyText({
+      title: 'قرارداد نوبت‌کاری خط تولید (گردش ۳ شیفت ۱۵٪)',
+      method: 'custom_employer',
+      year: 1404,
+      weeklyWorkHours: 44,
+      shiftRotationType: 'three_shifts',
+      baseMonthly: 28000000,
+      housing: 9000000,
+      grocery: 12000000,
+      marriage: 500000,
+      seniority: 4500000,
+      validFrom: '1404/01/01',
+      validTo: '1405/12/29',
+    }),
+    description: 'مختص کارگاه تولیدی البرز با گردش سه شیفت',
+    createdAt: '1404/01/01',
+    updatedAt: '1404/01/01',
+  },
+  {
+    id: 'cnt-parttime-36-shift10',
+    code: 'CNT-PT36-SH10',
+    title: 'قرارداد پاره‌وقت ۳۶ ساعت هفتگی + نوبت‌کاری صبح و عصر (۱۰٪)',
+    method: 'custom_employer',
+    contractType: 'part_time',
+    referenceYear: 1405,
+    validFrom: '1405/08/09',
+    validTo: '1406/08/09',
+    isActive: true,
+    weeklyWorkHours: 36,
+    shiftRotationType: 'morning_evening',
+    baseMonthlySalary: 16625550,
+    seniorityMonthlySalary: 0,
+    housingOverride: 3000000,
+    groceryOverride: 2200000,
+    marriageOverride: 0,
+    specialConditions:
+      'ساعات کار روزانه ۶ ساعت (۳۶ ساعت در هفته، ضریب پاره‌وقت ۸۱.۸۲٪)، گردش یک‌روزدرمیان شیفت صبح (۹ تا ۱۵) و عصر (۱۵ تا ۲۱) مشمول ۱۰٪ فوق‌العاده نوبت‌کاری ماده ۵۶، و سیاست ارفاقی کارفرما برای بن و مسکن.',
+    contractBodyText: generateOfficialContractBodyText({
+      title: 'قرارداد پاره‌وقت ۳۶ ساعت هفتگی + نوبت‌کاری صبح و عصر (۱۰٪)',
+      method: 'custom_employer',
+      year: 1405,
+      weeklyWorkHours: 36,
+      shiftRotationType: 'morning_evening',
+      baseMonthly: 16625550,
+      housing: 3000000,
+      grocery: 2200000,
+      marriage: 0,
+      seniority: 0,
+      validFrom: '1405/08/09',
+      validTo: '1406/08/09',
+      specialConditions:
+        'شیفت صبح ۹ تا ۱۵ و شیفت عصر ۱۵ تا ۲۱ به‌صورت یک‌روزدرمیان، تعطیلی هفتگی جمعه، اعمال ضریب پاره‌وقت صرفاً بر حقوق پایه و پرداخت ارفاقی بن، مسکن و نوبت‌کاری صرفاً با ضریب کارکرد ماهانه.',
+    }),
+    description: 'قرارداد پاره‌وقت ۳۶ ساعت هفتگی با گردش صبح و عصر (منطبق با سناریوی آموزشی ادریس رحمتی)',
+    createdAt: '1405/08/09',
+    updatedAt: '1405/08/09',
+  },
+];
+
 export const INITIAL_EMPLOYEES: Employee[] = [
   {
     id: 'emp-1023',
     workshopId: 'ws-parsian-1',
+    currentContractId: 'cnt-custom-tech-senior',
+    contractStartDate: '1404/01/01',
+    contractEndDate: '1404/12/29',
+    contractHistory: [
+      {
+        id: 'hist-1023-1',
+        contractId: 'cnt-labor-law-1404',
+        contractTitle: 'قرارداد کارشناسی سال ۱۴۰۳ (تمدیدشده)',
+        contractCode: 'CNT-TECH-1403',
+        workshopId: 'ws-parsian-1',
+        workshopName: 'شرکت توسعه فناوری پارسیان',
+        startDate: '1403/01/01',
+        endDate: '1403/12/29',
+        status: 'expired',
+        baseMonthlySnapshot: 22000000,
+        weeklyWorkHoursSnapshot: 44,
+        shiftRotationSnapshot: 'fixed',
+        note: 'قرارداد یک‌ساله سال ۱۴۰۳',
+        assignedAt: '1403/01/01',
+      },
+      {
+        id: 'hist-1023-2',
+        contractId: 'cnt-custom-tech-senior',
+        contractTitle: 'قرارداد اختصاصی کارشناسان فناوری اطلاعات (تمام‌وقت)',
+        contractCode: 'CNT-TECH-30M',
+        workshopId: 'ws-parsian-1',
+        workshopName: 'شرکت توسعه فناوری پارسیان',
+        startDate: '1404/01/01',
+        endDate: '1404/12/29',
+        status: 'active',
+        baseMonthlySnapshot: 30000000,
+        weeklyWorkHoursSnapshot: 44,
+        shiftRotationSnapshot: 'fixed',
+        note: 'تمدید سال ۱۴۰۴ با ارتقای رتبه کارشناسی',
+        assignedAt: '1404/01/01',
+      },
+    ],
     personnelCode: '0123',
     fullName: 'علی محمدی',
     fatherName: 'حسین',
@@ -359,17 +700,37 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     shebaNumber: 'IR450120000000102345678009',
     taxExemptionStatus: 'normal',
     insuranceStatus: 'insured',
-    agreedBaseMonthly: 30000000, // ۳۰,۰۰۰,۰۰۰ تومان در فیش مرجع
-    agreedSeniorityMonthly: 3000000, // ۳,۰۰۰,۰۰۰ تومان در فیش مرجع
+    agreedBaseMonthly: 30000000,
+    agreedSeniorityMonthly: 3000000,
     previousYearsExperience: 3,
     lastSeveranceBaseDate: '1404/01/01',
     hasPayrollHistory: true,
     isActive: true,
-    description: 'کارشناس ارشد توسعه نرم‌افزار (منطبق با فیش نمونه تصویر)',
+    description: 'کارشناس ارشد توسعه نرم‌افزار',
   },
   {
     id: 'emp-1024',
     workshopId: 'ws-parsian-1',
+    currentContractId: 'cnt-custom-manager',
+    contractStartDate: '1404/01/01',
+    contractEndDate: '1404/12/29',
+    contractHistory: [
+      {
+        id: 'hist-1024-1',
+        contractId: 'cnt-custom-manager',
+        contractTitle: 'قرارداد اختصاصی مدیران و سرپرستان (تمام‌وقت)',
+        contractCode: 'CNT-MGR-38M',
+        workshopId: 'ws-parsian-1',
+        workshopName: 'شرکت توسعه فناوری پارسیان',
+        startDate: '1404/01/01',
+        endDate: '1404/12/29',
+        status: 'active',
+        baseMonthlySnapshot: 38000000,
+        weeklyWorkHoursSnapshot: 44,
+        shiftRotationSnapshot: 'fixed',
+        assignedAt: '1404/01/01',
+      },
+    ],
     personnelCode: '0124',
     fullName: 'سارا رضایی',
     fatherName: 'مهدی',
@@ -405,6 +766,26 @@ export const INITIAL_EMPLOYEES: Employee[] = [
   {
     id: 'emp-1025',
     workshopId: 'ws-parsian-1',
+    currentContractId: 'cnt-custom-tech-senior',
+    contractStartDate: '1404/01/01',
+    contractEndDate: '1404/12/29',
+    contractHistory: [
+      {
+        id: 'hist-1025-1',
+        contractId: 'cnt-custom-tech-senior',
+        contractTitle: 'قرارداد اختصاصی کارشناسان فناوری اطلاعات (تمام‌وقت)',
+        contractCode: 'CNT-TECH-30M',
+        workshopId: 'ws-parsian-1',
+        workshopName: 'شرکت توسعه فناوری پارسیان',
+        startDate: '1404/01/01',
+        endDate: '1404/12/29',
+        status: 'active',
+        baseMonthlySnapshot: 30000000,
+        weeklyWorkHoursSnapshot: 44,
+        shiftRotationSnapshot: 'fixed',
+        assignedAt: '1404/01/01',
+      },
+    ],
     personnelCode: '0125',
     fullName: 'امیرحسین کریمی',
     fatherName: 'رضا',
@@ -429,8 +810,8 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     shebaNumber: 'IR190150000000301122334455',
     taxExemptionStatus: 'normal',
     insuranceStatus: 'insured',
-    agreedBaseMonthly: 24000000,
-    agreedSeniorityMonthly: 2100000,
+    agreedBaseMonthly: 30000000,
+    agreedSeniorityMonthly: 3000000,
     previousYearsExperience: 2,
     lastSeveranceBaseDate: '1404/01/01',
     hasPayrollHistory: true,
@@ -440,6 +821,26 @@ export const INITIAL_EMPLOYEES: Employee[] = [
   {
     id: 'emp-1026',
     workshopId: 'ws-parsian-1',
+    currentContractId: 'cnt-labor-law-1404',
+    contractStartDate: '1404/01/01',
+    contractEndDate: '1404/12/29',
+    contractHistory: [
+      {
+        id: 'hist-1026-1',
+        contractId: 'cnt-labor-law-1404',
+        contractTitle: 'قرارداد استاندارد مطابق قانون کار (تمام‌وقت ۴۴ ساعت)',
+        contractCode: 'CNT-LAW-1404',
+        workshopId: 'ws-parsian-1',
+        workshopName: 'شرکت توسعه فناوری پارسیان',
+        startDate: '1404/01/01',
+        endDate: '1404/12/29',
+        status: 'active',
+        baseMonthlySnapshot: null,
+        weeklyWorkHoursSnapshot: 44,
+        shiftRotationSnapshot: 'fixed',
+        assignedAt: '1404/01/01',
+      },
+    ],
     personnelCode: '0126',
     fullName: 'مریم شریفی',
     fatherName: 'احمد',
@@ -464,8 +865,6 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     shebaNumber: 'IR640170000000405566778899',
     taxExemptionStatus: 'normal',
     insuranceStatus: 'insured',
-    agreedBaseMonthly: 22000000,
-    agreedSeniorityMonthly: 2500000,
     previousYearsExperience: 3,
     lastSeveranceBaseDate: '1404/01/01',
     hasPayrollHistory: true,
@@ -475,6 +874,26 @@ export const INITIAL_EMPLOYEES: Employee[] = [
   {
     id: 'emp-1027',
     workshopId: 'ws-parsian-2',
+    currentContractId: 'cnt-custom-shift-prod',
+    contractStartDate: '1404/01/01',
+    contractEndDate: '1404/12/29',
+    contractHistory: [
+      {
+        id: 'hist-1027-1',
+        contractId: 'cnt-custom-shift-prod',
+        contractTitle: 'قرارداد نوبت‌کاری خط تولید (گردش ۳ شیفت ۱۵٪)',
+        contractCode: 'CNT-SHIFT-15',
+        workshopId: 'ws-parsian-2',
+        workshopName: 'مجتمع تولیدی و صنعتی البرز پارسیان',
+        startDate: '1404/01/01',
+        endDate: '1404/12/29',
+        status: 'active',
+        baseMonthlySnapshot: 28000000,
+        weeklyWorkHoursSnapshot: 44,
+        shiftRotationSnapshot: 'three_shifts',
+        assignedAt: '1404/01/01',
+      },
+    ],
     personnelCode: '0127',
     fullName: 'بهرام صادقی',
     fatherName: 'کریم',
@@ -499,8 +918,6 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     shebaNumber: 'IR330550000000509988776655',
     taxExemptionStatus: 'normal',
     insuranceStatus: 'insured',
-    agreedBaseMonthly: 28000000,
-    agreedSeniorityMonthly: 4500000,
     previousYearsExperience: 6,
     lastSeveranceBaseDate: '1404/01/01',
     hasPayrollHistory: true,
@@ -508,8 +925,83 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     description: 'سرپرست شیفت و کنترل کیفیت خط تولید',
   },
   {
+    id: 'emp-1029',
+    workshopId: 'ws-parsian-3',
+    currentContractId: 'cnt-parttime-36-shift10',
+    contractStartDate: '1405/08/09',
+    contractEndDate: '1406/08/09',
+    contractHistory: [
+      {
+        id: 'hist-1029-1',
+        contractId: 'cnt-parttime-36-shift10',
+        contractTitle: 'قرارداد پاره‌وقت ۳۶ ساعت هفتگی + نوبت‌کاری صبح و عصر (۱۰٪)',
+        contractCode: 'CNT-PT36-SH10',
+        workshopId: 'ws-parsian-3',
+        workshopName: 'داروخانه و کلینیک شبانه‌روزی مهر پارسیان',
+        startDate: '1405/08/09',
+        endDate: '1406/08/09',
+        status: 'active',
+        baseMonthlySnapshot: 16625550,
+        weeklyWorkHoursSnapshot: 36,
+        shiftRotationSnapshot: 'morning_evening',
+        note: 'شروع اشتغال از روز نهم آبان با گردش یک‌روزدرمیان صبح و عصر',
+        assignedAt: '1405/08/09',
+      },
+    ],
+    personnelCode: '0129',
+    fullName: 'ادریس رحمتی',
+    fatherName: 'جلال',
+    nationalCode: '0091122334',
+    idNumber: '2209',
+    birthDate: '1377/03/19',
+    maritalStatus: 'single',
+    childrenCount: 0,
+    mobile: '09127778899',
+    address: 'تهران، صادقیه، بلوار فردوس',
+    educationDegree: 'کارشناسی',
+    studyField: 'علوم آزمایشگاهی',
+    jobTitle: 'کارشناس شیفت و پذیرش',
+    department: 'خدمات درمانی و داروخانه',
+    hireDate: '1405/08/09',
+    startDate: '1405/08/09',
+    employmentType: 'contractual',
+    contractType: 'part_time',
+    insuranceNumber: '0099112233',
+    bankCard: '6037-9971-1122-3344',
+    bankAccount: '0701122334455',
+    shebaNumber: 'IR210170000000701122334455',
+    taxExemptionStatus: 'normal',
+    insuranceStatus: 'insured',
+    previousYearsExperience: 0,
+    lastSeveranceBaseDate: '1405/08/09',
+    hasPayrollHistory: true,
+    isActive: true,
+    description: 'کارمند پاره‌وقت ۳۶ ساعت هفتگی (گردش یک‌روزدرمیان صبح ۹-۱۵ و عصر ۱۵-۲۱)',
+  },
+  {
     id: 'emp-1028',
     workshopId: 'ws-parsian-2',
+    currentContractId: 'cnt-labor-law-1404',
+    contractStartDate: '1404/01/01',
+    contractEndDate: '1404/06/31',
+    contractHistory: [
+      {
+        id: 'hist-1028-1',
+        contractId: 'cnt-labor-law-1404',
+        contractTitle: 'قرارداد استاندارد مطابق قانون کار (تمام‌وقت ۴۴ ساعت)',
+        contractCode: 'CNT-LAW-1404',
+        workshopId: 'ws-parsian-2',
+        workshopName: 'مجتمع تولیدی و صنعتی البرز پارسیان',
+        startDate: '1404/01/01',
+        endDate: '1404/06/31',
+        status: 'terminated',
+        baseMonthlySnapshot: 18500000,
+        weeklyWorkHoursSnapshot: 44,
+        shiftRotationSnapshot: 'fixed',
+        note: 'پایان همکاری و تسویه‌حساب در پایان شهریور ۱۴۰۴',
+        assignedAt: '1404/01/01',
+      },
+    ],
     personnelCode: '0128',
     fullName: 'محسن نوری',
     fatherName: 'ابراهیم',
@@ -535,12 +1027,10 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     shebaNumber: 'IR770570000000601234567890',
     taxExemptionStatus: 'normal',
     insuranceStatus: 'insured',
-    agreedBaseMonthly: 18500000,
-    agreedSeniorityMonthly: 2800000,
     previousYearsExperience: 4,
     lastSeveranceBaseDate: '1404/01/01',
     hasPayrollHistory: true,
-    isActive: false, // غیرفعال (به دلیل داشتن سابقه حقوقی حذف فیزیکی نشده بلکه غیرفعال شده است)
+    isActive: false,
     description: 'پایان همکاری و تسویه‌حساب در پایان شهریور ۱۴۰۴',
   },
 ];
@@ -550,11 +1040,12 @@ export const INITIAL_ATTENDANCE: AttendanceRecord[] = [
     id: 'att-1023-1404-08',
     employeeId: 'emp-1023',
     year: 1404,
-    month: 8, // آبان ۱۴۰۴ (دقیقاً مطابق فیش حقوقی در تصویر مرجع)
+    month: 8,
     standardMonthDays: 30,
+    weeklyWorkHours: 44,
     actualWorkDays: 30,
     actualWorkHours: 220,
-    overtimeHours: 13.1, // به گونه‌ای که مبلغ اضافه‌کاری دقیقاً ۲,۵۰۰,۰۰۰ تومان شود
+    overtimeHours: 13.1,
     undertimeHours: 0,
     missionDays: 0,
     missionHours: 0,
@@ -570,7 +1061,7 @@ export const INITIAL_ATTENDANCE: AttendanceRecord[] = [
     shiftWorkPercent: 0,
     agreedBonus: 0,
     otherBenefits: 0,
-    advancePayment: 1000000, // ۱,۰۰۰,۰۰۰ تومان مساعده در فیش مرجع
+    advancePayment: 1000000,
     otherDeductions: 0,
     description: 'پرداخت حقوق ماه آبان ۱۴۰۴ طبق قوانین جاری کشور',
   },
@@ -580,6 +1071,7 @@ export const INITIAL_ATTENDANCE: AttendanceRecord[] = [
     year: 1404,
     month: 8,
     standardMonthDays: 30,
+    weeklyWorkHours: 44,
     actualWorkDays: 30,
     actualWorkHours: 220,
     overtimeHours: 18,
@@ -608,6 +1100,7 @@ export const INITIAL_ATTENDANCE: AttendanceRecord[] = [
     year: 1404,
     month: 8,
     standardMonthDays: 30,
+    weeklyWorkHours: 44,
     actualWorkDays: 28,
     actualWorkHours: 205.3,
     overtimeHours: 10,
@@ -636,7 +1129,8 @@ export const INITIAL_ATTENDANCE: AttendanceRecord[] = [
     year: 1404,
     month: 8,
     standardMonthDays: 30,
-    actualWorkDays: 20, // نمونه ۲۰ روز کارکرد برای نمایش ضریب ۲۰/۳۰
+    weeklyWorkHours: 44,
+    actualWorkDays: 20,
     actualWorkHours: 146.6,
     overtimeHours: 5,
     undertimeHours: 0,
@@ -664,6 +1158,7 @@ export const INITIAL_ATTENDANCE: AttendanceRecord[] = [
     year: 1404,
     month: 8,
     standardMonthDays: 30,
+    weeklyWorkHours: 44,
     actualWorkDays: 30,
     actualWorkHours: 220,
     overtimeHours: 25,
@@ -685,6 +1180,64 @@ export const INITIAL_ATTENDANCE: AttendanceRecord[] = [
     advancePayment: 0,
     otherDeductions: 0,
     description: 'کارکرد شیفت و نوبت‌کاری ۱۵٪ به همراه ۲ روز جمعه‌کاری',
+  },
+  {
+    id: 'att-1029-1404-08',
+    employeeId: 'emp-1029',
+    year: 1404,
+    month: 8,
+    standardMonthDays: 30,
+    weeklyWorkHours: 36,
+    actualWorkDays: 22,
+    actualWorkHours: 114,
+    overtimeHours: 0,
+    undertimeHours: 0,
+    missionDays: 0,
+    missionHours: 0,
+    paidLeaveDays: 0,
+    sickLeaveDays: 0,
+    unpaidLeaveDays: 8,
+    absenceDays: 0,
+    officialHolidayDays: 0,
+    weeklyPaidFridays: 3,
+    fridayWorkDays: 0,
+    fridayWorkHours: 0,
+    nightWorkHours: 0,
+    shiftWorkPercent: 10,
+    agreedBonus: 0,
+    otherBenefits: 0,
+    advancePayment: 0,
+    otherDeductions: 0,
+    description: 'شروع اشتغال از روز ۹ ماه (۲۲ روز تقویمی اشتغال، ۱۹ روز کاری، ۳ جمعه، ۱۱۴ ساعت کارکرد واقعی، ۳۶ ساعت هفتگی، گردش صبح و عصر ۱۰٪)',
+  },
+  {
+    id: 'att-1029-1405-08',
+    employeeId: 'emp-1029',
+    year: 1405,
+    month: 8,
+    standardMonthDays: 30,
+    weeklyWorkHours: 36,
+    actualWorkDays: 22,
+    actualWorkHours: 114,
+    overtimeHours: 0,
+    undertimeHours: 0,
+    missionDays: 0,
+    missionHours: 0,
+    paidLeaveDays: 0,
+    sickLeaveDays: 0,
+    unpaidLeaveDays: 8,
+    absenceDays: 0,
+    officialHolidayDays: 0,
+    weeklyPaidFridays: 3,
+    fridayWorkDays: 0,
+    fridayWorkHours: 0,
+    nightWorkHours: 0,
+    shiftWorkPercent: 10,
+    agreedBonus: 0,
+    otherBenefits: 0,
+    advancePayment: 0,
+    otherDeductions: 0,
+    description: 'سناریوی عملی آبان ۱۴۰۵: شروع اشتغال از ۹ آبان (۲۲ روز تقویمی، ۳ جمعه، ۱۹ روز کاری، ۱۱۴ ساعت کارکرد واقعی)',
   },
 ];
 
@@ -741,15 +1294,118 @@ export const INITIAL_SETTLEMENTS: EndOfServiceSettlement[] = [
 
 export function getDefaultSnapshot(): PayrollDatabaseSnapshot {
   return {
-    version: '1.0.0',
+    version: '1.1.0',
     exportedAt: new Date().toISOString(),
     workshops: INITIAL_WORKSHOPS,
+    contracts: INITIAL_CONTRACTS,
     employees: INITIAL_EMPLOYEES,
     annualLaws: INITIAL_LAWS,
     salaryItemConfigs: INITIAL_SALARY_ITEM_CONFIGS,
     attendanceRecords: INITIAL_ATTENDANCE,
     loans: INITIAL_LOANS,
     settlements: INITIAL_SETTLEMENTS,
+    finalizedPayslips: [],
+  };
+}
+
+/**
+ * مهاجرت امن و غیرمخرب پایگاه داده از نسخه‌های قبلی (v1.0.0) به v1.1.0
+ * کلیه کارگاه‌ها، پرسنل، کارکردها، وام‌ها و سوابق قبلی بدون کوچک‌ترین حذف حفظ می‌شوند.
+ */
+export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): PayrollDatabaseSnapshot {
+  const defaults = getDefaultSnapshot();
+
+  const workshops = Array.isArray(raw.workshops) && raw.workshops.length > 0 ? raw.workshops : defaults.workshops;
+  const contracts =
+    Array.isArray(raw.contracts) && raw.contracts.length > 0 ? raw.contracts : defaults.contracts;
+
+  // مهاجرت تنظیمات آیتم‌های حقوق و مزایا جهت پشتیبانی از دو ضریب مستقل
+  const rawConfigs = Array.isArray(raw.salaryItemConfigs) && raw.salaryItemConfigs.length > 0
+    ? raw.salaryItemConfigs
+    : defaults.salaryItemConfigs;
+
+  const migratedConfigs: SalaryItemConfig[] = rawConfigs.map((cfg) => {
+    const defCfg = defaults.salaryItemConfigs.find((d) => d.code === cfg.code);
+    const hasDual =
+      typeof cfg.applyPartTimeCoefficient === 'boolean' &&
+      typeof cfg.applyMonthlyWorkCoefficient === 'boolean';
+    if (hasDual) return cfg;
+
+    return {
+      ...cfg,
+      applyPartTimeCoefficient:
+        defCfg ? defCfg.applyPartTimeCoefficient : cfg.code === 'base_salary',
+      applyMonthlyWorkCoefficient:
+        typeof cfg.applyWorkCoefficient === 'boolean'
+          ? cfg.applyWorkCoefficient
+          : defCfg?.applyMonthlyWorkCoefficient ?? true,
+    };
+  });
+
+  // مهاجرت پرسنل قدیمی به ساختار متصل به قرارداد و تاریخچه قراردادها
+  const rawEmployees = Array.isArray(raw.employees) && raw.employees.length > 0 ? raw.employees : defaults.employees;
+  const migratedEmployees: Employee[] = rawEmployees.map((emp) => {
+    const ws = workshops.find((w) => w.id === emp.workshopId) || workshops[0];
+    const assignedContractId =
+      emp.currentContractId && contracts.some((c) => c.id === emp.currentContractId)
+        ? emp.currentContractId
+        : emp.agreedBaseMonthly === 38000000
+        ? 'cnt-custom-manager'
+        : emp.agreedBaseMonthly === 30000000
+        ? 'cnt-custom-tech-senior'
+        : contracts[0]?.id || 'cnt-labor-law-1404';
+
+    const assignedContract = contracts.find((c) => c.id === assignedContractId) || contracts[0];
+    const start = emp.contractStartDate || emp.startDate || '1404/01/01';
+    const end = emp.contractEndDate || '1404/12/29';
+
+    const history =
+      Array.isArray(emp.contractHistory) && emp.contractHistory.length > 0
+        ? emp.contractHistory
+        : [
+            {
+              id: `hist-migrated-${emp.id}`,
+              contractId: assignedContract.id,
+              contractTitle: assignedContract.title,
+              contractCode: assignedContract.code,
+              workshopId: ws.id,
+              workshopName: ws.name,
+              startDate: start,
+              endDate: end,
+              status: emp.isActive ? ('active' as const) : ('terminated' as const),
+              baseMonthlySnapshot: emp.agreedBaseMonthly ?? assignedContract.baseMonthlySalary,
+              weeklyWorkHoursSnapshot: assignedContract.weeklyWorkHours,
+              shiftRotationSnapshot: assignedContract.shiftRotationType,
+              note: 'تبدیل خودکار و امن از نسخه ۱.۰.۰',
+              assignedAt: start,
+            },
+          ];
+
+    return {
+      ...emp,
+      workshopId: ws.id,
+      currentContractId: assignedContract.id,
+      contractStartDate: start,
+      contractEndDate: end,
+      contractHistory: history,
+    };
+  });
+
+  return {
+    version: '1.1.0',
+    exportedAt: raw.exportedAt || new Date().toISOString(),
+    workshops,
+    contracts,
+    employees: migratedEmployees,
+    annualLaws: raw.annualLaws ? { ...defaults.annualLaws, ...raw.annualLaws } : defaults.annualLaws,
+    salaryItemConfigs: migratedConfigs,
+    attendanceRecords:
+      Array.isArray(raw.attendanceRecords) && raw.attendanceRecords.length > 0
+        ? raw.attendanceRecords
+        : defaults.attendanceRecords,
+    loans: Array.isArray(raw.loans) ? raw.loans : defaults.loans,
+    settlements: Array.isArray(raw.settlements) ? raw.settlements : defaults.settlements,
+    finalizedPayslips: Array.isArray(raw.finalizedPayslips) ? raw.finalizedPayslips : [],
   };
 }
 
@@ -784,7 +1440,8 @@ export async function loadDatabaseFromIndexedDB(): Promise<PayrollDatabaseSnapsh
 
       req.onsuccess = () => {
         if (req.result) {
-          resolve(req.result as PayrollDatabaseSnapshot);
+          const migrated = migrateDatabaseSnapshot(req.result as Partial<PayrollDatabaseSnapshot>);
+          resolve(migrated);
         } else {
           const def = getDefaultSnapshot();
           saveDatabaseToIndexedDB(def).catch(() => {});
@@ -804,7 +1461,7 @@ export async function saveDatabaseToIndexedDB(snapshot: PayrollDatabaseSnapshot)
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      const updated = { ...snapshot, exportedAt: new Date().toISOString() };
+      const updated = { ...snapshot, version: '1.1.0', exportedAt: new Date().toISOString() };
       const req = store.put(updated, SNAPSHOT_KEY);
       req.onsuccess = () => resolve();
       req.onerror = () => reject(req.error);

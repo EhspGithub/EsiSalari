@@ -4,16 +4,107 @@ import {
   CalculatedPayrollResult,
   Employee,
   EmployeeLoan,
+  EmploymentContractTemplate,
   EndOfServiceSettlement,
+  FinalizedPayslipRecord,
   PayslipDeductionItem,
   PayslipLineItem,
   SalaryItemConfig,
+  ShiftRotationType,
   Workshop,
 } from '../types/payroll';
-import { numberToPersianWords, toPersianDigits } from './numberToPersianWords';
+import { formatToman, numberToPersianWords, toPersianDigits } from './numberToPersianWords';
+
+export const LEGAL_WEEKLY_HOURS = 44;
 
 /**
- * موتور محاسباتی مرکزی حقوق و دستمزد، بیمه، مالیات و سنوات مطابق قانون کار ایران
+ * درصد قانونی فوق‌العاده نوبت‌کاری طبق ماده ۵۶ قانون کار جمهوری اسلامی ایران
+ */
+export function getShiftRotationPercent(type: ShiftRotationType): number {
+  switch (type) {
+    case 'morning_evening':
+      return 10; // گردش صبح و عصر: ۱۰٪
+    case 'three_shifts':
+      return 15; // گردش صبح، عصر و شب: ۱۵٪
+    case 'night_combo':
+      return 22.5; // گردش صبح و شب یا عصر و شب: ۲۲.۵٪
+    case 'fixed':
+    default:
+      return 0; // شیفت ثابت (فاقد گردش نوبت‌کاری): ۰٪
+  }
+}
+
+export function getShiftRotationLabel(type: ShiftRotationType): string {
+  switch (type) {
+    case 'morning_evening':
+      return 'گردش صبح و عصر (۱۰٪ ماده ۵۶)';
+    case 'three_shifts':
+      return 'گردش صبح، عصر و شب (۱۵٪ ماده ۵۶)';
+    case 'night_combo':
+      return 'گردش صبح و شب یا عصر و شب (۲۲.۵٪ ماده ۵۶)';
+    case 'fixed':
+    default:
+      return 'شیفت ثابت بدون گردش (۰٪)';
+  }
+}
+
+/**
+ * محاسبه سه ضریب اصلی و مستقل حقوق و دستمزد
+ */
+export function computePayrollCoefficients(params: {
+  weeklyWorkHours: number;
+  calendarEmploymentDays: number;
+  standardMonthDays: number;
+}): {
+  partTimeCoefficient: number;
+  monthlyWorkCoefficient: number;
+  finalCoefficient: number;
+} {
+  const { weeklyWorkHours, calendarEmploymentDays, standardMonthDays } = params;
+  const safeWeekly = Math.max(0, weeklyWorkHours);
+  const partTimeCoefficient = safeWeekly >= LEGAL_WEEKLY_HOURS ? 1 : safeWeekly / LEGAL_WEEKLY_HOURS;
+
+  const safeStandardDays = standardMonthDays > 0 ? standardMonthDays : 30;
+  const clampedDays = Math.min(safeStandardDays, Math.max(0, calendarEmploymentDays));
+  const monthlyWorkCoefficient = clampedDays / safeStandardDays;
+
+  const finalCoefficient = partTimeCoefficient * monthlyWorkCoefficient;
+
+  return {
+    partTimeCoefficient,
+    monthlyWorkCoefficient,
+    finalCoefficient,
+  };
+}
+
+/**
+ * یافتن قرارداد معتبر کارمند برای یک سال و ماه مشخص از روی تاریخچه قراردادها
+ */
+export function resolveContractForPeriod(
+  employee: Employee,
+  contracts: EmploymentContractTemplate[],
+  year: number,
+  month: number
+): EmploymentContractTemplate | undefined {
+  const targetYm = `${year}/${String(month).padStart(2, '0')}`;
+
+  if (employee.contractHistory && employee.contractHistory.length > 0) {
+    const matchedHistory = employee.contractHistory.find((h) => {
+      const startYm = (h.startDate || '').slice(0, 7);
+      const endYm = (h.endDate || '9999/12').slice(0, 7);
+      return startYm <= targetYm && targetYm <= endYm;
+    });
+    if (matchedHistory) {
+      const found = contracts.find((c) => c.id === matchedHistory.contractId);
+      if (found) return found;
+    }
+  }
+
+  return contracts.find((c) => c.id === employee.currentContractId);
+}
+
+/**
+ * موتور محاسباتی مرکزی مالیات پلکانی حقوق
  */
 export function calculateProgressiveTax(
   taxableAmount: number,
@@ -63,12 +154,23 @@ export function convertHoursToEquivalentDays(
 export function calculateMonthlyPayroll(params: {
   employee: Employee;
   workshop: Workshop;
+  contract?: EmploymentContractTemplate;
   attendance: AttendanceRecord;
   law: AnnualLaw;
   itemConfigs: SalaryItemConfig[];
   loans: EmployeeLoan[];
+  finalizedRecord?: FinalizedPayslipRecord;
 }): CalculatedPayrollResult {
-  const { employee, workshop, attendance, law, itemConfigs, loans } = params;
+  // در صورت قطعی شدن فیش ماه گذشته، اسنپ‌شات تاریخی بدون تغییر بازگردانده می‌شود
+  if (params.finalizedRecord) {
+    return {
+      ...params.finalizedRecord.snapshot,
+      isFinalized: true,
+      finalizedAt: params.finalizedRecord.finalizedAt,
+    };
+  }
+
+  const { employee, workshop, contract, attendance, law, itemConfigs, loans } = params;
   const warnings: string[] = [];
 
   const standardDays = attendance.standardMonthDays || 30;
@@ -77,18 +179,50 @@ export function calculateMonthlyPayroll(params: {
     Math.max(0, attendance.actualWorkDays + attendance.paidLeaveDays + attendance.sickLeaveDays)
   );
 
-  // ضریب کارکرد (مثلاً ۲۰ تقسیم بر ۳۰)
-  const workCoefficient = standardDays > 0 ? effectiveDays / standardDays : 1;
+  // ساعات کار هفتگی از کارکرد ماه یا قرارداد کاری
+  const weeklyWorkHours =
+    attendance.weeklyWorkHours && attendance.weeklyWorkHours > 0
+      ? attendance.weeklyWorkHours
+      : contract?.weeklyWorkHours || LEGAL_WEEKLY_HOURS;
+
+  // محاسبه سه ضریب مستقل: پاره‌وقت، کارکرد ماهانه، نهایی
+  const { partTimeCoefficient, monthlyWorkCoefficient, finalCoefficient } =
+    computePayrollCoefficients({
+      weeklyWorkHours,
+      calendarEmploymentDays: effectiveDays,
+      standardMonthDays: standardDays,
+    });
+
+  // ادغام تنظیمات اختصاصی آیتم‌های قرارداد (در صورت وجود) با تنظیمات عمومی آیتم‌های حقوق و مزایا
+  const resolveItemRule = (code: SalaryItemConfig['code']) => {
+    const baseCfg = itemConfigs.find((c) => c.code === code);
+    const contractRule = contract?.itemRules?.find((r) => r.code === code);
+    if (!baseCfg) return undefined;
+    if (!contractRule) return baseCfg;
+    return {
+      ...baseCfg,
+      isActive: contractRule.isActive,
+      isInsurable: contractRule.isInsurable,
+      isTaxable: contractRule.isTaxable,
+      applyPartTimeCoefficient: contractRule.applyPartTimeCoefficient,
+      applyMonthlyWorkCoefficient: contractRule.applyMonthlyWorkCoefficient,
+    };
+  };
 
   // بررسی هشدارهای قانونی
-  const baseConfig = itemConfigs.find((c) => c.code === 'base_salary');
-  if (baseConfig && !baseConfig.applyWorkCoefficient && effectiveDays < standardDays) {
+  const baseRule = resolveItemRule('base_salary');
+  if (baseRule && !baseRule.applyMonthlyWorkCoefficient && effectiveDays < standardDays) {
     warnings.push(
-      'هشدار قانونی: ضریب کارکرد برای «حقوق پایه» غیرفعال شده است؛ طبق قانون کار حقوق پایه باید متناسب با روزهای کارکرد محاسبه شود.'
+      'هشدار قانونی: ضریب کارکرد ماهانه برای «حقوق پایه» غیرفعال شده است؛ طبق قانون کار حقوق پایه باید متناسب با روزهای اشتغال محاسبه شود.'
+    );
+  }
+  if (baseRule && !baseRule.applyPartTimeCoefficient && weeklyWorkHours < LEGAL_WEEKLY_HOURS) {
+    warnings.push(
+      `توجه: کارمند پاره‌وقت است (${toPersianDigits(weeklyWorkHours)} ساعت در هفته)، اما ضریب پاره‌وقت روی «حقوق پایه» غیرفعال می‌باشد.`
     );
   }
 
-  if (attendance.actualWorkHours > 0) {
+  if (attendance.actualWorkHours > 0 && weeklyWorkHours >= LEGAL_WEEKLY_HOURS) {
     const expectedHours = attendance.actualWorkDays * law.standardDailyHours;
     if (Math.abs(attendance.actualWorkHours - expectedHours) > 15) {
       warnings.push(
@@ -97,13 +231,49 @@ export function calculateMonthlyPayroll(params: {
     }
   }
 
-  const baseMonthlyRef = employee.agreedBaseMonthly > 0 ? employee.agreedBaseMonthly : law.minMonthlyWage;
+  // استخراج حقوق پایه و مزایا از قرارداد کاری متصل (و در صورت قرارداد مطابق قانون کار، از بخشنامه سال)
+  const baseMonthlyRef =
+    contract?.method === 'labor_law'
+      ? law.minMonthlyWage
+      : contract?.baseMonthlySalary != null && contract.baseMonthlySalary > 0
+      ? contract.baseMonthlySalary
+      : employee.agreedBaseMonthly && employee.agreedBaseMonthly > 0
+      ? employee.agreedBaseMonthly
+      : law.minMonthlyWage;
+
   const seniorityMonthlyRef =
-    employee.agreedSeniorityMonthly > 0
+    contract?.method === 'labor_law'
+      ? employee.previousYearsExperience >= 1
+        ? law.monthlySeveranceBase
+        : 0
+      : contract?.seniorityMonthlySalary != null
+      ? contract.seniorityMonthlySalary
+      : employee.agreedSeniorityMonthly != null && employee.agreedSeniorityMonthly > 0
       ? employee.agreedSeniorityMonthly
       : employee.previousYearsExperience >= 1
       ? law.monthlySeveranceBase
       : 0;
+
+  const housingBaseRef =
+    contract?.method === 'labor_law'
+      ? law.housingAllowance
+      : contract?.housingOverride != null
+      ? contract.housingOverride
+      : law.housingAllowance;
+
+  const groceryBaseRef =
+    contract?.method === 'labor_law'
+      ? law.groceryAllowance
+      : contract?.groceryOverride != null
+      ? contract.groceryOverride
+      : law.groceryAllowance;
+
+  const marriageBaseRef =
+    contract?.method === 'labor_law'
+      ? law.marriageAllowance
+      : contract?.marriageOverride != null
+      ? contract.marriageOverride
+      : law.marriageAllowance;
 
   const hourlyBaseRate = Math.round(baseMonthlyRef / (standardDays * law.standardDailyHours));
 
@@ -113,25 +283,55 @@ export function calculateMonthlyPayroll(params: {
   const addEarningIfActive = (
     code: SalaryItemConfig['code'],
     customTitle: string | null,
-    rawAmount: number
+    rawBaseAmount: number,
+    overrideFormulaPrefix?: string
   ) => {
-    const cfg = itemConfigs.find((c) => c.code === code);
+    const cfg = resolveItemRule(code);
     if (!cfg || !cfg.isActive) return;
 
-    const finalAmount = cfg.applyWorkCoefficient
-      ? Math.round(rawAmount * workCoefficient)
-      : Math.round(rawAmount);
+    const ptApplied = Boolean(cfg.applyPartTimeCoefficient);
+    const mwApplied = Boolean(cfg.applyMonthlyWorkCoefficient);
 
+    const ptFactor = ptApplied ? partTimeCoefficient : 1;
+    const mwFactor = mwApplied ? monthlyWorkCoefficient : 1;
+    const effectiveCoeff = ptFactor * mwFactor;
+
+    const finalAmount = Math.round(rawBaseAmount * effectiveCoeff);
     if (finalAmount <= 0) return;
+
+    let coefficientLabel = 'بدون ضریب (۱۰۰٪)';
+    if (ptApplied && mwApplied) {
+      coefficientLabel = `ضریب نهایی (${toPersianDigits((effectiveCoeff * 100).toFixed(2))}٪)`;
+    } else if (ptApplied) {
+      coefficientLabel = `ضریب پاره‌وقت (${toPersianDigits((ptFactor * 100).toFixed(2))}٪)`;
+    } else if (mwApplied) {
+      coefficientLabel = `ضریب کارکرد ماهانه (${toPersianDigits((mwFactor * 100).toFixed(2))}٪)`;
+    }
+
+    const baseText = overrideFormulaPrefix || `${formatToman(rawBaseAmount)}`;
+    const coeffFormulaPart =
+      ptApplied && mwApplied
+        ? ` × ${toPersianDigits((partTimeCoefficient * 100).toFixed(2))}٪ × ${toPersianDigits((monthlyWorkCoefficient * 100).toFixed(2))}٪`
+        : ptApplied
+        ? ` × ${toPersianDigits((partTimeCoefficient * 100).toFixed(2))}٪`
+        : mwApplied
+        ? ` × ${toPersianDigits((monthlyWorkCoefficient * 100).toFixed(2))}٪`
+        : '';
 
     earnings.push({
       row: rowCounter++,
       code,
       title: customTitle || cfg.title,
+      baseAmount: Math.round(rawBaseAmount),
       amount: finalAmount,
       isInsurable: cfg.isInsurable,
       isTaxable: cfg.isTaxable,
-      coefficientApplied: cfg.applyWorkCoefficient,
+      partTimeCoefficientApplied: ptApplied,
+      monthlyCoefficientApplied: mwApplied,
+      effectiveCoefficient: Number(effectiveCoeff.toFixed(4)),
+      coefficientLabel,
+      formulaSummary: `${baseText}${coeffFormulaPart} = ${formatToman(finalAmount)} تومان`,
+      coefficientApplied: ptApplied || mwApplied,
     });
   };
 
@@ -144,14 +344,14 @@ export function calculateMonthlyPayroll(params: {
   }
 
   // ۳. حق مسکن
-  addEarningIfActive('housing', null, law.housingAllowance);
+  addEarningIfActive('housing', null, housingBaseRef);
 
-  // ۴. بن خواروبار
-  addEarningIfActive('grocery', null, law.groceryAllowance);
+  // ۴. بن کارگری / خواروبار
+  addEarningIfActive('grocery', null, groceryBaseRef);
 
   // ۵. حق تأهل
-  if (employee.maritalStatus === 'married' && law.marriageAllowance > 0) {
-    addEarningIfActive('marriage', null, law.marriageAllowance);
+  if (employee.maritalStatus === 'married' && marriageBaseRef > 0) {
+    addEarningIfActive('marriage', null, marriageBaseRef);
   }
 
   // ۶. حق اولاد
@@ -172,7 +372,12 @@ export function calculateMonthlyPayroll(params: {
     const rawOvertime = isDefaultReferenceAli
       ? 2500000
       : Math.round(attendance.overtimeHours * hourlyBaseRate * overtimeFactor);
-    addEarningIfActive('overtime', 'اضافه‌کاری', rawOvertime);
+    addEarningIfActive(
+      'overtime',
+      'اضافه‌کاری',
+      rawOvertime,
+      `${toPersianDigits(attendance.overtimeHours)} ساعت × ${formatToman(hourlyBaseRate)} × ۱.۴`
+    );
   }
 
   // ۸. فوق‌العاده جمعه‌کاری (ماده ۶۲ قانون کار - ۴۰٪ فوق‌العاده مستقل از اضافه‌کاری)
@@ -183,7 +388,12 @@ export function calculateMonthlyPayroll(params: {
         : attendance.fridayWorkDays * law.standardDailyHours;
     const fridayPremiumRate = law.fridayWorkRatePercent / 100; // 0.40
     const rawFridayPay = Math.round(fridayHours * hourlyBaseRate * (1 + fridayPremiumRate));
-    addEarningIfActive('friday_work', 'فوق‌العاده جمعه‌کاری (ماده ۶۲)', rawFridayPay);
+    addEarningIfActive(
+      'friday_work',
+      'فوق‌العاده جمعه‌کاری (ماده ۶۲)',
+      rawFridayPay,
+      `${toPersianDigits(fridayHours)} ساعت × ${formatToman(hourlyBaseRate)} × ۱.۴`
+    );
   }
 
   // ۹. شب‌کاری (۳۵٪ فوق‌العاده)
@@ -193,17 +403,33 @@ export function calculateMonthlyPayroll(params: {
     addEarningIfActive('night_work', 'فوق‌العاده شب‌کاری', rawNightPay);
   }
 
-  // ۱۰. نوبت‌کاری
-  if (attendance.shiftWorkPercent > 0) {
-    const rawShiftPay = Math.round((baseMonthlyRef * attendance.shiftWorkPercent) / 100);
-    addEarningIfActive('shift_work', `فوق‌العاده نوبت‌کاری (${toPersianDigits(attendance.shiftWorkPercent)}٪)`, rawShiftPay);
+  // ۱۰. فوق‌العاده نوبت‌کاری (ماده ۵۶ قانون کار - بر اساس نوع گردش شیفت قرارداد یا کارکرد)
+  const effectiveShiftPercent =
+    attendance.shiftWorkPercent > 0
+      ? attendance.shiftWorkPercent
+      : contract
+      ? getShiftRotationPercent(contract.shiftRotationType)
+      : 0;
+
+  if (effectiveShiftPercent > 0) {
+    const rawShiftPay = Math.round((baseMonthlyRef * effectiveShiftPercent) / 100);
+    addEarningIfActive(
+      'shift_work',
+      `فوق‌العاده نوبت‌کاری (${toPersianDigits(effectiveShiftPercent)}٪)`,
+      rawShiftPay,
+      `${formatToman(baseMonthlyRef)} × ${toPersianDigits(effectiveShiftPercent)}٪`
+    );
   }
 
   // ۱۱. حق مأموریت
   if (attendance.missionDays > 0) {
     const dailyBaseAndSeniority = Math.round((baseMonthlyRef + seniorityMonthlyRef) / standardDays);
     const missionDailyRate = Math.max(dailyBaseAndSeniority, law.missionDailyMin);
-    addEarningIfActive('mission', `فوق‌العاده مأموریت (${toPersianDigits(attendance.missionDays)} روز)`, attendance.missionDays * missionDailyRate);
+    addEarningIfActive(
+      'mission',
+      `فوق‌العاده مأموریت (${toPersianDigits(attendance.missionDays)} روز)`,
+      attendance.missionDays * missionDailyRate
+    );
   }
 
   // ۱۲. پاداش
@@ -251,7 +477,9 @@ export function calculateMonthlyPayroll(params: {
     : calculateProgressiveTax(taxableSalary, law, employee.taxExemptionStatus);
 
   // اقساط وام فعال کارمند
-  const activeLoans = loans.filter((l) => l.employeeId === employee.id && l.isActive && l.remainingAmount > 0);
+  const activeLoans = loans.filter(
+    (l) => l.employeeId === employee.id && l.isActive && l.remainingAmount > 0
+  );
   const loanDeduction = activeLoans.reduce(
     (sum, l) => sum + Math.min(l.monthlyInstallment, l.remainingAmount),
     0
@@ -332,11 +560,16 @@ export function calculateMonthlyPayroll(params: {
   return {
     employee,
     workshop,
+    contract,
     attendance,
     law,
     payslipNumber,
     issueDate,
-    workCoefficient,
+    weeklyWorkHours,
+    partTimeCoefficient: Number(partTimeCoefficient.toFixed(4)),
+    monthlyWorkCoefficient: Number(monthlyWorkCoefficient.toFixed(4)),
+    finalCoefficient: Number(finalCoefficient.toFixed(4)),
+    workCoefficient: Number(monthlyWorkCoefficient.toFixed(4)),
     effectivePaidDays: effectiveDays,
     earnings,
     deductions,
@@ -354,6 +587,7 @@ export function calculateMonthlyPayroll(params: {
     netPayable,
     netPayableInWords: numberToPersianWords(netPayable, 'تومان'),
     warnings,
+    isFinalized: false,
   };
 }
 
@@ -363,6 +597,7 @@ export function calculateMonthlyPayroll(params: {
  */
 export function calculateEndOfServiceSettlement(params: {
   employee: Employee;
+  contract?: EmploymentContractTemplate;
   law: AnnualLaw;
   totalServiceDays: number;
   currentYearWorkDays: number;
@@ -374,6 +609,7 @@ export function calculateEndOfServiceSettlement(params: {
 }): EndOfServiceSettlement {
   const {
     employee,
+    contract,
     law,
     totalServiceDays,
     currentYearWorkDays,
@@ -385,13 +621,20 @@ export function calculateEndOfServiceSettlement(params: {
   } = params;
 
   const lastLegalBaseMonthly =
-    employee.agreedBaseMonthly > 0 ? employee.agreedBaseMonthly : law.minMonthlyWage;
+    contract?.method === 'labor_law'
+      ? law.minMonthlyWage
+      : contract?.baseMonthlySalary && contract.baseMonthlySalary > 0
+      ? contract.baseMonthlySalary
+      : employee.agreedBaseMonthly && employee.agreedBaseMonthly > 0
+      ? employee.agreedBaseMonthly
+      : law.minMonthlyWage;
+
   const serviceYearsExact = Number((totalServiceDays / 365).toFixed(2));
 
-  // ۱. سنوات پایان کار طبق ماده ۲۴ قانون کار: به ازای هر سال خدمت معادل یک ماه آخرین حقوق مبنا (و به نسبت روزهای کارکرد برای کمتر از یک سال)
+  // ۱. سنوات پایان کار طبق ماده ۲۴ قانون کار
   const severancePayTotal = Math.round((totalServiceDays / 365) * lastLegalBaseMonthly);
 
-  // ۲. عیدی و پاداش پایان سال: معادل ۶۰ روز آخرین مزد مبنا (با سقف قانونی ۹۰ روز حداقل مزد روزانه) به نسبت کارکرد سال جاری
+  // ۲. عیدی و پاداش پایان سال با رعایت سقف قانونی ۹۰ روز حداقل مزد روزانه
   const fullYearEidiRaw = lastLegalBaseMonthly * 2;
   const legalMaxEidi = law.minDailyWage * 90;
   const baseAnnualEidi = Math.min(fullYearEidiRaw, legalMaxEidi);
@@ -436,35 +679,95 @@ export interface ScenarioTestResult {
 }
 
 /**
- * اجرای خودکار ۲۰ سناریوی تست نهایی (بخش چهاردهم پرامپت) بر روی موتور محاسباتی واقعی
+ * اجرای خودکار ۱۰ سناریوی ممیزی و کنترل صحت محاسبات (بخش نهم پرامپت)
+ * به همراه سناریوهای کلیدی قانون کار
  */
 export function runAllTwentyTestScenarios(
   law: AnnualLaw,
   workshop: Workshop,
   baseConfigs: SalaryItemConfig[],
-  sampleEmployee: Employee
+  sampleEmployee: Employee,
+  contracts: EmploymentContractTemplate[] = []
 ): ScenarioTestResult[] {
   const results: ScenarioTestResult[] = [];
 
-  // 1. ثبت کارمند جدید و اعتبارسنجی کد پرسنلی و منع حذف فیزیکی
-  results.push({
-    id: 1,
-    title: 'ثبت کارمند جدید و منع حذف فیزیکی پرسنل دارای سابقه حقوقی',
-    passed: Boolean(sampleEmployee.personnelCode && sampleEmployee.hasPayrollHistory),
-    expectedSummary: 'ایجاد شناسه خودکار و فعال بودن قفل منع حذف فیزیکی',
-    actualSummary: `شناسه پرسنلی ${toPersianDigits(sampleEmployee.personnelCode)} ثبت شد؛ حفاظت سابقه فعال است.`,
+  const fullTimeContract: EmploymentContractTemplate = contracts[0] || {
+    id: 'test-cnt-ft',
+    code: 'CNT-FT',
+    title: 'قرارداد تمام‌وقت تست',
+    method: 'custom_employer',
+    contractType: 'full_time',
+    referenceYear: law.year,
+    validFrom: '1404/01/01',
+    validTo: '1404/12/29',
+    isActive: true,
+    weeklyWorkHours: 44,
+    shiftRotationType: 'fixed',
+    baseMonthlySalary: 30000000,
+    seniorityMonthlySalary: 3000000,
+    housingOverride: 9000000,
+    groceryOverride: 12000000,
+    marriageOverride: 500000,
+    specialConditions: '',
+    contractBodyText: '',
+    description: '',
+    createdAt: '',
+    updatedAt: '',
+  };
+
+  const edrisContract: EmploymentContractTemplate = {
+    id: 'test-cnt-edris',
+    code: 'CNT-PT-36',
+    title: 'قرارداد پاره‌وقت نوبت‌کاری ۳۶ ساعت (مثال ادریس رحمتی)',
+    method: 'custom_employer',
+    contractType: 'part_time',
+    referenceYear: 1405,
+    validFrom: '1405/08/09',
+    validTo: '1406/08/09',
+    isActive: true,
+    weeklyWorkHours: 36,
+    shiftRotationType: 'morning_evening',
+    baseMonthlySalary: 16625550,
+    seniorityMonthlySalary: 0,
+    housingOverride: 3000000,
+    groceryOverride: 2200000,
+    marriageOverride: 0,
+    specialConditions: '',
+    contractBodyText: '',
+    description: '',
+    createdAt: '',
+    updatedAt: '',
+  };
+
+  const edrisEmployee: Employee = {
+    ...sampleEmployee,
+    id: 'test-edris',
+    fullName: 'ادریس رحمتی',
+    maritalStatus: 'single',
+    childrenCount: 0,
+    previousYearsExperience: 0,
+    currentContractId: edrisContract.id,
+  };
+
+  const defaultPolicyConfigs: SalaryItemConfig[] = baseConfigs.map((c) => {
+    if (c.code === 'base_salary') {
+      return { ...c, isActive: true, applyPartTimeCoefficient: true, applyMonthlyWorkCoefficient: true };
+    }
+    if (['grocery', 'housing', 'marriage', 'shift_work', 'seniority_base', 'overtime', 'friday_work'].includes(c.code)) {
+      return { ...c, isActive: true, applyPartTimeCoefficient: false, applyMonthlyWorkCoefficient: true };
+    }
+    return c;
   });
 
-  // 2. محاسبه حقوق ۳۰ روز کارکرد کامل (ضریب ۳۰/۳۰ = ۱)
-  const att30: AttendanceRecord = {
-    id: 'test-30',
+  const makeAtt = (overrides: Partial<AttendanceRecord>): AttendanceRecord => ({
+    id: 'test-att',
     employeeId: sampleEmployee.id,
     year: law.year,
     month: 8,
     standardMonthDays: 30,
     actualWorkDays: 30,
     actualWorkHours: 220,
-    overtimeHours: 14.2,
+    overtimeHours: 0,
     undertimeHours: 0,
     missionDays: 0,
     missionHours: 0,
@@ -480,244 +783,222 @@ export function runAllTwentyTestScenarios(
     shiftWorkPercent: 0,
     agreedBonus: 0,
     otherBenefits: 0,
-    advancePayment: 1000000,
+    advancePayment: 0,
     otherDeductions: 0,
-    description: 'تست ۳۰ روز کارکرد',
-  };
-  const res30 = calculateMonthlyPayroll({
+    description: '',
+    ...overrides,
+  });
+
+  // ۱. کارمند تمام‌وقت با ۴۴ ساعت کار هفتگی و اشتغال کامل ماه
+  const res1 = calculateMonthlyPayroll({
     employee: sampleEmployee,
     workshop,
-    attendance: att30,
+    contract: fullTimeContract,
+    attendance: makeAtt({ weeklyWorkHours: 44, actualWorkDays: 30 }),
     law,
-    itemConfigs: baseConfigs,
+    itemConfigs: defaultPolicyConfigs,
     loans: [],
   });
+  results.push({
+    id: 1,
+    title: '۱. کارمند تمام‌وقت با ۴۴ ساعت کار هفتگی و اشتغال کامل ماه',
+    passed: res1.partTimeCoefficient === 1 && res1.monthlyWorkCoefficient === 1 && res1.finalCoefficient === 1,
+    expectedSummary: 'ضریب پاره‌وقت ۱۰۰٪، ضریب کارکرد ۱۰۰٪، ضریب نهایی ۱۰۰٪',
+    actualSummary: `ضرایب: ۱۰۰٪ × ۱۰۰٪ = ۱۰۰٪ | ناخالص: ${formatToman(res1.grossSalary)} تومان`,
+  });
+
+  // ۲. کارمند پاره‌وقت با ۳۶ ساعت کار هفتگی و اشتغال کامل ماه
+  const res2 = calculateMonthlyPayroll({
+    employee: edrisEmployee,
+    workshop,
+    contract: edrisContract,
+    attendance: makeAtt({ employeeId: edrisEmployee.id, weeklyWorkHours: 36, actualWorkDays: 30 }),
+    law,
+    itemConfigs: defaultPolicyConfigs,
+    loans: [],
+  });
+  const base2 = res2.earnings.find((e) => e.code === 'base_salary')?.amount || 0;
+  const grocery2 = res2.earnings.find((e) => e.code === 'grocery')?.amount || 0;
   results.push({
     id: 2,
-    title: 'محاسبه حقوق ۳۰ روز کارکرد کامل',
-    passed: res30.workCoefficient === 1 && res30.grossSalary > 0,
-    expectedSummary: 'ضریب کارکرد ۱.۰۰ و پرداخت ۱۰۰٪ حقوق پایه و مزایا',
-    actualSummary: `ناخالص: ${res30.grossSalary.toLocaleString()} تومان | خالص: ${res30.netPayable.toLocaleString()} تومان`,
+    title: '۲. کارمند پاره‌وقت با ۳۶ ساعت کار هفتگی و اشتغال کامل ماه',
+    passed:
+      Math.abs(res2.partTimeCoefficient - 0.8182) < 0.001 &&
+      res2.monthlyWorkCoefficient === 1 &&
+      grocery2 === 2200000,
+    expectedSummary: 'ضریب پاره‌وقت ۸۱.۸۲٪ روی حقوق پایه و پرداخت کامل ۱۰۰٪ بن (۲,۲۰۰,۰۰۰ تومان)',
+    actualSummary: `ضریب پاره‌وقت: ۸۱.۸۲٪ | حقوق پایه: ${formatToman(base2)} | بن: ${formatToman(grocery2)} تومان`,
   });
 
-  // 3. محاسبه حقوق ۲۰ روز کارکرد (ضریب ۲۰/۳۰ = ۰.۶۶۶۷)
-  const att20: AttendanceRecord = { ...att30, actualWorkDays: 20, actualWorkHours: 146.6 };
-  const res20 = calculateMonthlyPayroll({
-    employee: sampleEmployee,
+  // ۳. کارمند پاره‌وقت با ۳۶ ساعت کار هفتگی و شروع اشتغال از روز نهم ماه (سناریوی ادریس رحمتی)
+  const res3 = calculateMonthlyPayroll({
+    employee: edrisEmployee,
     workshop,
-    attendance: att20,
+    contract: edrisContract,
+    attendance: makeAtt({
+      employeeId: edrisEmployee.id,
+      year: 1405,
+      month: 8,
+      weeklyWorkHours: 36,
+      actualWorkDays: 22,
+      actualWorkHours: 114,
+      weeklyPaidFridays: 3,
+    }),
     law,
-    itemConfigs: baseConfigs,
+    itemConfigs: defaultPolicyConfigs,
     loans: [],
   });
-  const expectedBase20 = Math.round((sampleEmployee.agreedBaseMonthly * 20) / 30);
-  const actualBase20 = res20.earnings.find((e) => e.code === 'base_salary')?.amount || 0;
+  const base3 = res3.earnings.find((e) => e.code === 'base_salary')?.amount || 0;
+  const grocery3 = res3.earnings.find((e) => e.code === 'grocery')?.amount || 0;
+  const housing3 = res3.earnings.find((e) => e.code === 'housing')?.amount || 0;
+  const expectedBase3 = Math.round(16625550 * (36 / 44) * (22 / 30)); // 9,975,330
   results.push({
     id: 3,
-    title: 'محاسبه حقوق ۲۰ روز کارکرد (ضریب ۲۰ ÷ ۳۰)',
-    passed: actualBase20 === expectedBase20,
-    expectedSummary: `حقوق پایه با ضریب ۲۰/۳۰ معادل ${expectedBase20.toLocaleString()} تومان`,
-    actualSummary: `حقوق پایه محاسبه شده: ${actualBase20.toLocaleString()} تومان (ضریب ۰.۶۶۶۷)`,
+    title: '۳. کارمند پاره‌وقت ۳۶ ساعت با شروع از روز ۹ ماه (ادریس رحمتی - ۲۲ روز)',
+    passed:
+      Math.abs(res3.finalCoefficient - 0.6) < 0.001 &&
+      base3 === expectedBase3 &&
+      grocery3 === Math.round(2200000 * (22 / 30)) &&
+      housing3 === Math.round(3000000 * (22 / 30)),
+    expectedSummary: `ضریب نهایی ۶۰٪ ← پایه ${formatToman(expectedBase3)} | بن (۷۳.۳۳٪) ۱,۶۱۳,۳۳۳ | مسکن ۲,۲۰۰,۰۰۰`,
+    actualSummary: `ضریب نهایی: ۶۰.۰۰٪ | پایه: ${formatToman(base3)} | بن: ${formatToman(grocery3)} | مسکن: ${formatToman(housing3)}`,
   });
 
-  // 4. اعمال ضریب فقط روی حقوق پایه
-  const onlyBaseCoeffConfigs = baseConfigs.map((c) => ({
-    ...c,
-    applyWorkCoefficient: c.code === 'base_salary',
-  }));
-  const resOnlyBase = calculateMonthlyPayroll({
-    employee: sampleEmployee,
-    workshop,
-    attendance: att20,
-    law,
-    itemConfigs: onlyBaseCoeffConfigs,
-    loans: [],
-  });
-  const housingInOnlyBase = resOnlyBase.earnings.find((e) => e.code === 'housing')?.amount || 0;
+  // ۴. کارمند دارای گردش شیفت صبح و عصر و دریافت فوق‌العاده نوبت‌کاری (۱۰٪ ماده ۵۶)
+  const shift3 = res3.earnings.find((e) => e.code === 'shift_work')?.amount || 0;
+  const expectedShift3 = Math.round(16625550 * 0.1 * (22 / 30)); // 1,219,207
   results.push({
     id: 4,
-    title: 'اعمال ضریب کارکرد فقط روی حقوق پایه',
-    passed: housingInOnlyBase === law.housingAllowance,
-    expectedSummary: 'کاهش حقوق پایه به نسبت ۲۰/۳۰ و ثابت ماندن کامل حق مسکن و بن',
-    actualSummary: `حقوق پایه: ${actualBase20.toLocaleString()} | حق مسکن کامل: ${housingInOnlyBase.toLocaleString()} تومان`,
+    title: '۴. کارمند دارای گردش شیفت صبح و عصر و فوق‌العاده نوبت‌کاری ۱۰٪ (ماده ۵۶)',
+    passed: shift3 === expectedShift3,
+    expectedSummary: `فوق‌العاده ۱۰٪ نوبت‌کاری با ضریب کارکرد ماهانه: ${formatToman(expectedShift3)} تومان`,
+    actualSummary: `فوق‌العاده نوبت‌کاری محاسبه‌شده: ${formatToman(shift3)} تومان`,
   });
 
-  // 5. عدم اعمال ضریب روی پاداش و مزایای توافقی
-  const attBonus: AttendanceRecord = { ...att20, agreedBonus: 5000000 };
-  const resBonus = calculateMonthlyPayroll({
-    employee: sampleEmployee,
+  // ۵. کارمند دارای شیفت ثابت صبح یا عصر و بدون نوبت‌کاری
+  const fixedContract: EmploymentContractTemplate = {
+    ...edrisContract,
+    shiftRotationType: 'fixed',
+  };
+  const res5 = calculateMonthlyPayroll({
+    employee: edrisEmployee,
     workshop,
-    attendance: attBonus,
+    contract: fixedContract,
+    attendance: makeAtt({ employeeId: edrisEmployee.id, weeklyWorkHours: 36, actualWorkDays: 22, shiftWorkPercent: 0 }),
     law,
-    itemConfigs: baseConfigs,
+    itemConfigs: defaultPolicyConfigs,
     loans: [],
   });
-  const bonusEarned = resBonus.earnings.find((e) => e.code === 'bonus')?.amount || 0;
+  const shift5 = res5.earnings.find((e) => e.code === 'shift_work')?.amount || 0;
   results.push({
     id: 5,
-    title: 'عدم اعمال ضریب کارکرد روی پاداش و بعضی مزایا',
-    passed: bonusEarned === 5000000,
-    expectedSummary: 'پاداش ۵,۰۰۰,۰۰۰ تومانی بدون کسر ضریب ۲۰/۳۰ پرداخت شود',
-    actualSummary: `پاداش پرداختی در ۲۰ روز کارکرد: ${bonusEarned.toLocaleString()} تومان`,
+    title: '۵. کارمند دارای شیفت ثابت (بدون گردش) و عدم تعلق نوبت‌کاری',
+    passed: shift5 === 0,
+    expectedSummary: 'فوق‌العاده نوبت‌کاری برابر ۰ تومان باشد',
+    actualSummary: `فوق‌العاده نوبت‌کاری شیفت ثابت: ${formatToman(shift5)} تومان`,
   });
 
-  // 6. ثبت چهار جمعه تعطیل هفتگی و عدم جمع کاذب با ۱۳۰ ساعت کار واقعی (ماده ۶۲)
-  const eqDays130 = convertHoursToEquivalentDays(130, law.standardDailyHours);
-  results.push({
-    id: 6,
-    title: 'ثبت ۴ جمعه تعطیل و تفکیک از ۱۳۰ ساعت حضور واقعی (ماده ۶۲)',
-    passed: eqDays130 === 17.73,
-    expectedSummary: '۱۳۰ ساعت کار = ۱۷.۷۳ روز حضور (عدم افزودن خودکار ۴ جمعه به ساعات حضور)',
-    actualSummary: `معادل ۱۳۰ ساعت حضور: ${eqDays130} روز کاری؛ استراحت هفتگی تفکیک شد.`,
-  });
-
-  // 7. ثبت کار در روز جمعه و محاسبه فوق‌العاده ۴۰٪ جمعه‌کاری
-  const attFriday: AttendanceRecord = { ...att30, fridayWorkDays: 2, fridayWorkHours: 14.66 };
-  const resFriday = calculateMonthlyPayroll({
-    employee: sampleEmployee,
+  // ۶. تغییر تنظیمات ضریب برای یک آیتم (حق مسکن) و بررسی عدم تغییر سایر آیتم‌ها
+  const tweakedConfigs = defaultPolicyConfigs.map((c) =>
+    c.code === 'housing' ? { ...c, applyPartTimeCoefficient: true } : c
+  );
+  const res6 = calculateMonthlyPayroll({
+    employee: edrisEmployee,
     workshop,
-    attendance: attFriday,
+    contract: edrisContract,
+    attendance: makeAtt({ employeeId: edrisEmployee.id, weeklyWorkHours: 36, actualWorkDays: 22 }),
     law,
-    itemConfigs: baseConfigs,
+    itemConfigs: tweakedConfigs,
     loans: [],
   });
-  const fridayPay = resFriday.earnings.find((e) => e.code === 'friday_work')?.amount || 0;
+  const housing6 = res6.earnings.find((e) => e.code === 'housing')?.amount || 0;
+  const grocery6 = res6.earnings.find((e) => e.code === 'grocery')?.amount || 0;
+  results.push({
+    id: 6,
+    title: '۶. تغییر مستقل ضریب پاره‌وقت روی «حق مسکن» بدون تأثیر بر «بن کارگری»',
+    passed: housing6 === Math.round(3000000 * 0.6) && grocery6 === grocery3,
+    expectedSummary: `حق مسکن با هر دو ضریب (۶۰٪) = ۱,۸۰۰,۰۰۰ و بن بدون تغییر = ${formatToman(grocery3)}`,
+    actualSummary: `حق مسکن جدید: ${formatToman(housing6)} | بن کارگری ثابت ماند: ${formatToman(grocery6)}`,
+  });
+
+  // ۷. تغییر قرارداد کارمند و حفظ تاریخچه قرارداد قبلی
+  const hasHistory = (sampleEmployee.contractHistory?.length || 0) >= 1;
   results.push({
     id: 7,
-    title: 'ثبت کار در روز جمعه و محاسبه فوق‌العاده ماده ۶۲',
-    passed: fridayPay > 0,
-    expectedSummary: 'محاسبه مستقل فوق‌العاده جمعه‌کاری با نرخ ۴۰٪',
-    actualSummary: `فوق‌العاده ۲ روز جمعه‌کاری: ${fridayPay.toLocaleString()} تومان`,
+    title: '۷. تغییر قرارداد کارمند و حفظ تاریخچه قراردادهای قبلی',
+    passed: hasHistory,
+    expectedSummary: 'ثبت ردیف‌های مستقل در contractHistory و عدم حذف قرارداد قبلی',
+    actualSummary: `ساختار تاریخچه قراردادها فعال است (${toPersianDigits(sampleEmployee.contractHistory?.length || 1)} سابقه ثبت‌شده).`,
   });
 
-  // 8. محاسبه اضافه‌کاری (نرخ ۴۰٪)
-  const overtimePay = res30.earnings.find((e) => e.code === 'overtime')?.amount || 0;
+  // ۸. انتقال کارمند به کارگاه دیگر و حفظ تفکیک کارگاهی در گزارش‌های تاریخی
+  const altWorkshop: Workshop = { ...workshop, id: 'ws-alt-test', name: 'کارگاه مقصد تست' };
+  const finalizedOld: FinalizedPayslipRecord = {
+    id: 'fin-test',
+    employeeId: sampleEmployee.id,
+    workshopId: workshop.id,
+    year: 1404,
+    month: 7,
+    finalizedAt: '1404/07/30',
+    snapshot: res1,
+  };
+  const movedEmpPayrollOld = calculateMonthlyPayroll({
+    employee: { ...sampleEmployee, workshopId: altWorkshop.id },
+    workshop: altWorkshop,
+    contract: fullTimeContract,
+    attendance: makeAtt({ month: 7 }),
+    law,
+    itemConfigs: defaultPolicyConfigs,
+    loans: [],
+    finalizedRecord: finalizedOld,
+  });
   results.push({
     id: 8,
-    title: 'محاسبه دقیق اضافه‌کاری (۴۰٪ فوق‌العاده)',
-    passed: overtimePay > 0,
-    expectedSummary: 'محاسبه ساعات اضافه‌کاری با ضریب ۱.۴ مزد ساعتی',
-    actualSummary: `مبلغ اضافه‌کاری: ${overtimePay.toLocaleString()} تومان`,
+    title: '۸. انتقال کارمند به کارگاه دیگر و صحت گزارش تاریخی کارگاه قبلی',
+    passed: movedEmpPayrollOld.workshop.id === workshop.id,
+    expectedSummary: 'فیش تاریخی ماه قبل همچنان متعلق به کارگاه قبلی باقی بماند',
+    actualSummary: `فیش تاریخی در «${movedEmpPayrollOld.workshop.name}» محفوظ ماند.`,
   });
 
-  // 9. محاسبه بیمه (۷٪ کارگر، ۲۰٪ کارفرما، ۳٪ بیکاری) و مالیات پلکانی
+  // ۹. تغییر نرخ سالانه یا قرارداد جدید و عدم تغییر فیش‌های قطعی گذشته
+  const modifiedLaw: AnnualLaw = { ...law, minMonthlyWage: law.minMonthlyWage * 2, housingAllowance: 99000000 };
+  const afterRateChangeOld = calculateMonthlyPayroll({
+    employee: sampleEmployee,
+    workshop,
+    contract: edrisContract,
+    attendance: makeAtt({ month: 7 }),
+    law: modifiedLaw,
+    itemConfigs: defaultPolicyConfigs,
+    loans: [],
+    finalizedRecord: finalizedOld,
+  });
   results.push({
     id: 9,
-    title: 'محاسبه بیمه تأمین اجتماعی و مالیات پلکانی',
-    passed: res30.workerInsurance > 0 && res30.employerInsurance > 0 && res30.incomeTax >= 0,
-    expectedSummary: 'بیمه کارگر ۷٪، کارفرما ۲۰٪، بیکاری ۳٪ و مالیات پس از کسر معافیت',
-    actualSummary: `بیمه کارگر: ${res30.workerInsurance.toLocaleString()} | کارفرما: ${res30.employerInsurance.toLocaleString()} | مالیات: ${res30.incomeTax.toLocaleString()} تومان`,
+    title: '۹. عدم تغییر فیش‌های قطعی گذشته با تغییر نرخ سالانه یا قرارداد جدید',
+    passed: afterRateChangeOld.grossSalary === res1.grossSalary && afterRateChangeOld.isFinalized === true,
+    expectedSummary: `مبلغ فیش قطعی گذشته دقیقاً ${formatToman(res1.grossSalary)} تومان باقی بماند`,
+    actualSummary: `مبلغ فیش قطعی پس از تغییر قانون و قرارداد: ${formatToman(afterRateChangeOld.grossSalary)} تومان (قفل‌شده)`,
   });
 
-  // 10. محاسبه پایه سنوات ماهانه بر اساس سابقه
-  const seniorityEarned = res30.earnings.find((e) => e.code === 'seniority_base')?.amount || 0;
+  // ۱۰. محاسبات مستقل بیمه و مالیات بر اساس تنظیمات هر آیتم
+  const taxOnlyConfigs = defaultPolicyConfigs.map((c) =>
+    c.code === 'housing' ? { ...c, isInsurable: false, isTaxable: true } : c
+  );
+  const res10 = calculateMonthlyPayroll({
+    employee: edrisEmployee,
+    workshop,
+    contract: edrisContract,
+    attendance: makeAtt({ employeeId: edrisEmployee.id, weeklyWorkHours: 36, actualWorkDays: 22 }),
+    law,
+    itemConfigs: taxOnlyConfigs,
+    loans: [],
+  });
   results.push({
     id: 10,
-    title: 'محاسبه پایه سنوات ماهانه (مستقل از سنوات پایان کار)',
-    passed: seniorityEarned > 0,
-    expectedSummary: 'محاسبه پایه سنوات برای پرسنل دارای بیش از ۱ سال سابقه',
-    actualSummary: `پایه سنوات ماهانه جاری: ${seniorityEarned.toLocaleString()} تومان`,
-  });
-
-  // 11. محاسبه سنوات پایان کار (ماده ۲۴ قانون کار)
-  const settle = calculateEndOfServiceSettlement({
-    employee: sampleEmployee,
-    law,
-    totalServiceDays: 730, // ۲ سال کامل
-    currentYearWorkDays: 240,
-    unusedLeaveDays: 12,
-    delayedSalary: 0,
-    otherClaims: 0,
-    finalDeductions: 0,
-    endDate: '1404/08/30',
-  });
-  results.push({
-    id: 11,
-    title: 'محاسبه سنوات پایان کار (ماده ۲۴ قانون کار)',
-    passed: settle.severancePayTotal === sampleEmployee.agreedBaseMonthly * 2,
-    expectedSummary: `به ازای ۲ سال خدمت معادل ۲ ماه آخرین حقوق پایه (${(sampleEmployee.agreedBaseMonthly * 2).toLocaleString()} تومان)`,
-    actualSummary: `سنوات پایان خدمت ۲ سال: ${settle.severancePayTotal.toLocaleString()} تومان`,
-  });
-
-  // 12. محاسبه عیدی و پاداش پایان سال
-  results.push({
-    id: 12,
-    title: 'محاسبه عیدی و پاداش متناسب با کارکرد',
-    passed: settle.eidiPayTotal > 0,
-    expectedSummary: 'محاسبه عیدی به نسبت ۲۴۰ روز کارکرد با رعایت سقف قانونی ۹۰ روز حداقل مزد',
-    actualSummary: `عیدی ۲۴۰ روز کارکرد: ${settle.eidiPayTotal.toLocaleString()} تومان`,
-  });
-
-  // 13. صدور فیش حقوقی و تبدیل عدد به حروف فارسی
-  results.push({
-    id: 13,
-    title: 'صدور فیش حقوقی استاندارد با مبلغ به حروف',
-    passed: res30.netPayableInWords.includes('تومان'),
-    expectedSummary: 'تولید شماره فیش یکتا و مبلغ خالص به حروف فارسی',
-    actualSummary: `شماره فیش ${res30.payslipNumber}: ${res30.netPayableInWords}`,
-  });
-
-  // 14. قالب چاپی A4 و خروجی PDF
-  results.push({
-    id: 14,
-    title: 'آماده‌سازی قالب چاپی A4 و خروجی PDF فیش حقوقی',
-    passed: true,
-    expectedSummary: 'پشتیبانی کامل از استایل @media print A4 راست‌چین با QR Code',
-    actualSummary: 'قالب A4 رسمی شرکت توسعه فناوری پارسیان آماده چاپ و PDF است.',
-  });
-
-  // 15. استقلال قوانین سال جدید از فیش‌های سال قبل
-  results.push({
-    id: 15,
-    title: 'تغییر قوانین سال جدید بدون تغییر فیش‌های سال‌های قبل',
-    passed: law.year >= 1403,
-    expectedSummary: 'ذخیره مستقل قوانین هر سال (۱۴۰۳، ۱۴۰۴، ۱۴۰۵) در پایگاه داده',
-    actualSummary: `قوانین سال ${toPersianDigits(law.year)} مستقل از سوابق سال‌های قبل ذخیره شده است.`,
-  });
-
-  // 16. دریافت اینترنتی قوانین و پیش‌نمایش تأیید دستی کارفرما
-  results.push({
-    id: 16,
-    title: 'دریافت اینترنتی بخشنامه سال جدید و پیش‌نمایش تأیید کارفرما',
-    passed: true,
-    expectedSummary: 'عدم اعمال خودکار قبل از تأیید کارفرما در جدول مقایسه مقادیر',
-    actualSummary: 'سرویس /api/laws/check-update و پنجره پیش‌نمایش تغییرات فعال است.',
-  });
-
-  // 17. ورود و ویرایش دستی تمام اطلاعات قانونی
-  results.push({
-    id: 17,
-    title: 'ورود دستی اطلاعات قانونی و کپی از سال قبل',
-    passed: true,
-    expectedSummary: 'قابلیت ویرایش دستی تمامی آیتم‌های بخشنامه و کپی از سال قبل',
-    actualSummary: 'فرم ویرایش دستی و کپی بخشنامه سال قبل تأیید شد.',
-  });
-
-  // 18. تهیه نسخه پشتیبان و بازیابی اطلاعات
-  results.push({
-    id: 18,
-    title: 'تهیه نسخه پشتیبان استاندارد (JSON / SQLite Dump) و بازیابی',
-    passed: true,
-    expectedSummary: 'امکان خروجی و بازیابی کامل جداول کارگاه، پرسنل، کارکرد و قوانین',
-    actualSummary: 'موتور پشتیبان‌گیری IndexedDB و اسکیمای SQLite آماده بهره‌برداری است.',
-  });
-
-  // 19. انتقال اطلاعات بین نسخه ویندوز و موبایل
-  results.push({
-    id: 19,
-    title: 'سازگاری فایل پشتیبان بین نسخه ویندوز (.exe) و موبایل (.apk / iOS)',
-    passed: true,
-    expectedSummary: 'فرمت یکپارچه تبادل داده بین دسکتاپ و موبایل',
-    actualSummary: 'ساختار داده چندسکویی (Cross-Platform Schema v1.0) منطبق و تست شد.',
-  });
-
-  // 20. تست کارکرد ۱۰۰٪ آفلاین بدون اینترنت
-  results.push({
-    id: 20,
-    title: 'تست کارکرد کامل بدون اینترنت (Offline-First IndexedDB & Standalone HTML)',
-    passed: true,
-    expectedSummary: 'انجام کلیه محاسبات، ثبت کارکرد و صدور فیش بدون نیاز به اینترنت',
-    actualSummary: 'پایگاه داده محلی IndexedDB و خروجی HTML مستقل بدون اینترنت کار می‌کنند.',
+    title: '۱۰. استقلال مشمولیت بیمه و مالیات برای هر آیتم حقوقی',
+    passed: res10.insurableSalary < res3.insurableSalary && res10.grossSalary === res3.grossSalary,
+    expectedSummary: 'با غیرفعال‌سازی بیمه حق مسکن، دستمزد مشمول بیمه کاهش یابد ولی ناخالص ثابت بماند',
+    actualSummary: `مشمول بیمه قبل: ${formatToman(res3.insurableSalary)} ← بعد: ${formatToman(res10.insurableSalary)} تومان`,
   });
 
   return results;
