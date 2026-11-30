@@ -6,7 +6,6 @@ import {
   Upload,
   Download,
   CheckCircle2,
-  ShieldCheck,
   Lock,
   AlertTriangle,
   Trash2,
@@ -17,27 +16,36 @@ import {
   Star,
   X,
   Info,
+  BookOpen,
+  Stamp,
+  AlignRight,
+  AlignCenter,
+  AlignLeft,
 } from 'lucide-react';
 import {
+  AnnualLaw,
   CalculatedPayrollResult,
   DemoCleanupOptions,
   DemoCleanupReport,
   FiscalYearRecord,
+  PayslipStampAlignment,
+  SalaryItemConfig,
   Workshop,
+  WorkshopPayslipAppearance,
 } from '../types/payroll';
 import { getDemoDataInventory, PayrollDatabaseSnapshot } from '../utils/db';
-import { ScenarioTestResult } from '../utils/payrollEngine';
 import { formatToman, getMonthName, toPersianDigits } from '../utils/numberToPersianWords';
+import { validateAndReadImageFile } from '../utils/imageUpload';
+import { GuideAndEducationView } from './GuideAndEducationView';
 
 interface ReportsAndTestsViewProps {
+  mode: 'reports' | 'settings_guide';
   allPayrolls: CalculatedPayrollResult[];
   workshops: Workshop[];
   selectedYear: number;
   selectedMonth: number;
   dbSnapshot: PayrollDatabaseSnapshot;
   onRestoreSnapshot: (snap: PayrollDatabaseSnapshot) => void;
-  testResults: ScenarioTestResult[];
-  initialSection?: 'reports' | 'backup' | 'tests';
   fiscalYears: FiscalYearRecord[];
   availableLawYears: number[];
   onSaveFiscalYear: (fy: FiscalYearRecord) => void;
@@ -45,17 +53,26 @@ interface ReportsAndTestsViewProps {
   onToggleFiscalYearActive: (year: number) => void;
   onSelectActiveYear: (year: number) => void;
   onCleanupDemoData: (options: DemoCleanupOptions) => DemoCleanupReport;
+  onUpdateWorkshop: (ws: Workshop) => void;
+  currentLaw: AnnualLaw;
+  salaryItemConfigs: SalaryItemConfig[];
 }
 
+type SettingsTabId = 'backup' | 'fiscal_years' | 'payslip_appearance' | 'guide';
+
+const DEFAULT_STAMP_APPEARANCE: WorkshopPayslipAppearance = {
+  showStampAndSignature: false,
+  alignment: 'left',
+};
+
 export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
+  mode,
   allPayrolls,
   workshops,
   selectedYear,
   selectedMonth,
   dbSnapshot,
   onRestoreSnapshot,
-  testResults,
-  initialSection = 'reports',
   fiscalYears,
   availableLawYears,
   onSaveFiscalYear,
@@ -63,12 +80,21 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
   onToggleFiscalYearActive,
   onSelectActiveYear,
   onCleanupDemoData,
+  onUpdateWorkshop,
+  currentLaw,
+  salaryItemConfigs,
 }) => {
-  const [section, setSection] = useState<'reports' | 'backup' | 'tests'>(initialSection);
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>('backup');
   const [workshopFilter, setWorkshopFilter] = useState<string>('all');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
-  // وضعیت مودال پاک‌سازی اطلاعات پیش‌فرض (بخش ۱)
+  // انتخاب کارگاه در تب «تنظیمات ظاهر فیش حقوقی»
+  const [appearanceWorkshopId, setAppearanceWorkshopId] = useState<string>(
+    workshops[0]?.id || ''
+  );
+  const [appearanceError, setAppearanceError] = useState<string | null>(null);
+
+  // وضعیت مودال پاک‌سازی اطلاعات پیش‌فرض
   const [showCleanupModal, setShowCleanupModal] = useState(false);
   const [cleanupConfirmed, setCleanupConfirmed] = useState(false);
   const [cleanupOptions, setCleanupOptions] = useState<DemoCleanupOptions>({
@@ -82,7 +108,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
   });
   const [lastCleanupReport, setLastCleanupReport] = useState<DemoCleanupReport | null>(null);
 
-  // وضعیت فرم افزودن / ویرایش سال مالی (بخش ۲)
+  // وضعیت فرم افزودن / ویرایش سال مالی
   const [showFiscalModal, setShowFiscalModal] = useState(false);
   const [editingFiscalYear, setEditingFiscalYear] = useState<number | null>(null);
   const [fyForm, setFyForm] = useState<FiscalYearRecord>({
@@ -97,10 +123,6 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
     createdAt: new Date().toISOString().slice(0, 10),
   });
 
-  React.useEffect(() => {
-    setSection(initialSection);
-  }, [initialSection]);
-
   const demoInventory = useMemo(() => getDemoDataInventory(dbSnapshot), [dbSnapshot]);
 
   const sortedFiscalYears = useMemo(
@@ -113,12 +135,83 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
     return allPayrolls.filter((p) => p.workshop.id === workshopFilter);
   }, [allPayrolls, workshopFilter]);
 
-  const passedCount = testResults.filter((t) => t.passed).length;
-  const totalTests = testResults.length;
+  const selectedAppearanceWorkshop = useMemo(() => {
+    return (
+      workshops.find((w) => w.id === appearanceWorkshopId) ||
+      workshops[0]
+    );
+  }, [workshops, appearanceWorkshopId]);
+
+  const currentAppearance: WorkshopPayslipAppearance =
+    selectedAppearanceWorkshop?.stampAndSignature || DEFAULT_STAMP_APPEARANCE;
 
   const notify = (msg: string) => {
     setStatusMsg(msg);
     setTimeout(() => setStatusMsg(null), 6000);
+  };
+
+  const updateWorkshopAppearance = (
+    updater: (prev: WorkshopPayslipAppearance) => WorkshopPayslipAppearance,
+    noticeText?: string
+  ) => {
+    if (!selectedAppearanceWorkshop) return;
+    const prevAppearance =
+      selectedAppearanceWorkshop.stampAndSignature || DEFAULT_STAMP_APPEARANCE;
+    const nextAppearance = updater(prevAppearance);
+    onUpdateWorkshop({
+      ...selectedAppearanceWorkshop,
+      stampAndSignature: nextAppearance,
+    });
+    if (noticeText) {
+      notify(noticeText);
+    }
+  };
+
+  const handleAppearanceImageUpload = async (
+    target: 'stamp' | 'signature' | 'combined',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selectedAppearanceWorkshop) return;
+    setAppearanceError(null);
+    const res = await validateAndReadImageFile(file);
+    if (!res.ok) {
+      setAppearanceError(res.error);
+      return;
+    }
+
+    updateWorkshopAppearance(
+      (prev) => {
+        if (target === 'stamp') {
+          return {
+            ...prev,
+            showStampAndSignature: true,
+            stampImageDataUrl: res.dataUrl,
+            stampFileName: res.fileName,
+          };
+        }
+        if (target === 'signature') {
+          return {
+            ...prev,
+            showStampAndSignature: true,
+            signatureImageDataUrl: res.dataUrl,
+            signatureFileName: res.fileName,
+          };
+        }
+        return {
+          ...prev,
+          showStampAndSignature: true,
+          combinedImageDataUrl: res.dataUrl,
+          combinedFileName: res.fileName,
+        };
+      },
+      target === 'stamp'
+        ? `تصویر مهر کارگاه «${selectedAppearanceWorkshop.name}» ذخیره شد.`
+        : target === 'signature'
+        ? `تصویر امضای کارفرما برای «${selectedAppearanceWorkshop.name}» ذخیره شد.`
+        : `تصویر ترکیبی مهر و امضا برای «${selectedAppearanceWorkshop.name}» ذخیره شد.`
+    );
   };
 
   const handleExportExcelCsv = () => {
@@ -163,7 +256,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
       p.incomeTax,
       p.totalDeductions,
       p.netPayable,
-      p.isFinalized ? 'قطعی' : 'پیشنویس',
+      p.isFinalized ? 'نهایی' : p.attendance.status === 'draft' ? 'موقت' : 'پیشنویس',
     ]);
 
     const csvContent =
@@ -284,48 +377,26 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
     return Array.from(s).sort((a, b) => a - b);
   }, [availableLawYears, fyForm.year]);
 
-  return (
-    <div className="space-y-6">
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
-          <button
-            onClick={() => setSection('reports')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-              section === 'reports'
-                ? 'bg-[#163B6D] text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-300'
-            }`}
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            <span>گزارش جامع لیست حقوق، بیمه و مالیات</span>
-          </button>
-          <button
-            onClick={() => setSection('tests')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-              section === 'tests'
-                ? 'bg-[#163B6D] text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-300'
-            }`}
-          >
-            <ShieldCheck className="w-4 h-4" />
-            <span>
-              تست‌ها و کنترل محاسبات ({toPersianDigits(passedCount)}/{toPersianDigits(totalTests)})
-            </span>
-          </button>
-          <button
-            onClick={() => setSection('backup')}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-              section === 'backup'
-                ? 'bg-[#163B6D] text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-300'
-            }`}
-          >
-            <Database className="w-4 h-4" />
-            <span>پشتیبانی، پاک‌سازی نمونه و سال مالی</span>
-          </button>
-        </div>
+  // حالت ۱: منوی مستقل «گزارش و آمار» (فقط گزارش جامع حقوق، بیمه و مالیات)
+  if (mode === 'reports') {
+    return (
+      <div className="space-y-5">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+              <FileSpreadsheet className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                گزارش جامع لیست حقوق، بیمه تأمین اجتماعی و مالیات
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                دوره {getMonthName(selectedMonth)} {toPersianDigits(selectedYear)} ·{' '}
+                {toPersianDigits(filteredPayrolls.length)} نفر
+              </p>
+            </div>
+          </div>
 
-        {section === 'reports' && (
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={workshopFilter}
@@ -341,45 +412,62 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
             </select>
 
             <button
+              type="button"
               onClick={handleExportExcelCsv}
               disabled={filteredPayrolls.length === 0}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
             >
               <FileSpreadsheet className="w-4 h-4" />
               <span>خروجی Excel (CSV)</span>
             </button>
             <button
+              type="button"
               onClick={() => window.print()}
               disabled={filteredPayrolls.length === 0}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#163B6D] hover:bg-[#102C54] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[#163B6D] hover:bg-[#102C54] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
             >
               <Printer className="w-4 h-4" />
               <span>چاپ گزارش</span>
             </button>
           </div>
-        )}
-      </div>
-
-      {statusMsg && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs font-bold flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>{statusMsg}</span>
         </div>
-      )}
 
-      {/* بخش گزارش‌ها */}
-      {section === 'reports' && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-              جدول تجمیعی حقوق، بیمه تأمین اجتماعی و مالیات — {getMonthName(selectedMonth)}{' '}
-              {toPersianDigits(selectedYear)}
-            </h3>
-            <span className="text-xs text-slate-500">
-              تعداد رکوردها: {toPersianDigits(filteredPayrolls.length)} نفر
-            </span>
+        {/* کارت‌های خلاصه آماری دوره */}
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+          <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+            <div className="text-[11px] text-slate-500">جمع ناخالص حقوق</div>
+            <div className="text-base font-extrabold tabular-nums text-slate-900 dark:text-white mt-1">
+              {formatToman(totalGross)} ت
+            </div>
           </div>
+          <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+            <div className="text-[11px] text-slate-500">بیمه سهم کارگر (۷٪)</div>
+            <div className="text-base font-extrabold tabular-nums text-rose-600 mt-1">
+              {formatToman(totalWorkerIns)} ت
+            </div>
+          </div>
+          <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+            <div className="text-[11px] text-slate-500">بیمه کارفرما + بیکاری</div>
+            <div className="text-base font-extrabold tabular-nums text-[#163B6D] dark:text-sky-300 mt-1">
+              {formatToman(totalEmployerIns)} ت
+            </div>
+          </div>
+          <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+            <div className="text-[11px] text-slate-500">جمع مالیات حقوق</div>
+            <div className="text-base font-extrabold tabular-nums text-rose-600 mt-1">
+              {formatToman(totalTax)} ت
+            </div>
+          </div>
+          <div className="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 col-span-2 lg:col-span-1">
+            <div className="text-[11px] text-emerald-800 dark:text-emerald-300">جمع خالص پرداختی</div>
+            <div className="text-base font-extrabold tabular-nums text-emerald-700 dark:text-emerald-300 mt-1">
+              {formatToman(totalNet)} ت
+            </div>
+          </div>
+        </div>
 
+        {/* جدول تجمیعی */}
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
           {filteredPayrolls.length === 0 ? (
             <div className="py-12 text-center text-xs text-slate-500 space-y-2">
               <div className="font-bold text-slate-700 dark:text-slate-300">
@@ -445,7 +533,11 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                       <td className="py-3 px-3 text-center">
                         {p.isFinalized ? (
                           <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                            <Lock className="w-3 h-3" /> قطعی
+                            <Lock className="w-3 h-3" /> نهایی
+                          </span>
+                        ) : p.attendance.status === 'draft' ? (
+                          <span className="text-[11px] font-bold text-sky-700 dark:text-sky-400">
+                            ثبت موقت
                           </span>
                         ) : (
                           <span className="text-[11px] text-slate-500">پیشنویس</span>
@@ -479,39 +571,107 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
             </div>
           )}
         </div>
+      </div>
+    );
+  }
+
+  // حالت ۲: منوی یکپارچه «تنظیمات و راهنما» (۴ تب منظم: پشتیبانی و پاکسازی، سال مالی، تنظیمات ظاهر فیش حقوقی، راهنما و آموزش)
+  return (
+    <div className="space-y-5">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={() => setSettingsTab('backup')}
+            className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              settingsTab === 'backup'
+                ? 'bg-[#163B6D] text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+            }`}
+          >
+            <Database className="w-4 h-4 shrink-0" />
+            <span>پشتیبانی، پاکسازی و نمونه</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSettingsTab('fiscal_years')}
+            className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              settingsTab === 'fiscal_years'
+                ? 'bg-[#163B6D] text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+            }`}
+          >
+            <CalendarRange className="w-4 h-4 shrink-0" />
+            <span>سال مالی</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSettingsTab('payslip_appearance')}
+            className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              settingsTab === 'payslip_appearance'
+                ? 'bg-[#163B6D] text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+            }`}
+          >
+            <Stamp className="w-4 h-4 shrink-0" />
+            <span>تنظیمات ظاهر فیش حقوقی</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSettingsTab('guide')}
+            className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              settingsTab === 'guide'
+                ? 'bg-[#163B6D] text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+            }`}
+          >
+            <BookOpen className="w-4 h-4 shrink-0" />
+            <span>راهنما و آموزش</span>
+          </button>
+        </div>
+      </div>
+
+      {statusMsg && (
+        <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs font-bold flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+          <span>{statusMsg}</span>
+        </div>
       )}
 
-      {/* بخش پشتیبانی و تنظیمات: ۱) پشتیبان‌گیری ۲) پاک‌سازی داده‌های پیش‌فرض ۳) مدیریت سال مالی */}
-      {section === 'backup' && (
-        <div className="space-y-6">
-          {/* ۱. پشتیبان‌گیری و بازیابی پایگاه داده */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+      {/* تب ۱: پشتیبانی، بازیابی و پاکسازی داده‌های نمونه */}
+      {settingsTab === 'backup' && (
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-3.5">
+              <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
                 <Download className="w-5 h-5 text-blue-600" />
                 <span>تهیه نسخه پشتیبان کامل از پایگاه داده</span>
               </h3>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                کلیه اطلاعات کارگاه‌ها، سال‌های مالی، قراردادها، پرونده پرسنل، کارکردها، تنظیمات حقوق و مزایا، قوانین سالانه، فیش‌های قطعی‌شده، وام‌ها و تسویه‌حساب‌ها در فایل JSON امن ذخیره می‌شوند.
+                کلیه اطلاعات کارگاه‌ها (شامل لوگو و مهر و امضا)، سال‌های مالی، قراردادها، پرونده پرسنل، کارکردها، تنظیمات حقوق، قوانین سالانه، فیش‌های نهایی‌شده، وام‌ها و تسویه‌حساب‌ها در فایل JSON امن ذخیره می‌شوند.
               </p>
               <button
+                type="button"
                 onClick={handleExportBackupFile}
-                className="px-5 py-2.5 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+                className="px-4 py-2.5 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
               >
                 <Download className="w-4 h-4" />
                 <span>دانلود فایل پشتیبان (.json)</span>
               </button>
             </div>
 
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-3.5">
+              <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
                 <Upload className="w-5 h-5 text-emerald-600" />
                 <span>بازیابی اطلاعات از فایل پشتیبان</span>
               </h3>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                فایل پشتیبان استاندارد تهیه‌شده را انتخاب کنید تا کلیه جداول و سوابق حقوقی با حفظ سازگاری نسخه‌های قبلی (v1.0 و v1.1) فوراً بازیابی شوند.
+                فایل پشتیبان استاندارد تهیه‌شده را انتخاب کنید تا کلیه جداول و سوابق حقوقی با حفظ سازگاری کامل با نسخه‌های قبلی فوراً بازیابی شوند.
               </p>
-              <label className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer">
+              <label className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer">
                 <Upload className="w-4 h-4" />
                 <span>انتخاب فایل پشتیبان و بازیابی اطلاعات</span>
                 <input
@@ -524,151 +684,18 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
             </div>
           </div>
 
-          {/* ۲. مدیریت سال مالی (بخش ۲ اصلاحیه) */}
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-5">
-            <div className="flex flex-wrap items-center justify-between gap-4 pb-3 border-b border-slate-200 dark:border-slate-800">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 flex items-center justify-center shrink-0">
-                  <CalendarRange className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-                    مدیریت سال مالی
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    افزودن سال‌های مالی جدید (مانند ۱۴۰۶ و سال‌های آتی)، تنظیم سال پیش‌فرض و اتصال مستقل هر سال مالی به سال مبنای قوانین بدون تغییر در سوابق سال‌های قبل.
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={openAddFiscalYearModal}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold shadow-sm cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>افزودن سال مالی جدید</span>
-              </button>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs border-collapse">
-                <thead>
-                  <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
-                    <th className="py-2.5 px-3 text-right">سال مالی و عنوان</th>
-                    <th className="py-2.5 px-3 text-center">بازه تاریخ</th>
-                    <th className="py-2.5 px-3 text-center">سال مبنای قوانین مرتبط</th>
-                    <th className="py-2.5 px-3 text-center">وضعیت</th>
-                    <th className="py-2.5 px-3 text-center">عملیات</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {sortedFiscalYears.map((fy) => {
-                    const isCurrent = fy.year === selectedYear;
-                    return (
-                      <tr key={fy.year} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                        <td className="py-3 px-3">
-                          <div className="flex items-center gap-2">
-                            <span className="font-extrabold text-slate-900 dark:text-white tabular-nums">
-                              {toPersianDigits(fy.year)}
-                            </span>
-                            <span className="text-slate-600 dark:text-slate-300 font-semibold">
-                              — {fy.title}
-                            </span>
-                            {fy.isDefault && (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-                                پیش‌فرض
-                              </span>
-                            )}
-                            {isCurrent && (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
-                                سال فعال جاری
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="py-3 px-3 text-center tabular-nums text-slate-600 dark:text-slate-400">
-                          {toPersianDigits(fy.startDate)} تا {toPersianDigits(fy.endDate)}
-                        </td>
-                        <td className="py-3 px-3 text-center tabular-nums font-bold text-[#163B6D] dark:text-sky-300">
-                          قوانین سال {toPersianDigits(fy.lawReferenceYear)}
-                        </td>
-                        <td className="py-3 px-3 text-center">
-                          {fy.isActive ? (
-                            <span className="text-emerald-700 dark:text-emerald-400 font-bold">
-                              فعال
-                            </span>
-                          ) : (
-                            <span className="text-amber-600 font-bold">غیرفعال</span>
-                          )}
-                        </td>
-                        <td className="py-3 px-3 text-center">
-                          <div className="flex items-center justify-center gap-1.5">
-                            {!isCurrent && fy.isActive && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onSelectActiveYear(fy.year);
-                                  notify(`سال مالی فعال سامانه به ${toPersianDigits(fy.year)} تغییر یافت.`);
-                                }}
-                                className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100 text-[11px] font-bold cursor-pointer"
-                              >
-                                انتخاب فعال
-                              </button>
-                            )}
-                            {!fy.isDefault && fy.isActive && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  onSetDefaultFiscalYear(fy.year);
-                                  notify(`سال مالی ${toPersianDigits(fy.year)} به‌عنوان سال پیش‌فرض تنظیم شد.`);
-                                }}
-                                title="تنظیم به‌عنوان سال پیش‌فرض"
-                                className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-50 cursor-pointer"
-                              >
-                                <Star className="w-4 h-4" />
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => openEditFiscalYearModal(fy)}
-                              title="ویرایش سال مالی"
-                              className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
-                            >
-                              <Edit3 className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onToggleFiscalYearActive(fy.year)}
-                              disabled={fy.isDefault}
-                              title={fy.isDefault ? 'سال پیش‌فرض قابل غیرفعال‌سازی نیست' : 'فعال/غیرفعال کردن'}
-                              className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-50 disabled:opacity-40 cursor-pointer"
-                            >
-                              <Power className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* ۳. مدیریت اطلاعات پیش‌فرض و پاک‌سازی داده‌های نمونه (بخش ۱ اصلاحیه) */}
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-900/60 p-6 space-y-5">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-900/60 p-5 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-4 pb-3 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-start gap-3">
-                <div className="w-11 h-11 rounded-xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-xl bg-rose-50 dark:bg-rose-950/50 text-rose-600 flex items-center justify-center shrink-0">
                   <Trash2 className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
                     مدیریت اطلاعات پیش‌فرض و پاک‌سازی داده‌های نمونه
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5 max-w-2xl leading-relaxed">
-                    کاربرانی که قصد دارند سامانه را از صفر و صرفاً با کارگاه‌ها و پرسنل واقعی خود شروع کنند، می‌توانند کلیه داده‌های پیش‌فرض (نمونه) را بدون آسیب به اطلاعات واقعی خود پاک‌سازی نمایند.
+                    کاربرانی که قصد دارند سامانه را از صفر و صرفاً با کارگاه‌ها و پرسنل واقعی خود شروع کنند، می‌توانند کلیه داده‌های نمونه را بدون آسیب به اطلاعات واقعی پاک‌سازی نمایند.
                   </p>
                 </div>
               </div>
@@ -687,7 +714,6 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
               </button>
             </div>
 
-            {/* آمار تفکیکی داده‌های نمونه در برابر داده‌های واقعی */}
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
               <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
                 <div className="text-[11px] text-slate-500">کارگاه‌های نمونه</div>
@@ -737,16 +763,16 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
             </div>
 
             {demoInventory.totalDemoItems === 0 && (
-              <div className="p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
+              <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>
-                  تمامی داده‌های نمونه پیش‌فرض پاک‌سازی شده‌اند و سامانه در حالت پاک و آماده ثبت اطلاعات واقعی شماست.
+                  تمامی داده‌های نمونه پیش‌فرض پاک‌سازی شده‌اند و سامانه آماده ثبت اطلاعات واقعی شماست.
                 </span>
               </div>
             )}
 
             {lastCleanupReport && (
-              <div className="p-4 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 text-xs space-y-2">
+              <div className="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 text-xs space-y-1.5">
                 <div className="font-extrabold text-blue-900 dark:text-blue-200 flex items-center gap-1.5">
                   <Info className="w-4 h-4" />
                   <span>گزارش آخرین عملیات پاک‌سازی اطلاعات پیش‌فرض:</span>
@@ -772,79 +798,437 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
         </div>
       )}
 
-      {/* بخش تست‌ها و کنترل محاسبات */}
-      {section === 'tests' && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-                تست‌ها و کنترل خودکار صحت محاسبات ({toPersianDigits(totalTests)} سناریوی الزامی)
-              </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
-                تمامی سناریوها شامل ضرایب سه‌گانه، نوبت‌کاری، آیتم‌های سفارشی، جداسازی کارمند/ماه و فرمول‌ها به‌صورت زنده روی موتور محاسباتی مرکزی بررسی می‌شوند.
-              </p>
+      {/* تب ۲: مدیریت سال مالی */}
+      {settingsTab === 'fiscal_years' && (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-4 pb-3 border-b border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 flex items-center justify-center shrink-0">
+                <CalendarRange className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                  مدیریت سال مالی
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  افزودن سال‌های مالی جدید (مانند ۱۴۰۶ و سال‌های آتی)، تنظیم سال پیش‌فرض و اتصال مستقل هر سال مالی به سال مبنای قوانین.
+                </p>
+              </div>
             </div>
-            <span
-              className={`text-xs font-extrabold ${
-                passedCount === totalTests
-                  ? 'text-emerald-700 dark:text-emerald-400'
-                  : 'text-rose-700 dark:text-rose-400'
-              }`}
+
+            <button
+              type="button"
+              onClick={openAddFiscalYearModal}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold shadow-sm cursor-pointer"
             >
-              نتیجه کل: {toPersianDigits(passedCount)} از {toPersianDigits(totalTests)} سناریو موفق
-            </span>
+              <Plus className="w-4 h-4" />
+              <span>افزودن سال مالی جدید</span>
+            </button>
           </div>
 
           <div className="overflow-x-auto">
             <table className="w-full text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
-                  <th className="py-2.5 px-3 text-center w-14">شماره</th>
-                  <th className="py-2.5 px-3 text-right">عنوان سناریوی تست</th>
-                  <th className="py-2.5 px-3 text-right">معیار مورد انتظار</th>
-                  <th className="py-2.5 px-3 text-right">خروجی واقعی موتور محاسباتی</th>
+                  <th className="py-2.5 px-3 text-right">سال مالی و عنوان</th>
+                  <th className="py-2.5 px-3 text-center">بازه تاریخ</th>
+                  <th className="py-2.5 px-3 text-center">سال مبنای قوانین مرتبط</th>
                   <th className="py-2.5 px-3 text-center">وضعیت</th>
+                  <th className="py-2.5 px-3 text-center">عملیات</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {testResults.map((tr) => (
-                  <tr
-                    key={tr.id}
-                    className={
-                      tr.passed
-                        ? 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                        : 'bg-rose-50/70 dark:bg-rose-950/30'
-                    }
-                  >
-                    <td className="py-2.5 px-3 text-center font-bold tabular-nums">
-                      {toPersianDigits(tr.id)}
-                    </td>
-                    <td className="py-2.5 px-3 font-bold text-slate-900 dark:text-white">
-                      {tr.title}
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">
-                      {tr.expectedSummary}
-                    </td>
-                    <td className="py-2.5 px-3 font-semibold text-slate-800 dark:text-slate-200">
-                      {tr.actualSummary}
-                    </td>
-                    <td className="py-2.5 px-3 text-center">
-                      {tr.passed ? (
-                        <span className="text-emerald-700 dark:text-emerald-400 font-extrabold">
-                          ✓ موفق
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-400 font-extrabold">
-                          <AlertTriangle className="w-3.5 h-3.5" /> ناموفق
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                {sortedFiscalYears.map((fy) => {
+                  const isCurrent = fy.year === selectedYear;
+                  return (
+                    <tr key={fy.year} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                      <td className="py-3 px-3">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-extrabold text-slate-900 dark:text-white tabular-nums">
+                            {toPersianDigits(fy.year)}
+                          </span>
+                          <span className="text-slate-600 dark:text-slate-300 font-semibold">
+                            — {fy.title}
+                          </span>
+                          {fy.isDefault && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                              پیش‌فرض
+                            </span>
+                          )}
+                          {isCurrent && (
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
+                              سال فعال جاری
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 text-center tabular-nums text-slate-600 dark:text-slate-400">
+                        {toPersianDigits(fy.startDate)} تا {toPersianDigits(fy.endDate)}
+                      </td>
+                      <td className="py-3 px-3 text-center tabular-nums font-bold text-[#163B6D] dark:text-sky-300">
+                        قوانین سال {toPersianDigits(fy.lawReferenceYear)}
+                      </td>
+                      <td className="py-3 px-3 text-center">
+                        {fy.isActive ? (
+                          <span className="text-emerald-700 dark:text-emerald-400 font-bold">
+                            فعال
+                          </span>
+                        ) : (
+                          <span className="text-amber-600 font-bold">غیرفعال</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-center">
+                        <div className="flex items-center justify-center gap-1.5">
+                          {!isCurrent && fy.isActive && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSelectActiveYear(fy.year);
+                                notify(`سال مالی فعال سامانه به ${toPersianDigits(fy.year)} تغییر یافت.`);
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100 text-[11px] font-bold cursor-pointer"
+                            >
+                              انتخاب فعال
+                            </button>
+                          )}
+                          {!fy.isDefault && fy.isActive && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSetDefaultFiscalYear(fy.year);
+                                notify(`سال مالی ${toPersianDigits(fy.year)} به‌عنوان سال پیش‌فرض تنظیم شد.`);
+                              }}
+                              title="تنظیم به‌عنوان سال پیش‌فرض"
+                              className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-50 cursor-pointer"
+                            >
+                              <Star className="w-4 h-4" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openEditFiscalYearModal(fy)}
+                            title="ویرایش سال مالی"
+                            className="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onToggleFiscalYearActive(fy.year)}
+                            disabled={fy.isDefault}
+                            title={
+                              fy.isDefault
+                                ? 'سال پیش‌فرض قابل غیرفعال‌سازی نیست'
+                                : 'فعال/غیرفعال کردن'
+                            }
+                            className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-50 disabled:opacity-40 cursor-pointer"
+                          >
+                            <Power className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </div>
+      )}
+
+      {/* تب ۳: تنظیمات ظاهر فیش حقوقی (مهر، امضا و تصویر ترکیبی به تفکیک هر کارگاه) */}
+      {settingsTab === 'payslip_appearance' && (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-4 pb-3 border-b border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/50 text-[#163B6D] dark:text-sky-300 flex items-center justify-center shrink-0">
+                <Stamp className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                  تنظیمات ظاهر فیش حقوقی (مهر و امضای کارگاه)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  بارگذاری تصویر مهر، امضا یا تصویر ترکیبی مهر و امضا برای درج در پاورقی فیش حقوقی (پیش‌نمایش، چاپ مستقیم، PDF و تصویر PNG).
+                </p>
+              </div>
+            </div>
+
+            {workshops.length > 0 && (
+              <div className="flex items-center gap-2 text-xs">
+                <span className="font-bold text-slate-600 dark:text-slate-300">کارگاه:</span>
+                <select
+                  value={selectedAppearanceWorkshop?.id || ''}
+                  onChange={(e) => {
+                    setAppearanceWorkshopId(e.target.value);
+                    setAppearanceError(null);
+                  }}
+                  className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
+                >
+                  {workshops.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+
+          {!selectedAppearanceWorkshop ? (
+            <div className="py-10 text-center text-xs text-slate-500">
+              ابتدا در بخش «پرسنل و کارگاه» حداقل یک کارگاه تعریف نمایید تا بتوانید مهر و امضای آن را تنظیم کنید.
+            </div>
+          ) : (
+            <div className="space-y-5">
+              {appearanceError && (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs font-bold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{appearanceError}</span>
+                </div>
+              )}
+
+              {/* فعال‌سازی و جایگاه نمایش مهر و امضا */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+                <label className="flex items-center gap-2.5 text-xs font-extrabold text-slate-900 dark:text-white cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(currentAppearance.showStampAndSignature)}
+                    onChange={(e) =>
+                      updateWorkshopAppearance(
+                        (prev) => ({ ...prev, showStampAndSignature: e.target.checked }),
+                        e.target.checked
+                          ? 'نمایش مهر و امضا در فیش حقوقی فعال شد.'
+                          : 'نمایش مهر و امضا در فیش حقوقی غیرفعال شد.'
+                      )
+                    }
+                    className="w-4 h-4 accent-[#163B6D] cursor-pointer"
+                  />
+                  <span>نمایش مهر و امضا در فیش حقوقی</span>
+                </label>
+
+                <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 text-xs">
+                  <span className="font-bold text-slate-600 dark:text-slate-300">
+                    جایگاه نمایش در پاورقی فیش:
+                  </span>
+                  <div className="flex items-center gap-1 p-1 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700">
+                    {(
+                      [
+                        { id: 'right', label: 'راست', Icon: AlignRight },
+                        { id: 'center', label: 'وسط', Icon: AlignCenter },
+                        { id: 'left', label: 'چپ', Icon: AlignLeft },
+                      ] as Array<{
+                        id: PayslipStampAlignment;
+                        label: string;
+                        Icon: React.FC<{ className?: string }>;
+                      }>
+                    ).map(({ id, label, Icon }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() =>
+                          updateWorkshopAppearance(
+                            (prev) => ({ ...prev, alignment: id }),
+                            `جایگاه مهر و امضا به «${label}» تنظیم شد.`
+                          )
+                        }
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-bold cursor-pointer ${
+                          currentAppearance.alignment === id
+                            ? 'bg-[#163B6D] text-white'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* سه کارت آپلود: مهر، امضا، تصویر ترکیبی */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
+                {(
+                  [
+                    {
+                      key: 'stamp' as const,
+                      title: 'تصویر مهر کارگاه',
+                      hint: 'PNG با پس‌زمینه شفاف بهترین کیفیت را دارد',
+                      dataUrl: currentAppearance.stampImageDataUrl,
+                      fileName: currentAppearance.stampFileName,
+                      onRemove: () =>
+                        updateWorkshopAppearance(
+                          (prev) => ({
+                            ...prev,
+                            stampImageDataUrl: undefined,
+                            stampFileName: undefined,
+                          }),
+                          'تصویر مهر کارگاه حذف شد.'
+                        ),
+                    },
+                    {
+                      key: 'signature' as const,
+                      title: 'تصویر امضای کارفرما',
+                      hint: 'در کنار مهر کارگاه در پاورقی فیش قرار می‌گیرد',
+                      dataUrl: currentAppearance.signatureImageDataUrl,
+                      fileName: currentAppearance.signatureFileName,
+                      onRemove: () =>
+                        updateWorkshopAppearance(
+                          (prev) => ({
+                            ...prev,
+                            signatureImageDataUrl: undefined,
+                            signatureFileName: undefined,
+                          }),
+                          'تصویر امضای کارفرما حذف شد.'
+                        ),
+                    },
+                    {
+                      key: 'combined' as const,
+                      title: 'تصویر ترکیبی مهر و امضا (اولویت نمایش)',
+                      hint: 'در صورت بارگذاری، به‌جای تصاویر جداگانه نمایش داده می‌شود',
+                      dataUrl: currentAppearance.combinedImageDataUrl,
+                      fileName: currentAppearance.combinedFileName,
+                      onRemove: () =>
+                        updateWorkshopAppearance(
+                          (prev) => ({
+                            ...prev,
+                            combinedImageDataUrl: undefined,
+                            combinedFileName: undefined,
+                          }),
+                          'تصویر ترکیبی مهر و امضا حذف شد.'
+                        ),
+                    },
+                  ]
+                ).map((box) => (
+                  <div
+                    key={box.key}
+                    className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col justify-between gap-3"
+                  >
+                    <div>
+                      <div className="font-extrabold text-slate-900 dark:text-white">
+                        {box.title}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">{box.hint}</div>
+                    </div>
+
+                    {box.dataUrl ? (
+                      <div className="space-y-2.5">
+                        <div className="h-28 rounded-lg border border-slate-200 bg-white p-2 flex items-center justify-center">
+                          <img
+                            src={box.dataUrl}
+                            alt={box.title}
+                            className="max-h-full max-w-full object-contain"
+                          />
+                        </div>
+                        <div className="text-[10px] text-slate-500 truncate">
+                          {box.fileName || 'تصویر بارگذاری‌شده'}
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="text-center py-1.5 px-2.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 font-bold cursor-pointer">
+                            جایگزینی
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              onChange={(e) => handleAppearanceImageUpload(box.key, e)}
+                              className="hidden"
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            onClick={box.onRemove}
+                            className="py-1.5 px-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-300 hover:bg-rose-100 font-bold cursor-pointer"
+                          >
+                            حذف
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <label className="h-28 rounded-lg border border-dashed border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:border-blue-500 flex flex-col items-center justify-center gap-1.5 text-slate-600 dark:text-slate-300 font-bold cursor-pointer transition-colors">
+                        <Upload className="w-5 h-5 text-[#163B6D] dark:text-sky-400" />
+                        <span>بارگذاری تصویر (PNG/JPG/WEBP)</span>
+                        <span className="text-[10px] font-normal text-slate-400">حداکثر ۲ مگابایت</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          onChange={(e) => handleAppearanceImageUpload(box.key, e)}
+                          className="hidden"
+                        />
+                      </label>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {/* پیش‌نمایش زنده پاورقی فیش حقوقی */}
+              <div className="p-4 rounded-xl bg-white text-slate-900 border border-slate-300 space-y-2">
+                <div className="text-[11px] font-bold text-slate-500">
+                  پیش‌نمایش زنده جایگاه مهر و امضا در پاورقی فیش حقوقی «{selectedAppearanceWorkshop.name}»:
+                </div>
+                {currentAppearance.showStampAndSignature &&
+                (currentAppearance.combinedImageDataUrl ||
+                  currentAppearance.stampImageDataUrl ||
+                  currentAppearance.signatureImageDataUrl) ? (
+                  <div
+                    className={`flex items-end gap-6 pt-2 border-t border-slate-200 ${
+                      currentAppearance.alignment === 'right'
+                        ? 'justify-start'
+                        : currentAppearance.alignment === 'center'
+                        ? 'justify-center'
+                        : 'justify-end'
+                    }`}
+                  >
+                    <div className="inline-flex flex-col items-center gap-1">
+                      {currentAppearance.combinedImageDataUrl ? (
+                        <img
+                          src={currentAppearance.combinedImageDataUrl}
+                          alt="مهر و امضا"
+                          className="max-h-20 max-w-[180px] object-contain"
+                        />
+                      ) : (
+                        <div className="flex items-center gap-3">
+                          {currentAppearance.stampImageDataUrl && (
+                            <img
+                              src={currentAppearance.stampImageDataUrl}
+                              alt="مهر"
+                              className="max-h-16 max-w-[100px] object-contain"
+                            />
+                          )}
+                          {currentAppearance.signatureImageDataUrl && (
+                            <img
+                              src={currentAppearance.signatureImageDataUrl}
+                              alt="امضا"
+                              className="max-h-16 max-w-[120px] object-contain"
+                            />
+                          )}
+                        </div>
+                      )}
+                      <span className="text-[11px] font-bold text-slate-800">
+                        مهر و امضاء کارفرما ({selectedAppearanceWorkshop.name})
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="py-4 text-center text-xs text-slate-400 border-t border-slate-200">
+                    در حال حاضر مهر و امضا غیرفعال است یا تصویری بارگذاری نشده است (در فیش حقوقی فقط متن ساده «امضاء کارمند / مهر و امضاء کارفرما» نمایش داده می‌شود).
+                  </div>
+                )}
+              </div>
+
+              <p className="text-[11px] text-slate-500">
+                توجه: تغییرات مهر و امضا روی فیش‌های جاری و آینده اعمال می‌شود و اسنپ‌شات فیش‌های نهایی‌شده قبلی بدون تغییر باقی می‌ماند.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* تب ۴: راهنما و آموزش */}
+      {settingsTab === 'guide' && (
+        <GuideAndEducationView
+          currentLaw={currentLaw}
+          workshops={workshops}
+          globalItemConfigs={salaryItemConfigs}
+        />
       )}
 
       {/* مودال تأیید پاک‌سازی اطلاعات پیش‌فرض */}

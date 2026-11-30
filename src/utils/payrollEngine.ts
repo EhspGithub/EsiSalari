@@ -1230,6 +1230,10 @@ export function calculateMonthlyPayroll(params: {
     netPayable,
     netPayableInWords: numberToPersianWords(netPayable, 'تومان'),
     warnings,
+    workshopLogoSnapshot: workshop.logoDataUrl ?? null,
+    stampAndSignatureSnapshot: workshop.stampAndSignature
+      ? { ...workshop.stampAndSignature }
+      : null,
     isFinalized: false,
   };
 }
@@ -2209,6 +2213,177 @@ export function runAllTwentyTestScenarios(
       afterNewContractAndLaw.monthlyDutyHours === res14.monthlyDutyHours,
     expectedSummary: `خالص فیش قطعی دقیقاً برابر ${formatToman(res14.netPayable)} تومان ثابت بماند`,
     actualSummary: `خالص فیش قفل‌شده پس از تغییر قرارداد و قانون: ${formatToman(afterNewContractAndLaw.netPayable)} تومان`,
+  });
+
+  // ۲۴: سیاست نهایی کارفرما (ضریب پاره‌وقت و ضریب ماهانه صرفاً روی حقوق پایه؛ بن، مسکن، تأهل و نوبت‌کاری بدون اثرپذیری از دو ضریب)
+  const finalEmployerPolicyConfigs: SalaryItemConfig[] = defaultPolicyConfigs.map((c: SalaryItemConfig) => {
+    if (c.code === 'base_salary') {
+      return { ...c, isActive: true, applyPartTimeCoefficient: true, applyMonthlyWorkCoefficient: true };
+    }
+    if (['housing', 'grocery', 'marriage', 'shift_work', 'overtime', 'friday_work'].includes(c.code)) {
+      return { ...c, isActive: true, applyPartTimeCoefficient: false, applyMonthlyWorkCoefficient: false };
+    }
+    return c;
+  });
+  const marriedPartTimeEmp: Employee = {
+    ...sampleEmployee,
+    maritalStatus: 'married',
+    childrenCount: 0,
+    previousYearsExperience: 0,
+  };
+  const pt36ShiftContract24: EmploymentContractTemplate = {
+    ...pt36Contract,
+    shiftPattern: 'rotating_morning_evening',
+    shiftRotationType: 'morning_evening',
+    baseMonthlySalary: 16625550,
+    housingOverride: 3000000,
+    groceryOverride: 2200000,
+    marriageOverride: 1000000,
+  };
+  const res24 = calculateMonthlyPayroll({
+    employee: marriedPartTimeEmp,
+    workshop,
+    contract: pt36ShiftContract24,
+    attendance: makeAtt({
+      weeklyWorkHours: 36,
+      actualWorkDays: 22,
+      weeklyPaidFridays: 3,
+      officialHolidayDays: 0,
+      monthlyDutyHours: 114,
+      scheduledWorkHours: 114,
+      actualWorkHours: 114,
+      shiftWorkPercent: 10,
+      verifiedShiftRotation: true,
+    }),
+    law,
+    itemConfigs: finalEmployerPolicyConfigs,
+    loans: [],
+  });
+  const base24 = res24.earnings.find((e) => e.code === 'base_salary')?.amount || 0;
+  const housing24 = res24.earnings.find((e) => e.code === 'housing')?.amount || 0;
+  const grocery24 = res24.earnings.find((e) => e.code === 'grocery')?.amount || 0;
+  const marriage24 = res24.earnings.find((e) => e.code === 'marriage')?.amount || 0;
+  const shift24 = res24.earnings.find((e) => e.code === 'shift_work')?.amount || 0;
+  const expectedBase24 = Math.round(16625550 * (36 / 44) * (22 / 30));
+  const expectedShift24 = Math.round(16625550 * 0.1);
+  results.push({
+    id: 24,
+    title: '۲۴. سیاست نهایی کارفرما: اعمال دو ضریب صرفاً روی حقوق پایه و استقلال کامل بن، مسکن، تأهل و نوبت‌کاری',
+    passed:
+      Math.abs(base24 - expectedBase24) <= 5 &&
+      housing24 === 3000000 &&
+      grocery24 === 2200000 &&
+      marriage24 === 1000000 &&
+      shift24 === expectedShift24,
+    expectedSummary: `پایه=${formatToman(expectedBase24)} | مسکن=۳,۰۰۰,۰۰۰ | بن=۲,۲۰۰,۰۰۰ | تأهل=۱,۰۰۰,۰۰۰ | نوبت‌کاری=${formatToman(expectedShift24)}`,
+    actualSummary: `پایه=${formatToman(base24)} | مسکن=${formatToman(housing24)} | بن=${formatToman(grocery24)} | تأهل=${formatToman(marriage24)} | نوبت‌کاری=${formatToman(shift24)}`,
+  });
+
+  // ۲۵: پایداری اسنپ‌شات لوگوی کارگاه و مهر/امضا در فیش‌های قطعی پس از تغییر لوگوی کارگاه
+  const wsWithBranding: Workshop = {
+    ...workshop,
+    logoDataUrl: 'data:image/png;base64,ORIGINAL_LOGO_V1',
+    stampAndSignature: {
+      showStampAndSignature: true,
+      combinedImageDataUrl: 'data:image/png;base64,STAMP_V1',
+      alignment: 'left',
+    },
+  };
+  const payslipWithBranding = calculateMonthlyPayroll({
+    employee: sampleEmployee,
+    workshop: wsWithBranding,
+    contract: pt36Contract,
+    attendance: makeAtt({ scheduledWorkHours: 156, actualWorkHours: 156 }),
+    law,
+    itemConfigs: finalEmployerPolicyConfigs,
+    loans: [],
+  });
+  const frozenBrandingRecord: FinalizedPayslipRecord = {
+    id: `brand-lock-${sampleEmployee.id}`,
+    employeeId: sampleEmployee.id,
+    workshopId: wsWithBranding.id,
+    year: law.year,
+    month: 6,
+    finalizedAt: `${law.year}/06/31`,
+    snapshot: { ...payslipWithBranding, isFinalized: true },
+  };
+  const wsAfterLogoChange: Workshop = {
+    ...wsWithBranding,
+    logoDataUrl: 'data:image/png;base64,NEW_LOGO_V2',
+    stampAndSignature: {
+      showStampAndSignature: false,
+      combinedImageDataUrl: null,
+      alignment: 'right',
+    },
+  };
+  const retrievedFrozenBranding = calculateMonthlyPayroll({
+    employee: sampleEmployee,
+    workshop: wsAfterLogoChange,
+    contract: pt36Contract,
+    attendance: makeAtt({ month: 6, scheduledWorkHours: 156, actualWorkHours: 156 }),
+    law,
+    itemConfigs: finalEmployerPolicyConfigs,
+    loans: [],
+    finalizedRecord: frozenBrandingRecord,
+  });
+  results.push({
+    id: 25,
+    title: '۲۵. پایداری لوگوی کارگاه و مهر و امضای فیش‌های قطعی‌شده پس از تغییر لوگوی کارگاه',
+    passed:
+      retrievedFrozenBranding.workshopLogoSnapshot === 'data:image/png;base64,ORIGINAL_LOGO_V1' &&
+      retrievedFrozenBranding.stampAndSignatureSnapshot?.showStampAndSignature === true,
+    expectedSummary: 'فیش قطعی‌شده همچنان لوگوی نسخه اول و مهر فعال خود را حفظ کند',
+    actualSummary: `لوگوی محفوظ‌شده: ${retrievedFrozenBranding.workshopLogoSnapshot ? 'نسخه اولیه حفظ شد' : 'از دست رفت'} | مهر: ${retrievedFrozenBranding.stampAndSignatureSnapshot?.showStampAndSignature ? 'فعال' : 'غیرفعال'}`,
+  });
+
+  // ۲۶: ماتریس کنترل یکپارچگی کارمند تمام‌وقت با اضافه‌کاری و کارمند مجرد در برابر متأهل تحت سیاست نهایی
+  const singleRes26 = calculateMonthlyPayroll({
+    employee: { ...sampleEmployee, maritalStatus: 'single', childrenCount: 0 },
+    workshop,
+    contract: fullTimeContract,
+    attendance: makeAtt({
+      weeklyWorkHours: 44,
+      actualWorkDays: 30,
+      monthlyDutyHours: 190.66,
+      scheduledWorkHours: 190.66,
+      actualWorkHours: 190.66,
+      overtimeHours: 10,
+    }),
+    law,
+    itemConfigs: finalEmployerPolicyConfigs,
+    loans: [],
+  });
+  const marriedRes26 = calculateMonthlyPayroll({
+    employee: { ...sampleEmployee, maritalStatus: 'married', childrenCount: 1 },
+    workshop,
+    contract: fullTimeContract,
+    attendance: makeAtt({
+      weeklyWorkHours: 44,
+      actualWorkDays: 30,
+      monthlyDutyHours: 190.66,
+      scheduledWorkHours: 190.66,
+      actualWorkHours: 190.66,
+      overtimeHours: 10,
+    }),
+    law,
+    itemConfigs: finalEmployerPolicyConfigs,
+    loans: [],
+  });
+  const overtime26 = singleRes26.earnings.find((e) => e.code === 'overtime')?.amount || 0;
+  const marriageSingle26 = singleRes26.earnings.find((e) => e.code === 'marriage')?.amount || 0;
+  const marriageMarried26 = marriedRes26.earnings.find((e) => e.code === 'marriage')?.amount || 0;
+  const childMarried26 = marriedRes26.earnings.find((e) => e.code === 'children')?.amount || 0;
+  results.push({
+    id: 26,
+    title: '۲۶. کنترل یکپارچگی تمام‌وقت + اضافه‌کاری + تفکیک دقیق مجرد و متأهل (حق تأهل و حق اولاد)',
+    passed:
+      overtime26 > 0 &&
+      marriageSingle26 === 0 &&
+      marriageMarried26 > 0 &&
+      childMarried26 > 0 &&
+      marriedRes26.grossSalary > singleRes26.grossSalary,
+    expectedSummary: 'اضافه‌کاری مثبت، حق تأهل برای مجرد=۰ و برای متأهل>۰، حق اولاد>۰',
+    actualSummary: `اضافه‌کاری: ${formatToman(overtime26)} | حق تأهل مجرد: ${formatToman(marriageSingle26)} | متأهل: ${formatToman(marriageMarried26)} | اولاد: ${formatToman(childMarried26)}`,
   });
 
   return results;

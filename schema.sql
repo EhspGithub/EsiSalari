@@ -1,7 +1,7 @@
 -- ============================================================================
--- سامانه جامع حقوق و دستمزد پارسیان (Parsian Comprehensive Payroll System v1.3.0)
+-- سامانه جامع حقوق و دستمزد پارسیان (Parsian Comprehensive Payroll System v1.4.0)
 -- ساختار استاندارد پایگاه داده رابطه‌ای SQLite ویژه نسخه‌های نصبی ویندوز و موبایل
--- شامل یکپارچه‌سازی قرارداد و پرسنل، تفکیک الگوی شیفت و نوبت‌کاری، تفکیک علل کسری کار و تاریخچه اصلاح کارکرد
+-- شامل لوگوی کارگاه، تنظیمات مهر و امضای فیش، گردش ثبت موقت/نهایی، یکپارچه‌سازی قرارداد و تفکیک علل کسری کار
 -- ============================================================================
 
 PRAGMA foreign_keys = ON;
@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS workshops (
     phone TEXT,
     address TEXT,
     logo_url TEXT,
+    logo_file_name TEXT,
+    stamp_signature_config_json TEXT,
     description TEXT,
     is_active INTEGER DEFAULT 1,
     is_seed_data INTEGER DEFAULT 0,
@@ -259,6 +261,7 @@ CREATE TABLE IF NOT EXISTS attendance_records (
     deductible_deficit_hours REAL DEFAULT 0,
     unapproved_deficit_hours REAL DEFAULT 0,
     manual_adjustment_reason TEXT,
+    record_status TEXT CHECK(record_status IN ('draft', 'final')) DEFAULT 'draft',
     is_submitted INTEGER DEFAULT 0,
     submitted_at TEXT,
     revision_history_json TEXT,

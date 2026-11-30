@@ -333,8 +333,8 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     isInsurable: true,
     isTaxable: true,
     applyPartTimeCoefficient: false,
-    applyMonthlyWorkCoefficient: true,
-    applyWorkCoefficient: true,
+    applyMonthlyWorkCoefficient: false,
+    applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
     isStatutory: true,
@@ -351,8 +351,8 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     isInsurable: true,
     isTaxable: true,
     applyPartTimeCoefficient: false,
-    applyMonthlyWorkCoefficient: true,
-    applyWorkCoefficient: true,
+    applyMonthlyWorkCoefficient: false,
+    applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
     isStatutory: true,
@@ -369,8 +369,8 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     isInsurable: true,
     isTaxable: true,
     applyPartTimeCoefficient: false,
-    applyMonthlyWorkCoefficient: true,
-    applyWorkCoefficient: true,
+    applyMonthlyWorkCoefficient: false,
+    applyWorkCoefficient: false,
     isActive: false,
     isEditable: true,
     isStatutory: true,
@@ -406,7 +406,7 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     isInsurable: true,
     isTaxable: true,
     applyPartTimeCoefficient: false,
-    applyMonthlyWorkCoefficient: true,
+    applyMonthlyWorkCoefficient: false,
     applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
@@ -425,7 +425,7 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     isInsurable: true,
     isTaxable: true,
     applyPartTimeCoefficient: false,
-    applyMonthlyWorkCoefficient: true,
+    applyMonthlyWorkCoefficient: false,
     applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
@@ -463,7 +463,7 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     isInsurable: true,
     isTaxable: true,
     applyPartTimeCoefficient: false,
-    applyMonthlyWorkCoefficient: true,
+    applyMonthlyWorkCoefficient: false,
     applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
@@ -1614,7 +1614,7 @@ const KNOWN_SEED_SETTLEMENT_IDS = new Set(['settle-emp-1028']);
 
 export function getDefaultSnapshot(): PayrollDatabaseSnapshot {
   return {
-    version: '1.3.0',
+    version: '1.4.0',
     exportedAt: new Date().toISOString(),
     demoDataCleared: false,
     fiscalYears: INITIAL_FISCAL_YEARS.map((fy) => ({ ...fy })),
@@ -1862,6 +1862,16 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
     .map((w) => {
       const inferredSeed =
         typeof w.isSeedData === 'boolean' ? w.isSeedData : KNOWN_SEED_WORKSHOP_IDS.has(w.id);
+      const defaultStampAppearance = w.stampAndSignature ?? {
+        showStampAndSignature: false,
+        stampImageDataUrl: null,
+        stampFileName: null,
+        signatureImageDataUrl: null,
+        signatureFileName: null,
+        combinedImageDataUrl: null,
+        combinedFileName: null,
+        alignment: 'left' as const,
+      };
       if (
         inferredSeed &&
         w.id === 'ws-parsian-3' &&
@@ -1873,10 +1883,19 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
           departmentSubtitle: 'مدیریت امور پرسنلی و شیفت‌های داروخانه',
           employerName: 'دکتر شبنم قلندر',
           description: 'داروخانه با الگوی شیفت‌های چرخشی صبح و عصر',
+          logoDataUrl: w.logoDataUrl ?? null,
+          logoFileName: w.logoFileName ?? null,
+          stampAndSignature: defaultStampAppearance,
           isSeedData: true,
         };
       }
-      return { ...w, isSeedData: inferredSeed };
+      return {
+        ...w,
+        logoDataUrl: w.logoDataUrl ?? null,
+        logoFileName: w.logoFileName ?? null,
+        stampAndSignature: defaultStampAppearance,
+        isSeedData: inferredSeed,
+      };
     });
 
   const rawContracts = Array.isArray(raw.contracts)
@@ -2037,6 +2056,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
 
   const attendanceRecords: AttendanceRecord[] = rawAttendance.map((a) => ({
     ...a,
+    status: a.status ?? (a.isSubmitted ? 'final' : 'draft'),
     isSeedData: typeof a.isSeedData === 'boolean' ? a.isSeedData : KNOWN_SEED_ATTENDANCE_IDS.has(a.id),
   }));
 
@@ -2054,7 +2074,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
   }));
 
   return {
-    version: '1.3.0',
+    version: '1.4.0',
     exportedAt: raw.exportedAt || new Date().toISOString(),
     demoDataCleared: isCleared,
     fiscalYears,
@@ -2156,7 +2176,7 @@ export async function loadDatabaseFromIndexedDB(): Promise<PayrollDatabaseSnapsh
 export async function saveDatabaseToIndexedDB(snapshot: PayrollDatabaseSnapshot): Promise<void> {
   const updated: PayrollDatabaseSnapshot = {
     ...snapshot,
-    version: '1.3.0',
+    version: '1.4.0',
     exportedAt: new Date().toISOString(),
   };
   saveToLocalStorageFallback(updated);

@@ -1,3 +1,16 @@
+export type PayslipStampAlignment = 'right' | 'center' | 'left';
+
+export interface WorkshopPayslipAppearance {
+  showStampAndSignature: boolean;
+  stampImageDataUrl?: string | null;
+  stampFileName?: string | null;
+  signatureImageDataUrl?: string | null;
+  signatureFileName?: string | null;
+  combinedImageDataUrl?: string | null;
+  combinedFileName?: string | null;
+  alignment: PayslipStampAlignment;
+}
+
 export interface Workshop {
   id: string;
   name: string;
@@ -9,6 +22,11 @@ export interface Workshop {
   phone: string;
   address: string;
   description: string;
+  /** لوگوی اختصاصی کارگاه (Data URL یا مسیر امن فایل تصویر) */
+  logoDataUrl?: string | null;
+  logoFileName?: string | null;
+  /** تنظیمات مستقل مهر و امضای فیش حقوقی برای این کارگاه */
+  stampAndSignature?: WorkshopPayslipAppearance;
   isActive: boolean;
   isSeedData?: boolean;
 }
@@ -345,6 +363,8 @@ export interface AttendanceRecord {
   deductibleDeficitHours?: number; // ساعات کسری قابل کسر از حقوق (تأییدشده)
   unapprovedDeficitHours?: number; // ساعات کسری تأییدنشده (در انتظار بررسی)
   manualAdjustmentReason?: string; // علت اصلاح دستی مقادیر
+  /** وضعیت ثبت کارکرد: موقت (draft) یا نهایی (final) */
+  status?: 'draft' | 'final';
   isSubmitted?: boolean; // آیا به صورت قطعی ثبت شده است؟
   submittedAt?: string;
   revisionHistory?: AttendanceRevisionEntry[];
@@ -440,6 +460,10 @@ export interface CalculatedPayrollResult {
   netPayable: number;
   netPayableInWords: string;
   warnings: string[];
+  /** نسخه منجمد لوگوی کارگاه در لحظه صدور فیش جهت پایداری فیش‌های تاریخی */
+  workshopLogoSnapshot?: string | null;
+  /** نسخه منجمد تنظیمات مهر و امضا در لحظه صدور فیش جهت پایداری فیش‌های تاریخی */
+  stampAndSignatureSnapshot?: WorkshopPayslipAppearance | null;
   isFinalized?: boolean;
   finalizedAt?: string;
 }

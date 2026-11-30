@@ -6,7 +6,7 @@ import {
   Sliders,
   Scale,
   FileBarChart2,
-  Database,
+  Settings,
   Search,
   Calendar,
   UserPlus,
@@ -22,8 +22,6 @@ import {
   Menu,
   X,
   FileSignature,
-  BookOpen,
-  ShieldCheck,
 } from 'lucide-react';
 import {
   AnnualLaw,
@@ -46,9 +44,6 @@ import {
 import {
   cleanupDemoDataSnapshot,
   getDefaultSnapshot,
-  INITIAL_CONTRACTS,
-  INITIAL_EMPLOYEES,
-  INITIAL_WORKSHOPS,
   loadDatabaseFromIndexedDB,
   migrateDatabaseSnapshot,
   PayrollDatabaseSnapshot,
@@ -59,18 +54,16 @@ import {
   getShiftRotationPercent,
   LEGAL_WEEKLY_HOURS,
   resolveContractForPeriod,
-  runAllTwentyTestScenarios,
 } from './utils/payrollEngine';
 import { formatToman, getMonthName, toPersianDigits } from './utils/numberToPersianWords';
 import { PayslipA4View } from './components/PayslipA4View';
 import { LawsCenterView } from './components/LawsCenterView';
 import { WorkshopsAndPersonnelView } from './components/WorkshopsAndPersonnelView';
-import { AttendanceAndItemsView } from './components/AttendanceAndItemsView';
+import { AttendanceAndItemsView, SaveAttendanceOptions } from './components/AttendanceAndItemsView';
 import { SalaryItemsSettingsView } from './components/SalaryItemsSettingsView';
 import { SeveranceAndSettlementView } from './components/SeveranceAndSettlementView';
 import { ReportsAndTestsView } from './components/ReportsAndTestsView';
 import { ContractsView } from './components/ContractsView';
-import { GuideAndEducationView } from './components/GuideAndEducationView';
 
 type NavTabId =
   | 'dashboard'
@@ -82,9 +75,7 @@ type NavTabId =
   | 'severance'
   | 'payslip'
   | 'reports'
-  | 'tests'
-  | 'guide_education'
-  | 'backup';
+  | 'settings_guide';
 
 const EMPTY_WORKSHOP_FALLBACK: Workshop = {
   id: 'ws-empty-placeholder',
@@ -281,23 +272,6 @@ export default function App() {
       allPayrolls[0]
     );
   }, [allPayrolls, selectedEmployeeId]);
-
-  // تست‌های خودکار حتی پس از پاک‌سازی داده‌های نمونه نیز با مرجع استاندارد بدون خطا اجرا می‌شوند
-  const testResults = useMemo(() => {
-    const sampleEmp =
-      db.employees.find((e) => e.id === 'emp-1023') ||
-      db.employees[0] ||
-      INITIAL_EMPLOYEES[0];
-    const sampleWs = db.workshops[0] || INITIAL_WORKSHOPS[0];
-    const sampleContracts = db.contracts.length > 0 ? db.contracts : INITIAL_CONTRACTS;
-    return runAllTwentyTestScenarios(
-      currentLaw,
-      sampleWs,
-      db.salaryItemConfigs,
-      sampleEmp,
-      sampleContracts
-    );
-  }, [currentLaw, db.workshops, db.salaryItemConfigs, db.employees, db.contracts]);
 
   // هندلرهای به‌روزرسانی پایگاه داده
   const handleSaveLaw = (year: number, updatedLaw: AnnualLaw) => {
@@ -560,14 +534,29 @@ export default function App() {
     }));
   };
 
-  const handleSaveAttendance = (att: AttendanceRecord) => {
+  const handleEditFromPayslip = (empId: string, year: number, month: number) => {
+    setSelectedEmployeeId(empId);
+    setSelectedYear(year);
+    setSelectedMonth(month);
+    setActiveTab('attendance');
+  };
+
+  const handleSaveAttendance = (att: AttendanceRecord, options: SaveAttendanceOptions) => {
     setDb((prev) => {
-      // جلوگیری از ثبت کارکرد تکراری برای یک کارمند و یک دوره (سال/ماه)
       const finalizedId = `${att.employeeId}-${att.year}-${att.month}`;
-      if (prev.finalizedPayslips.some((fp) => fp.id === finalizedId)) {
+      const hasExistingFinalized = prev.finalizedPayslips.some((fp) => fp.id === finalizedId);
+
+      // در حالت ثبت موقت، هرگز فیش قطعی موجود بازنویسی نمی‌شود
+      if (options.mode === 'draft' && hasExistingFinalized) {
         return prev;
       }
 
+      // در حالت ثبت نهایی روی فیش قطعی، فقط هنگام ویرایش کنترل‌شده مجاز به جایگزینی است
+      if (options.mode === 'final' && hasExistingFinalized && !options.isFinalizedEdit) {
+        return prev;
+      }
+
+      // جلوگیری از ثبت کارکرد تکراری برای یک کارمند و یک دوره (سال/ماه)
       const matchingIndices = prev.attendanceRecords.reduce<number[]>((acc, a, i) => {
         if (
           a.employeeId === att.employeeId &&
@@ -579,7 +568,12 @@ export default function App() {
         return acc;
       }, []);
 
-      const tagged: AttendanceRecord = { ...att, isSeedData: false };
+      const tagged: AttendanceRecord = {
+        ...att,
+        status: options.mode,
+        isSubmitted: options.mode === 'final',
+        isSeedData: false,
+      };
       let nextList: AttendanceRecord[];
 
       if (matchingIndices.length > 0) {
@@ -591,12 +585,47 @@ export default function App() {
         nextList = [...prev.attendanceRecords, tagged];
       }
 
-      const nextEmployees = prev.employees.map((e) =>
-        e.id === att.employeeId ? { ...e, hasPayrollHistory: true } : e
-      );
+      let nextFinalizedPayslips = prev.finalizedPayslips;
+      if (options.mode === 'final' && options.payrollSnapshot) {
+        const nowIso = new Date().toISOString();
+        const frozenSnapshot: CalculatedPayrollResult = JSON.parse(
+          JSON.stringify({
+            ...options.payrollSnapshot,
+            isFinalized: true,
+            finalizedAt: nowIso,
+          })
+        );
+        const finalizedRec: FinalizedPayslipRecord = {
+          id: finalizedId,
+          employeeId: att.employeeId,
+          workshopId: options.payrollSnapshot.workshop.id,
+          year: att.year,
+          month: att.month,
+          finalizedAt: nowIso,
+          snapshot: frozenSnapshot,
+          isSeedData: false,
+        };
+        if (hasExistingFinalized) {
+          // جایگزینی درجا بدون ایجاد رکورد تکراری
+          nextFinalizedPayslips = prev.finalizedPayslips.map((fp) =>
+            fp.id === finalizedId ? finalizedRec : fp
+          );
+        } else {
+          nextFinalizedPayslips = [finalizedRec, ...prev.finalizedPayslips];
+        }
+      }
+
+      const nextEmployees =
+        options.mode === 'final'
+          ? prev.employees.map((e) =>
+              e.id === att.employeeId ? { ...e, hasPayrollHistory: true } : e
+            )
+          : prev.employees;
+
       return {
         ...prev,
         attendanceRecords: nextList,
+        finalizedPayslips: nextFinalizedPayslips,
         employees: nextEmployees,
       };
     });
@@ -718,7 +747,7 @@ export default function App() {
     .reduce((s, p) => s + p.grossSalary, 0);
   const displayIssuedPayslipsCount = db.finalizedPayslips.length;
 
-  // ۱۱ گزینه منوی سایدبار نسخه ویندوز / دسکتاپ دقیقاً مطابق ترتیب و عناوین اصلاحیه (بدون داشبورد و بدون A4)
+  // ۹ گزینه دقیق منوی سایدبار مطابق ساختار نهایی نسخه v1.4.0 (بدون تب تست‌ها در UI)
   const navItems: Array<{
     id: NavTabId;
     label: string;
@@ -726,15 +755,13 @@ export default function App() {
   }> = [
     { id: 'personnel', label: 'پرسنل و کارگاه', icon: Users },
     { id: 'contracts', label: 'مدیریت قراردادها', icon: FileSignature },
-    { id: 'attendance', label: 'کارکرد ماهانه', icon: Clock },
-    { id: 'salary_items', label: 'تنظیمات حقوق و مزایا', icon: Sliders },
+    { id: 'attendance', label: 'کارکرد و مأموریت', icon: Clock },
+    { id: 'salary_items', label: 'تنظیمات حقوق', icon: Sliders },
     { id: 'laws_insurance_tax', label: 'بیمه، مالیات و قوانین', icon: Scale },
     { id: 'severance', label: 'سنوات و تسویه‌حساب', icon: Award },
     { id: 'payslip', label: 'فیش حقوقی', icon: Printer },
-    { id: 'reports', label: 'گزارش‌ها و آمار', icon: FileBarChart2 },
-    { id: 'tests', label: 'تست‌ها و کنترل محاسبات', icon: ShieldCheck },
-    { id: 'guide_education', label: 'راهنما و آموزش', icon: BookOpen },
-    { id: 'backup', label: 'پشتیبانی', icon: Database },
+    { id: 'reports', label: 'گزارش و آمار', icon: FileBarChart2 },
+    { id: 'settings_guide', label: 'تنظیمات و راهنما', icon: Settings },
   ];
 
   return (
@@ -804,7 +831,7 @@ export default function App() {
         {!sidebarCollapsed && (
           <div className="p-4 border-t border-white/10 text-[11px] text-slate-400 space-y-1">
             <div className="font-bold text-slate-200">سامانه جامع حقوق و دستمزد</div>
-            <div>نسخه تجاری v1.3.0</div>
+            <div>نسخه تجاری v1.4.0</div>
           </div>
         )}
       </aside>
@@ -1043,6 +1070,7 @@ export default function App() {
                 selectedEmployeeId={selectedEmployeeId}
                 onSelectEmployee={(id) => setSelectedEmployeeId(id)}
                 onFinalizePayslip={handleFinalizePayslip}
+                onEditAttendance={handleEditFromPayslip}
               />
             </div>
           )}
@@ -1164,25 +1192,19 @@ export default function App() {
               selectedEmployeeId={selectedEmployeeId}
               onSelectEmployee={setSelectedEmployeeId}
               onFinalizePayslip={handleFinalizePayslip}
+              onEditAttendance={handleEditFromPayslip}
             />
           )}
 
-          {(activeTab === 'reports' || activeTab === 'tests' || activeTab === 'backup') && (
+          {(activeTab === 'reports' || activeTab === 'settings_guide') && (
             <ReportsAndTestsView
+              mode={activeTab === 'reports' ? 'reports' : 'settings_guide'}
               allPayrolls={allPayrolls}
               workshops={db.workshops}
               selectedYear={selectedYear}
               selectedMonth={selectedMonth}
               dbSnapshot={db}
               onRestoreSnapshot={(snap) => setDb(migrateDatabaseSnapshot(snap))}
-              testResults={testResults}
-              initialSection={
-                activeTab === 'backup'
-                  ? 'backup'
-                  : activeTab === 'tests'
-                  ? 'tests'
-                  : 'reports'
-              }
               fiscalYears={db.fiscalYears}
               availableLawYears={availableLawYears}
               onSaveFiscalYear={handleSaveFiscalYear}
@@ -1190,20 +1212,15 @@ export default function App() {
               onToggleFiscalYearActive={handleToggleFiscalYearActive}
               onSelectActiveYear={setSelectedYear}
               onCleanupDemoData={handleCleanupDemoData}
-            />
-          )}
-
-          {activeTab === 'guide_education' && (
-            <GuideAndEducationView
+              onUpdateWorkshop={handleUpdateWorkshop}
               currentLaw={currentLaw}
-              workshops={db.workshops}
-              globalItemConfigs={db.salaryItemConfigs}
+              salaryItemConfigs={db.salaryItemConfigs}
             />
           )}
           </div>
         </main>
 
-        {/* نوار ناوبری پایین ویژه نمایشگر موبایل (حفظ‌شده مطابق دستور قبلی) */}
+        {/* نوار ناوبری پایین ویژه نمایشگر موبایل */}
         <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-3 py-2 flex items-center justify-around z-40 no-print">
           <button
             onClick={() => setActiveTab('dashboard')}
@@ -1224,13 +1241,13 @@ export default function App() {
             <span>پرسنل</span>
           </button>
           <button
-            onClick={() => setActiveTab('contracts')}
+            onClick={() => setActiveTab('attendance')}
             className={`flex flex-col items-center gap-0.5 text-[11px] font-bold ${
-              activeTab === 'contracts' ? 'text-blue-600' : 'text-slate-500'
+              activeTab === 'attendance' ? 'text-blue-600' : 'text-slate-500'
             }`}
           >
-            <FileSignature className="w-4 h-4" />
-            <span>قراردادها</span>
+            <Clock className="w-4 h-4" />
+            <span>کارکرد</span>
           </button>
           <button
             onClick={() => setActiveTab('payslip')}
@@ -1242,13 +1259,13 @@ export default function App() {
             <span>فیش حقوقی</span>
           </button>
           <button
-            onClick={() => setActiveTab('guide_education')}
+            onClick={() => setActiveTab('settings_guide')}
             className={`flex flex-col items-center gap-0.5 text-[11px] font-bold ${
-              activeTab === 'guide_education' ? 'text-blue-600' : 'text-slate-500'
+              activeTab === 'settings_guide' ? 'text-blue-600' : 'text-slate-500'
             }`}
           >
-            <BookOpen className="w-4 h-4" />
-            <span>آموزش</span>
+            <Settings className="w-4 h-4" />
+            <span>تنظیمات</span>
           </button>
         </nav>
       </div>

@@ -660,9 +660,9 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
 
   const handleResetRecommendedPolicy = () => {
     setPendingConfirm({
-      title: 'بازنشانی سیاست پیش‌فرض پیشنهادی ضرایب',
+      title: 'بازنشانی سیاست نهایی کارفرما درباره ضرایب',
       summary:
-        'سیاست ضرایب تمام آیتم‌ها به حالت پیشنهادی (ضریب پاره‌وقت روی حقوق پایه و ضریب کارکرد ماهانه روی مزایای مستمر) بازنشانی خواهد شد.',
+        'سیاست ضرایب تمام آیتم‌ها مطابق سیاست نهایی کارفرما بازنشانی می‌شود: ضریب پاره‌وقت و ضریب کارکرد ماهانه فقط روی حقوق پایه اعمال می‌شوند و بن کارگری، حق مسکن، حق تأهل و فوق‌العاده نوبت‌کاری تحت تأثیر این دو ضریب قرار نمی‌گیرند.',
       targetScopeLabel: 'همه کارکنان (تنظیمات عمومی)',
       affectedEmployeeCount: employees.length,
       affectedEmployeeNames: employees.map((e) => e.fullName),
@@ -673,24 +673,6 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
             return {
               ...item,
               applyPartTimeCoefficient: true,
-              applyMonthlyWorkCoefficient: true,
-              applyWorkCoefficient: true,
-            };
-          }
-          if (
-            [
-              'grocery',
-              'housing',
-              'marriage',
-              'shift_work',
-              'seniority_base',
-              'overtime',
-              'friday_work',
-            ].includes(item.code)
-          ) {
-            return {
-              ...item,
-              applyPartTimeCoefficient: false,
               applyMonthlyWorkCoefficient: true,
               applyWorkCoefficient: true,
             };
@@ -708,10 +690,11 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
             targetScopeLabel: 'همه کارکنان',
             affectedEmployeeCount: employees.length,
             timeScopeLabel: 'فیش‌های غیرقطعی و آتی',
-            summary: 'بازنشانی سیاست پیش‌فرض پیشنهادی ضریب پاره‌وقت و ضریب کارکرد ماهانه',
+            summary:
+              'بازنشانی سیاست نهایی ضرایب (اعمال ضریب پاره‌وقت و کارکرد ماهانه صرفاً روی حقوق پایه)',
           })
         );
-        showSuccess('سیاست پیش‌فرض پیشنهادی ضرایب با موفقیت بازنشانی شد.');
+        showSuccess('سیاست نهایی ضرایب با موفقیت بازنشانی شد.');
       },
     });
   };

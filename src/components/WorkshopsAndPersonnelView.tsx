@@ -15,7 +15,10 @@ import {
   History,
   X,
   RefreshCw,
+  Upload,
+  Image as ImageIcon,
 } from 'lucide-react';
+import { validateAndReadImageFile } from '../utils/imageUpload';
 import {
   AnnualLaw,
   Employee,
@@ -119,6 +122,41 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   const [wsPhone, setWsPhone] = useState('');
   const [wsAddress, setWsAddress] = useState('');
   const [wsDescription, setWsDescription] = useState('');
+  const [wsLogoDataUrl, setWsLogoDataUrl] = useState<string>('');
+  const [wsLogoFileName, setWsLogoFileName] = useState<string>('');
+  const [wsLogoError, setWsLogoError] = useState<string | null>(null);
+  const [editWsLogoError, setEditWsLogoError] = useState<string | null>(null);
+
+  const handleNewWorkshopLogoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setWsLogoError(null);
+    const res = await validateAndReadImageFile(file);
+    if (!res.ok) {
+      setWsLogoError(res.error);
+      return;
+    }
+    setWsLogoDataUrl(res.dataUrl);
+    setWsLogoFileName(res.fileName);
+  };
+
+  const handleEditWorkshopLogoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !editingWorkshop) return;
+    setEditWsLogoError(null);
+    const res = await validateAndReadImageFile(file);
+    if (!res.ok) {
+      setEditWsLogoError(res.error);
+      return;
+    }
+    setEditingWorkshop({
+      ...editingWorkshop,
+      logoDataUrl: res.dataUrl,
+      logoFileName: res.fileName,
+    });
+  };
 
   const showNotice = (type: 'success' | 'warning' | 'error', text: string) => {
     setAlertBanner({ type, text });
@@ -364,6 +402,8 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
       phone: wsPhone.trim(),
       address: wsAddress.trim(),
       description: wsDescription.trim() || 'کارگاه ثبت‌شده در سامانه',
+      logoDataUrl: wsLogoDataUrl || undefined,
+      logoFileName: wsLogoFileName || undefined,
       isActive: true,
       isSeedData: false,
     };
@@ -376,6 +416,9 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     setWsPhone('');
     setWsAddress('');
     setWsDescription('');
+    setWsLogoDataUrl('');
+    setWsLogoFileName('');
+    setWsLogoError(null);
     showNotice(
       'success',
       `کارگاه جدید «${newWs.name}» با کد کارگاهی ${toPersianDigits(newWs.socialSecurityCode)} ثبت شد.`
@@ -725,22 +768,33 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                   } ${!ws.isActive ? 'opacity-75' : ''}`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-                          {ws.name}
-                        </h3>
-                        <span
-                          className={`text-[11px] font-bold px-2 py-0.5 rounded-md ${
-                            ws.isActive
-                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                              : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
-                          }`}
-                        >
-                          {ws.isActive ? 'فعال' : 'غیرفعال'}
-                        </span>
+                    <div className="flex items-start gap-3">
+                      {ws.logoDataUrl && (
+                        <div className="w-12 h-12 rounded-xl border border-slate-200 dark:border-slate-700 bg-white p-1 flex items-center justify-center shrink-0 overflow-hidden">
+                          <img
+                            src={ws.logoDataUrl}
+                            alt={`لوگوی ${ws.name}`}
+                            className="max-w-full max-h-full object-contain"
+                          />
+                        </div>
+                      )}
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                            {ws.name}
+                          </h3>
+                          <span
+                            className={`text-[11px] font-bold px-2 py-0.5 rounded-md ${
+                              ws.isActive
+                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                            }`}
+                          >
+                            {ws.isActive ? 'فعال' : 'غیرفعال'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-500 mt-0.5">{ws.departmentSubtitle}</p>
                       </div>
-                      <p className="text-xs text-slate-500 mt-0.5">{ws.departmentSubtitle}</p>
                     </div>
 
                     <div
@@ -757,8 +811,11 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                       </button>
                       <button
                         type="button"
-                        onClick={() => setEditingWorkshop({ ...ws })}
-                        title="ویرایش مشخصات کارگاه"
+                        onClick={() => {
+                          setEditWsLogoError(null);
+                          setEditingWorkshop({ ...ws });
+                        }}
+                        title="ویرایش مشخصات و لوگوی کارگاه"
                         className="p-1.5 rounded-lg text-blue-700 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/40 cursor-pointer"
                       >
                         <Edit3 className="w-4 h-4" />
@@ -970,6 +1027,71 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                 onChange={(e) => setWsAddress(e.target.value)}
                 className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
               />
+            </div>
+
+            {/* آپلود لوگوی کارگاه برای درج در فیش حقوقی */}
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <ImageIcon className="w-4 h-4 text-[#163B6D] dark:text-sky-400" />
+                  <span>لوگوی کارگاه (چاپ در سربرگ فیش حقوقی)</span>
+                </label>
+                <span className="text-[10px] text-slate-500">PNG / JPG / WEBP (حداکثر ۲MB)</span>
+              </div>
+
+              {wsLogoDataUrl ? (
+                <div className="flex items-center justify-between gap-3 p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-14 h-14 rounded-lg border border-slate-200 bg-white p-1 flex items-center justify-center shrink-0">
+                      <img
+                        src={wsLogoDataUrl}
+                        alt="پیش‌نمایش لوگوی کارگاه"
+                        className="max-w-full max-h-full object-contain"
+                      />
+                    </div>
+                    <div className="text-[11px] truncate text-slate-600 dark:text-slate-300">
+                      {wsLogoFileName || 'لوگوی انتخاب‌شده'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <label className="px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 text-[11px] font-bold cursor-pointer">
+                      جایگزینی
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={handleNewWorkshopLogoChange}
+                        className="hidden"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWsLogoDataUrl('');
+                        setWsLogoFileName('');
+                        setWsLogoError(null);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-300 hover:bg-rose-100 text-[11px] font-bold cursor-pointer"
+                    >
+                      حذف
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <label className="flex items-center justify-center gap-2 py-3 px-3 rounded-lg border border-dashed border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:border-blue-500 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer transition-colors">
+                  <Upload className="w-4 h-4 text-[#163B6D] dark:text-sky-400" />
+                  <span>انتخاب و بارگذاری تصویر لوگو</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleNewWorkshopLogoChange}
+                    className="hidden"
+                  />
+                </label>
+              )}
+
+              {wsLogoError && (
+                <p className="text-[11px] font-bold text-rose-600">{wsLogoError}</p>
+              )}
             </div>
 
             <button
@@ -1632,10 +1754,78 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                   />
                 </div>
+
+                {/* ویرایش / جایگزینی / حذف لوگوی کارگاه */}
+                <div className="sm:col-span-2 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                      <ImageIcon className="w-4 h-4 text-[#163B6D] dark:text-sky-400" />
+                      <span>لوگوی کارگاه (چاپ در فیش حقوقی)</span>
+                    </label>
+                    <span className="text-[10px] text-slate-500">PNG / JPG / WEBP (حداکثر ۲MB)</span>
+                  </div>
+
+                  {editingWorkshop.logoDataUrl ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3 p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-16 h-16 rounded-lg border border-slate-200 bg-white p-1 flex items-center justify-center shrink-0">
+                          <img
+                            src={editingWorkshop.logoDataUrl}
+                            alt="لوگوی کارگاه"
+                            className="max-w-full max-h-full object-contain"
+                          />
+                        </div>
+                        <div className="text-[11px] truncate text-slate-600 dark:text-slate-300">
+                          {editingWorkshop.logoFileName || 'لوگوی ثبت‌شده'}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <label className="px-3 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 text-[11px] font-bold cursor-pointer">
+                          جایگزینی لوگو
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            onChange={handleEditWorkshopLogoChange}
+                            className="hidden"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditWsLogoError(null);
+                            setEditingWorkshop({
+                              ...editingWorkshop,
+                              logoDataUrl: undefined,
+                              logoFileName: undefined,
+                            });
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-300 hover:bg-rose-100 text-[11px] font-bold cursor-pointer"
+                        >
+                          حذف لوگو
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <label className="flex items-center justify-center gap-2 py-3 px-3 rounded-lg border border-dashed border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:border-blue-500 text-xs font-bold text-slate-600 dark:text-slate-300 cursor-pointer transition-colors">
+                      <Upload className="w-4 h-4 text-[#163B6D] dark:text-sky-400" />
+                      <span>بارگذاری لوگوی کارگاه (در صورت نبود لوگو، فضای لوگو در فیش تمیز و خالی نمایش داده می‌شود)</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={handleEditWorkshopLogoChange}
+                        className="hidden"
+                      />
+                    </label>
+                  )}
+
+                  {editWsLogoError && (
+                    <p className="text-[11px] font-bold text-rose-600">{editWsLogoError}</p>
+                  )}
+                </div>
               </div>
 
               <p className="text-[11px] text-slate-500">
-                توجه: ویرایش اطلاعات کارگاه صرفاً روی فیش‌های جاری و آینده اعمال می‌شود و سوابق فیش‌های قطعی‌شده قبلی را تغییر نمی‌دهد.
+                توجه: ویرایش اطلاعات یا لوگوی کارگاه صرفاً روی فیش‌های جاری و آینده اعمال می‌شود و سوابق فیش‌های قطعی‌شده قبلی را تغییر نمی‌دهد.
               </p>
 
               <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
@@ -1663,11 +1853,22 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-2xl w-full p-6 space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-              <div>
-                <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-                  جزئیات کارگاه: {detailWorkshop.name}
-                </h3>
-                <p className="text-xs text-slate-500">{detailWorkshop.departmentSubtitle}</p>
+              <div className="flex items-center gap-3">
+                {detailWorkshop.logoDataUrl && (
+                  <div className="w-12 h-12 rounded-xl border border-slate-200 bg-white p-1 flex items-center justify-center shrink-0">
+                    <img
+                      src={detailWorkshop.logoDataUrl}
+                      alt={`لوگوی ${detailWorkshop.name}`}
+                      className="max-w-full max-h-full object-contain"
+                    />
+                  </div>
+                )}
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                    جزئیات کارگاه: {detailWorkshop.name}
+                  </h3>
+                  <p className="text-xs text-slate-500">{detailWorkshop.departmentSubtitle}</p>
+                </div>
               </div>
               <button
                 onClick={() => setDetailWorkshop(null)}

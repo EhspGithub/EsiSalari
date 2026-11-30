@@ -51,14 +51,14 @@ export const GuideAndEducationView: React.FC<GuideAndEducationViewProps> = ({
   const [simGroceryMonthly, setSimGroceryMonthly] = useState(2200000);
   const [simHousingMonthly, setSimHousingMonthly] = useState(3000000);
 
-  // سیاست ضرایب قابل تغییر در شبیه‌ساز (پیش‌فرض: سیاست ارفاقی کارفرما در سناریوی ادریس رحمتی)
+  // سیاست ضرایب قابل تغییر در شبیه‌ساز (پیش‌فرض: سیاست نهایی کارفرما — ضرایب فقط روی حقوق پایه)
   const [simRules, setSimRules] = useState<
     Record<'base_salary' | 'grocery' | 'housing' | 'shift_work', { pt: boolean; mw: boolean }>
   >({
     base_salary: { pt: true, mw: true },
-    grocery: { pt: false, mw: true },
-    housing: { pt: false, mw: true },
-    shift_work: { pt: false, mw: true },
+    grocery: { pt: false, mw: false },
+    housing: { pt: false, mw: false },
+    shift_work: { pt: false, mw: false },
   });
 
   const handleResetEdrisScenario = () => {
@@ -73,9 +73,9 @@ export const GuideAndEducationView: React.FC<GuideAndEducationViewProps> = ({
     setSimHousingMonthly(3000000);
     setSimRules({
       base_salary: { pt: true, mw: true },
-      grocery: { pt: false, mw: true },
-      housing: { pt: false, mw: true },
-      shift_work: { pt: false, mw: true },
+      grocery: { pt: false, mw: false },
+      housing: { pt: false, mw: false },
+      shift_work: { pt: false, mw: false },
     });
   };
 
@@ -258,19 +258,125 @@ export const GuideAndEducationView: React.FC<GuideAndEducationViewProps> = ({
   return (
     <div className="space-y-6">
       {/* هدر راهنما و آموزش */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5">
         <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
-            <BookOpen className="w-6 h-6" />
+          <div className="w-11 h-11 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+            <BookOpen className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
-              مرکز راهنما، آموزش مفاهیم حقوق و دستمزد و شبیه‌ساز تعاملی فیش حقوقی
+            <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
+              مرکز راهنما، آموزش کار با سامانه و شبیه‌ساز تعاملی فیش حقوقی
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              آموزش کاربردی سه ضریب اصلی (پاره‌وقت، کارکرد ماهانه، نهایی)، نوبت‌کاری (مواد ۵۵ و ۵۶ قانون کار)، بیمه، مالیات و مثال عملی تعاملی.
+              راهنمای کامل و منطبق با ساختار ۹ منویی سامانه، ضرایب محاسباتی، مدیریت لوگو و مهر و امضای فیش، ثبت موقت/نهایی و آزمایشگاه عملی حقوق و دستمزد.
             </p>
           </div>
+        </div>
+      </div>
+
+      {/* راهنمای گام‌به‌گام کار با تمامی بخش‌های سامانه (۱۵ محور کاربردی) */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
+          <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            <span>راهنمای گام‌به‌گام کار با سامانه (منطبق با منوهای فعلی)</span>
+          </h3>
+          <span className="text-[11px] font-bold text-slate-500">۱۵ محور کاربردی</span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+          {[
+            {
+              n: '۱',
+              t: 'ثبت کارگاه و پرسنل (پرسنل و کارگاه)',
+              d: 'ابتدا در تب «کارگاه‌ها» کارگاه یا شرکت خود را ثبت کنید، سپس در تب «پرسنل» کارمندان را با اتصال به کارگاه و قرارداد فعال تعریف نمایید.',
+            },
+            {
+              n: '۲',
+              t: 'بارگذاری و مدیریت لوگوی کارگاه',
+              d: 'در بخش «پرسنل و کارگاه ← کارگاه‌ها» هنگام ایجاد یا ویرایش کارگاه، لوگوی PNG/JPG/WEBP (حداکثر ۲MB) را بارگذاری کنید تا خودکار در سربرگ فیش حقوقی درج شود.',
+            },
+            {
+              n: '۳',
+              t: 'تعریف و اختصاص قرارداد کاری (مدیریت قراردادها)',
+              d: 'الگوهای قرارداد تمام‌وقت، پاره‌وقت یا ساعتی را همراه با ساعات هفتگی، الگوی شیفت و نوع نوبت‌کاری تعریف کرده و در پرونده پرسنل متصل نمایید.',
+            },
+            {
+              n: '۴',
+              t: 'ثبت کارکرد ماهانه و مأموریت (کارکرد و مأموریت)',
+              d: 'کارمند، سال و ماه را انتخاب کنید؛ اطلاعات قرارداد به‌صورت خودکار بارگذاری می‌شود و فقط روزهای دوره، حضور واقعی، اضافه‌کاری، مرخصی و مأموریت را وارد نمایید.',
+            },
+            {
+              n: '۵',
+              t: 'تفکیک قرارداد، دوره محاسبه و کارکرد واقعی',
+              d: 'اطلاعات قرارداد فقط خواندنی است. ساعات موظفی بر اساس تقویم دوره محاسبه می‌شود و کسری ناشی از کمبود شیفت کارفرما هرگز از حقوق کارمند کسر نمی‌گردد.',
+            },
+            {
+              n: '۶',
+              t: 'تفاوت «ثبت موقت» و «ثبت نهایی»',
+              d: '«ثبت موقت» کارکرد را به‌عنوان پیش‌نویس قابل تکمیل ذخیره می‌کند و فیش را قطعی نمی‌کند. «ثبت نهایی» کارکرد را قفل و فیش رسمی بایگانی‌شده تولید می‌نماید.',
+            },
+            {
+              n: '۷',
+              t: 'ویرایش کارکرد و اصلاح کنترل‌شده فیش نهایی',
+              d: 'از صفحه «فیش حقوقی» یا پیش‌نمایش می‌توانید با دکمه «ویرایش» مستقیم به فرم کارکرد برگردید. برای دوره‌های نهایی‌شده، با درج علت اصلاح و ثبت تاریخچه، نسخه قبلی بدون ایجاد رکورد تکراری به‌روزرسانی می‌شود.',
+            },
+            {
+              n: '۸',
+              t: 'مشاهده و کنترل فیش حقوقی (فیش حقوقی)',
+              d: 'فیش حقوقی بدون اسکرول داخلی اضافه و به‌صورت کامل نمایش داده می‌شود و شامل جزئیات ضرایب، جدول حقوق و مزایا، کسورات، خلاصه پرداخت و مبلغ به حروف است.',
+            },
+            {
+              n: '۹',
+              t: 'چاپ مستقیم و دریافت PDF، تصویر و HTML',
+              d: 'در نوار ابزار بالای فیش می‌توانید فیش را مستقیماً چاپ کنید یا با کیفیت دقیق و همراه با لوگو و مهر و امضا به‌صورت PDF، تصویر PNG یا فایل HTML ذخیره نمایید.',
+            },
+            {
+              n: '۱۰',
+              t: 'تنظیم مهر و امضای فیش حقوقی',
+              d: 'در منوی «تنظیمات و راهنما ← تنظیمات ظاهر فیش حقوقی»، تصویر مهر، امضا یا تصویر ترکیبی مهر و امضا را برای هر کارگاه بارگذاری و جایگاه نمایش (راست/وسط/چپ) را تعیین کنید.',
+            },
+            {
+              n: '۱۱',
+              t: 'تنظیمات حقوق و سیاست ضرایب (تنظیمات حقوق)',
+              d: 'در سیاست نهایی پیش‌فرض، ضریب پاره‌وقت و ضریب کارکرد ماهانه فقط روی «حقوق پایه» اعمال می‌شوند و بن کارگری، حق مسکن، حق تأهل و نوبت‌کاری تحت تأثیر این دو ضریب قرار نمی‌گیرند؛ هر آیتم به‌صورت مستقل قابل ویرایش است.',
+            },
+            {
+              n: '۱۲',
+              t: 'بیمه، مالیات و قوانین (بیمه، مالیات و قوانین)',
+              d: 'نرخ‌های سالانه قانون کار، سقف بیمه تأمین اجتماعی، معافیت و پله‌های مالیاتی هر سال به‌صورت مستقل ذخیره و مدیریت می‌شوند.',
+            },
+            {
+              n: '۱۳',
+              t: 'سنوات، وام و تسویه‌حساب (سنوات و تسویه‌حساب)',
+              d: 'ثبت اقساط وام کارکنان برای کسر خودکار در فیش ماهانه و محاسبه کامل سنوات، عیدی و بازخرید مرخصی هنگام تسویه‌حساب پایان کار.',
+            },
+            {
+              n: '۱۴',
+              t: 'گزارش جامع لیست حقوق و بیمه (گزارش و آمار)',
+              d: 'فیلتر بر اساس کارگاه، مشاهده جمع ناخالص، بیمه سهم کارگر و کارفرما، مالیات و خالص پرداختی همراه با خروجی Excel (CSV) و چاپ لیست.',
+            },
+            {
+              n: '۱۵',
+              t: 'پشتیبان‌گیری، پاک‌سازی نمونه و سال مالی',
+              d: 'در منوی «تنظیمات و راهنما» می‌توانید فایل پشتیبان JSON بگیرید یا بازیابی کنید، داده‌های نمونه پیش‌فرض را بدون آسیب به اطلاعات واقعی پاک کنید و سال‌های مالی جدید (مانند ۱۴۰۶) اضافه نمایید.',
+            },
+          ].map((item) => (
+            <div
+              key={item.n}
+              className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 space-y-1"
+            >
+              <div className="font-extrabold text-[#163B6D] dark:text-sky-300 flex items-center gap-1.5">
+                <span className="w-5 h-5 rounded-md bg-[#163B6D] text-white text-[10px] inline-flex items-center justify-center shrink-0">
+                  {item.n}
+                </span>
+                <span>{item.t}</span>
+              </div>
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                {item.d}
+              </p>
+            </div>
+          ))}
         </div>
       </div>
 
@@ -322,11 +428,10 @@ export const GuideAndEducationView: React.FC<GuideAndEducationViewProps> = ({
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
           <div className="flex items-center gap-2 text-base font-extrabold text-slate-900 dark:text-white">
             <Layers className="w-5 h-5 text-emerald-600" />
-            <span>۲. نحوه اثرگذاری تنظیمات ضریب روی هر آیتم (سیاست ارفاقی)</span>
+            <span>۲. نحوه اثرگذاری تنظیمات ضریب روی هر آیتم (تنظیمات حقوق)</span>
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            در منوی «حقوق و مزایا»، هر آیتم دو تیک مستقل دارد. فرض کنید مبلغ مبنای یک آیتم{' '}
-            <strong>۳٬۰۰۰٬۰۰۰ تومان</strong> باشد (کارمند ۳۶ ساعت در هفته، ۲۲ روز اشتغال در ماه):
+            در منوی «تنظیمات حقوق»، هر آیتم دو تیک مستقل دارد. در سیاست پیش‌فرض سامانه، هر دو ضریب فقط روی <strong>حقوق پایه</strong> فعال هستند و مزایایی مانند بن کارگری، حق مسکن، حق تأهل و نوبت‌کاری بدون کسر ضریب محاسبه می‌شوند. فرض کنید مبنای یک آیتم <strong>۳٬۰۰۰٬۰۰۰ تومان</strong> باشد (کارمند ۳۶ ساعت در هفته، ۲۲ روز اشتغال):
           </p>
           <table className="w-full text-xs border-collapse border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
             <thead>
@@ -396,7 +501,7 @@ export const GuideAndEducationView: React.FC<GuideAndEducationViewProps> = ({
             <span>۴. آموزش استقلال مشمولیت بیمه و مالیات برای هر آیتم حقوقی</span>
           </div>
           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            مشمول بیمه تأمین اجتماعی بودن و مشمول مالیات حقوق بودن دو ویژگی کاملاً مستقل هستند و در منوی «حقوق و مزایا» و قراردادهای اختصاصی به‌صورت جداگانه تنظیم می‌شوند:
+            مشمول بیمه تأمین اجتماعی بودن و مشمول مالیات حقوق بودن دو ویژگی کاملاً مستقل هستند و در منوی «تنظیمات حقوق» و قراردادهای اختصاصی به‌صورت جداگانه تنظیم می‌شوند:
           </p>
           <ul className="text-xs text-slate-700 dark:text-slate-300 space-y-2 list-disc list-inside leading-relaxed">
             <li>

@@ -9,6 +9,7 @@ import {
   Loader2,
   AlertTriangle,
   FileText,
+  Edit3,
 } from 'lucide-react';
 import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
@@ -21,6 +22,7 @@ interface PayslipA4ViewProps {
   selectedEmployeeId?: string;
   onSelectEmployee?: (empId: string) => void;
   onFinalizePayslip?: (payroll: CalculatedPayrollResult) => void;
+  onEditAttendance?: (employeeId: string, year: number, month: number) => void;
   compactPreview?: boolean;
 }
 
@@ -30,6 +32,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   selectedEmployeeId,
   onSelectEmployee,
   onFinalizePayslip,
+  onEditAttendance,
   compactPreview = false,
 }) => {
   const [exportingType, setExportingType] = useState<'pdf' | 'image' | 'print' | null>(null);
@@ -52,6 +55,30 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   }
 
   const { employee, workshop, attendance, contract } = payroll;
+
+  // لوگوی واقعی کارگاه (برای فیش‌های قطعی‌شده از اسنپ‌شات فریز‌شده خوانده می‌شود)
+  const resolvedLogoDataUrl = payroll.isFinalized
+    ? payroll.workshopLogoSnapshot
+    : payroll.workshopLogoSnapshot ?? workshop.logoDataUrl;
+
+  // تنظیمات مهر و امضای کارگاه (برای فیش‌های قطعی‌شده از اسنپ‌شات فریز‌شده خوانده می‌شود)
+  const resolvedStampConfig = payroll.isFinalized
+    ? payroll.stampAndSignatureSnapshot
+    : payroll.stampAndSignatureSnapshot ?? workshop.stampAndSignature;
+
+  const hasStampVisual = Boolean(
+    resolvedStampConfig?.showStampAndSignature &&
+      (resolvedStampConfig.combinedImageDataUrl ||
+        resolvedStampConfig.stampImageDataUrl ||
+        resolvedStampConfig.signatureImageDataUrl)
+  );
+
+  const stampAlignmentClass =
+    resolvedStampConfig?.alignment === 'right'
+      ? 'justify-start'
+      : resolvedStampConfig?.alignment === 'center'
+      ? 'justify-center'
+      : 'justify-end';
 
   const employmentLabel =
     employee.employmentType === 'official'
@@ -185,14 +212,31 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
 
       iframe.contentWindow.onafterprint = cleanup;
 
-      setTimeout(() => {
+      const triggerPrint = () => {
         try {
           iframe.contentWindow?.focus();
           iframe.contentWindow?.print();
         } finally {
           setTimeout(cleanup, 1200);
         }
-      }, 350);
+      };
+
+      const imgs = Array.from(doc.querySelectorAll('img'));
+      if (imgs.length > 0) {
+        Promise.all(
+          imgs.map(
+            (img) =>
+              img.complete
+                ? Promise.resolve()
+                : new Promise<void>((res) => {
+                    img.onload = () => res();
+                    img.onerror = () => res();
+                  })
+          )
+        ).then(() => setTimeout(triggerPrint, 250));
+      } else {
+        setTimeout(triggerPrint, 300);
+      }
     } catch {
       setExportingType(null);
       window.print();
@@ -301,56 +345,45 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
     <div className="w-full">
       {!compactPreview && (
         <div className="mb-4 space-y-3 no-print">
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-                انتخاب پرسنل جهت مشاهده و دریافت فیش حقوقی:
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                انتخاب پرسنل:
               </span>
               {allPayrolls.length > 0 && onSelectEmployee && (
                 <select
                   value={selectedEmployeeId || employee.id}
                   onChange={(e) => onSelectEmployee(e.target.value)}
-                  className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600 max-w-full"
                 >
                   {allPayrolls.map((p) => (
                     <option key={p.employee.id} value={p.employee.id}>
-                      {p.employee.fullName} (کد پرسنلی: {toPersianDigits(p.employee.personnelCode)} - {p.employee.jobTitle})
-                      {p.isFinalized ? ' [قطعی]' : ''}
+                      {p.employee.fullName} (کد: {toPersianDigits(p.employee.personnelCode)} - {p.employee.jobTitle})
+                      {p.isFinalized ? ' [نهایی]' : p.attendance.status === 'draft' ? ' [موقت]' : ''}
                     </option>
                   ))}
                 </select>
               )}
+              {payroll.isFinalized && (
+                <span className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold whitespace-nowrap">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>فیش نهایی</span>
+                </span>
+              )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {payroll.isFinalized ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-bold">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                  <span>فیش قطعی و قفل‌شده</span>
-                </span>
-              ) : (
-                onFinalizePayslip && (
-                  <button
-                    type="button"
-                    onClick={() => onFinalizePayslip(payroll)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <Lock className="w-4 h-4" />
-                    <span>ثبت قطعی و قفل فیش</span>
-                  </button>
-                )
-              )}
-
+            {/* ردیف یکدست، هم‌ارتفاع و ریسپانسیو دکمه‌های عملیاتی فیش حقوقی */}
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2">
               <button
                 type="button"
                 onClick={handleDirectPrint}
                 disabled={exportingType !== null}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#163B6D] hover:bg-[#102C54] disabled:opacity-60 text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#163B6D] hover:bg-[#102C54] disabled:opacity-60 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
               >
                 {exportingType === 'print' ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
-                  <Printer className="w-4 h-4" />
+                  <Printer className="w-3.5 h-3.5" />
                 )}
                 <span>چاپ مستقیم</span>
               </button>
@@ -359,12 +392,12 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                 type="button"
                 onClick={handleDownloadPdf}
                 disabled={exportingType !== null}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
               >
                 {exportingType === 'pdf' ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
-                  <FileDown className="w-4 h-4" />
+                  <FileDown className="w-3.5 h-3.5" />
                 )}
                 <span>دریافت PDF</span>
               </button>
@@ -373,24 +406,46 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                 type="button"
                 onClick={handleDownloadImage}
                 disabled={exportingType !== null}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
               >
                 {exportingType === 'image' ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
-                  <ImageDown className="w-4 h-4" />
+                  <ImageDown className="w-3.5 h-3.5" />
                 )}
-                <span>دریافت تصویر فیش</span>
+                <span>دریافت تصویر</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleDownloadStandalonePayslipHtml}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
               >
-                <FileCode2 className="w-4 h-4 text-blue-600" />
+                <FileCode2 className="w-3.5 h-3.5 text-blue-600" />
                 <span>دریافت HTML</span>
               </button>
+
+              {onEditAttendance && (
+                <button
+                  type="button"
+                  onClick={() => onEditAttendance(employee.id, attendance.year, attendance.month)}
+                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-950/70 text-amber-900 dark:text-amber-200 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>ویرایش</span>
+                </button>
+              )}
+
+              {!payroll.isFinalized && onFinalizePayslip && (
+                <button
+                  type="button"
+                  onClick={() => onFinalizePayslip(payroll)}
+                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap col-span-2 sm:col-span-1"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>ثبت نهایی فیش</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -463,25 +518,19 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
               </p>
             </div>
 
-            <div className="col-span-12 sm:col-span-3 flex justify-end">
-              <div className="w-16 h-16 flex items-center justify-center">
-                <svg viewBox="0 0 120 120" className="w-16 h-16">
-                  <defs>
-                    <linearGradient id="gearGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#1D4ED8" />
-                      <stop offset="100%" stopColor="#163B6D" />
-                    </linearGradient>
-                    <linearGradient id="leafGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#38BDF8" />
-                      <stop offset="100%" stopColor="#0284C7" />
-                    </linearGradient>
-                  </defs>
-                  <circle cx="56" cy="56" r="34" fill="none" stroke="url(#gearGrad)" strokeWidth="11" strokeDasharray="12 7" />
-                  <circle cx="56" cy="56" r="26" fill="none" stroke="#163B6D" strokeWidth="6" />
-                  <path d="M52,85 C52,58 78,42 104,42 C96,70 78,88 52,85 Z" fill="url(#leafGrad)" />
-                  <path d="M46,85 C30,68 28,46 42,32 C54,48 54,68 46,85 Z" fill="#1E40AF" opacity="0.9" />
-                </svg>
-              </div>
+            {/* بخش لوگوی واقعی کارگاه (در صورت نبود لوگو، بدون آیکون نامرتبط تمیز و خالی می‌ماند) */}
+            <div className="col-span-12 sm:col-span-3 flex justify-center sm:justify-end">
+              {resolvedLogoDataUrl ? (
+                <div className="h-16 max-w-[140px] flex items-center justify-center">
+                  <img
+                    src={resolvedLogoDataUrl}
+                    alt={`لوگوی ${workshop.name}`}
+                    className="max-h-16 max-w-[140px] w-auto h-auto object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="h-16 w-16" aria-hidden="true" />
+              )}
             </div>
           </div>
 
@@ -723,21 +772,63 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
             </div>
           </div>
 
-          {/* پاورقی فیش */}
-          <div className="mt-5 pt-3 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-700">
-            <div className="font-medium max-w-2xl">
-              <span className="font-bold">توضیحات: </span>
-              {attendance.description ||
-                `پرداخت حقوق ماه ${getMonthName(attendance.month)} ${toPersianDigits(attendance.year)} طبق قوانین جاری کشور (کارکرد مؤثر: ${toPersianDigits(payroll.effectivePaidDays)} روز)`}
-            </div>
-            <div className="flex items-center gap-12 pl-6">
-              <div className="text-center">
-                <span className="font-bold text-slate-900">امضاء کارمند</span>
+          {/* پاورقی فیش همراه با توضیحات و بخش مهر و امضای کارگاه */}
+          <div className="mt-5 pt-3 border-t border-slate-200 space-y-4 text-xs text-slate-700">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="font-medium max-w-2xl leading-relaxed">
+                <span className="font-bold text-slate-900">توضیحات: </span>
+                {attendance.description ||
+                  `پرداخت حقوق ماه ${getMonthName(attendance.month)} ${toPersianDigits(attendance.year)} طبق قوانین جاری کشور (کارکرد مؤثر: ${toPersianDigits(payroll.effectivePaidDays)} روز)`}
               </div>
-              <div className="text-center">
-                <span className="font-bold text-slate-900">امضاء کارفرما</span>
-              </div>
+
+              {!hasStampVisual && (
+                <div className="flex items-center gap-12 pl-4 shrink-0">
+                  <div className="text-center">
+                    <span className="font-bold text-slate-900">امضاء کارمند</span>
+                  </div>
+                  <div className="text-center">
+                    <span className="font-bold text-slate-900">مهر و امضاء کارفرما</span>
+                  </div>
+                </div>
+              )}
             </div>
+
+            {hasStampVisual && resolvedStampConfig && (
+              <div className={`flex items-end gap-6 pt-1 ${stampAlignmentClass}`}>
+                <div className="inline-flex flex-col items-center gap-1.5 min-w-[140px]">
+                  {resolvedStampConfig.combinedImageDataUrl ? (
+                    <img
+                      src={resolvedStampConfig.combinedImageDataUrl}
+                      alt="مهر و امضای کارگاه"
+                      className="max-h-24 max-w-[200px] w-auto h-auto object-contain"
+                    />
+                  ) : (
+                    <div className="flex items-center justify-center gap-3">
+                      {resolvedStampConfig.stampImageDataUrl && (
+                        <img
+                          src={resolvedStampConfig.stampImageDataUrl}
+                          alt="مهر کارگاه"
+                          className="max-h-20 max-w-[110px] w-auto h-auto object-contain"
+                        />
+                      )}
+                      {resolvedStampConfig.signatureImageDataUrl && (
+                        <img
+                          src={resolvedStampConfig.signatureImageDataUrl}
+                          alt="امضای کارفرما"
+                          className="max-h-20 max-w-[130px] w-auto h-auto object-contain"
+                        />
+                      )}
+                    </div>
+                  )}
+                  <span className="text-[11px] font-bold text-slate-800">
+                    مهر و امضاء کارفرما ({workshop.name})
+                  </span>
+                </div>
+                <div className="text-center pb-1">
+                  <span className="text-[11px] font-bold text-slate-800">امضاء کارمند</span>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
