@@ -22,6 +22,7 @@ import {
   ContractType,
   Employee,
   EmploymentContractTemplate,
+  FiscalYearRecord,
   SalaryItemConfig,
   ShiftRotationType,
 } from '../types/payroll';
@@ -33,6 +34,7 @@ interface ContractsViewProps {
   contracts: EmploymentContractTemplate[];
   employees: Employee[];
   annualLaws: Record<number, AnnualLaw>;
+  fiscalYears?: FiscalYearRecord[];
   selectedYear: number;
   salaryItemConfigs: SalaryItemConfig[];
   onSaveContract: (contract: EmploymentContractTemplate) => void;
@@ -44,6 +46,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
   contracts,
   employees,
   annualLaws,
+  fiscalYears = [],
   selectedYear,
   salaryItemConfigs,
   onSaveContract,
@@ -234,6 +237,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
       ...form,
       itemRules: form.method === 'custom_employer' && useCustomItemRules ? form.itemRules : undefined,
       updatedAt: `${selectedYear}/08/30`,
+      isSeedData: false,
     };
     onSaveContract(payload);
     setShowFormModal(false);
@@ -512,6 +516,13 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                   </tr>
                 );
               })}
+              {filteredContracts.length === 0 && (
+                <tr>
+                  <td colSpan={9} className="py-8 text-center text-slate-500 font-medium">
+                    هیچ قراردادی ثبت نشده یا مطابق فیلتر فعلی یافت نشد. از دکمه‌های بالا قرارداد جدید تعریف کنید.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -628,9 +639,13 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                     }}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
                   >
-                    {Object.keys(annualLaws)
-                      .map(Number)
-                      .sort()
+                    {Array.from(
+                      new Set([
+                        ...Object.keys(annualLaws).map(Number),
+                        ...fiscalYears.map((fy) => fy.year),
+                      ])
+                    )
+                      .sort((a, b) => a - b)
                       .map((yr) => (
                         <option key={yr} value={yr}>
                           سال مالی {toPersianDigits(yr)}

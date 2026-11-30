@@ -36,11 +36,11 @@ interface AttendanceAndItemsViewProps {
   selectedYear: number;
   selectedMonth: number;
   onSelectMonth: (month: number) => void;
-  currentAttendance: AttendanceRecord;
+  currentAttendance?: AttendanceRecord;
   onSaveAttendance: (att: AttendanceRecord) => void;
   salaryItemConfigs: SalaryItemConfig[];
   onUpdateSalaryItemConfigs: (configs: SalaryItemConfig[]) => void;
-  currentPayroll: CalculatedPayrollResult;
+  currentPayroll?: CalculatedPayrollResult;
   currentLaw: AnnualLaw;
   initialSubTab?: 'attendance' | 'items';
 }
@@ -62,7 +62,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   initialSubTab = 'attendance',
 }) => {
   const [subTab, setSubTab] = useState<'attendance' | 'items'>(initialSubTab);
-  const [attForm, setAttForm] = useState<AttendanceRecord>(currentAttendance);
+  const [attForm, setAttForm] = useState<AttendanceRecord | undefined>(currentAttendance);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
   React.useEffect(() => {
@@ -72,6 +72,22 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   React.useEffect(() => {
     setSubTab(initialSubTab);
   }, [initialSubTab]);
+
+  if (employees.length === 0 || !currentPayroll || !attForm) {
+    return (
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center space-y-3">
+        <div className="w-14 h-14 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mx-auto">
+          <Clock className="w-7 h-7" />
+        </div>
+        <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+          هنوز پرسنلی برای ثبت کارکرد ماهانه تعریف نشده است
+        </h3>
+        <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+          ابتدا در بخش «پرسنل و کارگاه» کارگاه و پرسنل خود را ثبت نمایید تا امکان ثبت کارکرد ماهانه و محاسبه حقوق فعال شود.
+        </p>
+      </div>
+    );
+  }
 
   const activeContract =
     currentPayroll.contract ||
@@ -166,15 +182,16 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
           'سناریوی پاره‌وقت ۳۶ ساعت هفتگی (ضریب ۰.۸۱۸۲) + شروع اشتغال از روز ۹ ماه (۲۲ روز، ضریب ۰.۷۳۳۳، ضریب نهایی ۰.۶۰۰۰) + نوبت‌کاری ۱۰٪ صبح و عصر',
       };
     }
-    setAttForm(nextAtt);
-    onSaveAttendance(nextAtt);
+    const savedPayload: AttendanceRecord = { ...nextAtt, isSeedData: false };
+    setAttForm(savedPayload);
+    onSaveAttendance(savedPayload);
     setSavedNotice('سناریوی کارکرد با موفقیت اعمال و حقوق با سه ضریب مستقل بازمحاسبه شد.');
     setTimeout(() => setSavedNotice(null), 4000);
   };
 
   const handleSubmitAttendance = (e: React.FormEvent) => {
     e.preventDefault();
-    onSaveAttendance(attForm);
+    onSaveAttendance({ ...attForm, isSeedData: false });
     setSavedNotice(
       `کارکرد ماه ${getMonthName(selectedMonth)} ${toPersianDigits(selectedYear)} برای «${currentPayroll.employee.fullName}» ثبت و فیش حقوقی به‌روز شد.`
     );

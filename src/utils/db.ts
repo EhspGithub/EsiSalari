@@ -1,12 +1,17 @@
 import {
   AnnualLaw,
   AttendanceRecord,
+  DemoCleanupOptions,
+  DemoCleanupReport,
   Employee,
   EmployeeLoan,
+  EmployeeSalaryItemOverride,
   EmploymentContractTemplate,
   EndOfServiceSettlement,
   FinalizedPayslipRecord,
+  FiscalYearRecord,
   SalaryItemConfig,
+  SalarySettingsAuditLog,
   Workshop,
 } from '../types/payroll';
 import { formatToman, toPersianDigits } from './numberToPersianWords';
@@ -15,16 +20,56 @@ import { getShiftRotationLabel } from './payrollEngine';
 export interface PayrollDatabaseSnapshot {
   version: string;
   exportedAt: string;
+  demoDataCleared?: boolean;
+  fiscalYears: FiscalYearRecord[];
   workshops: Workshop[];
   contracts: EmploymentContractTemplate[];
   employees: Employee[];
   annualLaws: Record<number, AnnualLaw>;
   salaryItemConfigs: SalaryItemConfig[];
+  salaryItemOverrides: EmployeeSalaryItemOverride[];
+  salarySettingsAuditLogs: SalarySettingsAuditLog[];
   attendanceRecords: AttendanceRecord[];
   loans: EmployeeLoan[];
   settlements: EndOfServiceSettlement[];
   finalizedPayslips: FinalizedPayslipRecord[];
 }
+
+export const INITIAL_FISCAL_YEARS: FiscalYearRecord[] = [
+  {
+    year: 1403,
+    title: 'سال مالی ۱۴۰۳',
+    startDate: '1403/01/01',
+    endDate: '1403/12/30',
+    lawReferenceYear: 1403,
+    isActive: true,
+    isDefault: false,
+    isClosed: false,
+    createdAt: '1403/01/01',
+  },
+  {
+    year: 1404,
+    title: 'سال مالی ۱۴۰۴',
+    startDate: '1404/01/01',
+    endDate: '1404/12/29',
+    lawReferenceYear: 1404,
+    isActive: true,
+    isDefault: true,
+    isClosed: false,
+    createdAt: '1404/01/01',
+  },
+  {
+    year: 1405,
+    title: 'سال مالی ۱۴۰۵',
+    startDate: '1405/01/01',
+    endDate: '1405/12/29',
+    lawReferenceYear: 1405,
+    isActive: true,
+    isDefault: false,
+    isClosed: false,
+    createdAt: '1405/01/01',
+  },
+];
 
 const DB_NAME = 'ParsianPayrollIndexedDB_v1';
 const DB_VERSION = 1;
@@ -115,32 +160,21 @@ export const INITIAL_WORKSHOPS: Workshop[] = [
     address: 'تهران، خیابان ولیعصر، بالاتر از میدان ونک، برج فناوری پارسیان، طبقه ۸',
     description: 'کارگاه اصلی توسعه نرم‌افزار و زیرساخت‌های سازمانی مشمول قانون کار جمهوری اسلامی ایران',
     isActive: true,
-  },
-  {
-    id: 'ws-parsian-2',
-    name: 'مجتمع تولیدی و صنعتی البرز پارسیان',
-    departmentSubtitle: 'واحد امور اداری و کارگزینی کارخانه',
-    employerName: 'مهندس سید محمدرضا پارسیان',
-    nationalId: '10108843109',
-    socialSecurityCode: '0265119820',
-    economicCode: '411455129801',
-    phone: '026-34559010',
-    address: 'البرز، شهرک صنعتی اشتهارد، بلوار حسابی، قطعه ۲۴',
-    description: 'شعبه تولیدی و مونتاژ تجهیزات الکترونیکی',
-    isActive: true,
+    isSeedData: true,
   },
   {
     id: 'ws-parsian-3',
-    name: 'داروخانه و کلینیک شبانه‌روزی مهر پارسیان',
-    departmentSubtitle: 'مدیریت امور پرسنلی و شیفت‌های درمانی',
-    employerName: 'دکتر مهران مهرآور',
+    name: 'داروخانه دکتر شبنم قلندر',
+    departmentSubtitle: 'مدیریت امور پرسنلی و شیفت‌های داروخانه',
+    employerName: 'دکتر شبنم قلندر',
     nationalId: '14009981240',
     socialSecurityCode: '0419823311',
     economicCode: '411512987654',
     phone: '021-44221100',
     address: 'تهران، بلوار فردوس شرق، نبش خیابان ولیعصر، پلاک ۱۱۸',
-    description: 'کارگاه خدماتی و درمانی با الگوی شیفت‌های چرخشی صبح و عصر',
+    description: 'داروخانه با الگوی شیفت‌های چرخشی صبح و عصر',
     isActive: true,
+    isSeedData: true,
   },
 ];
 
@@ -255,8 +289,10 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     id: 'cfg-1',
     code: 'base_salary',
     title: 'حقوق پایه',
+    category: 'earning',
     calcType: 'monthly',
     defaultAmount: 30000000,
+    unit: 'تومان / ماه',
     isInsurable: true,
     isTaxable: true,
     applyPartTimeCoefficient: true,
@@ -264,6 +300,7 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     applyWorkCoefficient: true,
     isActive: true,
     isEditable: true,
+    isStatutory: true,
     mandatoryWorkCoefficientWarning: 'حقوق پایه طبق قانون کار مشمول ضریب پاره‌وقت و کارکرد ماهانه است.',
     legalReference: 'ماده ۳۵ و ۴۱ قانون کار',
   },
@@ -271,8 +308,10 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     id: 'cfg-2',
     code: 'seniority_base',
     title: 'پایه سنوات',
+    category: 'earning',
     calcType: 'monthly',
     defaultAmount: 3000000,
+    unit: 'تومان / ماه',
     isInsurable: true,
     isTaxable: true,
     applyPartTimeCoefficient: false,
@@ -280,14 +319,17 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     applyWorkCoefficient: true,
     isActive: true,
     isEditable: true,
+    isStatutory: true,
     legalReference: 'بخشنامه مزد سالانه شورای عالی کار (مستقل از سنوات ماده ۲۴)',
   },
   {
     id: 'cfg-3',
     code: 'housing',
     title: 'حق مسکن',
+    category: 'earning',
     calcType: 'monthly',
     defaultAmount: 9000000,
+    unit: 'تومان / ماه',
     isInsurable: true,
     isTaxable: true,
     applyPartTimeCoefficient: false,
@@ -295,14 +337,17 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     applyWorkCoefficient: true,
     isActive: true,
     isEditable: true,
+    isStatutory: true,
     legalReference: 'مصوبه هیئت وزیران و شورای عالی کار',
   },
   {
     id: 'cfg-4',
     code: 'grocery',
     title: 'بن کارگری (خواروبار)',
+    category: 'earning',
     calcType: 'monthly',
     defaultAmount: 12000000,
+    unit: 'تومان / ماه',
     isInsurable: true,
     isTaxable: true,
     applyPartTimeCoefficient: false,
@@ -310,14 +355,17 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     applyWorkCoefficient: true,
     isActive: true,
     isEditable: true,
+    isStatutory: true,
     legalReference: 'بند کمک‌هزینه اقلام مصرفی خانوار بخشنامه دستمزد',
   },
   {
     id: 'cfg-5',
     code: 'marriage',
     title: 'حق تأهل',
+    category: 'earning',
     calcType: 'monthly',
     defaultAmount: 500000,
+    unit: 'تومان / ماه',
     isInsurable: true,
     isTaxable: true,
     applyPartTimeCoefficient: false,
@@ -325,14 +373,17 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     applyWorkCoefficient: true,
     isActive: false,
     isEditable: true,
+    isStatutory: true,
     legalReference: 'بخشنامه مزد سالانه شورای عالی کار',
   },
   {
     id: 'cfg-6',
     code: 'children',
     title: 'حق اولاد',
+    category: 'earning',
     calcType: 'monthly',
     defaultAmount: 3000000,
+    unit: 'تومان / فرزند',
     isInsurable: false,
     isTaxable: true,
     applyPartTimeCoefficient: false,
@@ -340,14 +391,18 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
+    isStatutory: true,
     legalReference: 'ماده ۸۶ قانون تأمین اجتماعی',
   },
   {
     id: 'cfg-7',
     code: 'overtime',
     title: 'اضافه‌کاری',
+    category: 'earning',
     calcType: 'hourly',
     defaultAmount: 2500000,
+    ratePercent: 40,
+    unit: 'ساعت',
     isInsurable: true,
     isTaxable: true,
     applyPartTimeCoefficient: false,
@@ -355,14 +410,18 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
+    isStatutory: true,
     legalReference: 'ماده ۵۹ قانون کار (۴۰٪ فوق‌العاده مازاد بر مزد هر ساعت)',
   },
   {
     id: 'cfg-8',
     code: 'friday_work',
     title: 'فوق‌العاده جمعه‌کاری',
+    category: 'earning',
     calcType: 'hourly',
     defaultAmount: 0,
+    ratePercent: 40,
+    unit: 'ساعت',
     isInsurable: true,
     isTaxable: true,
     applyPartTimeCoefficient: false,
@@ -370,14 +429,18 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
+    isStatutory: true,
     legalReference: 'ماده ۶۲ قانون کار (۴۰٪ فوق‌العاده کار در روز جمعه)',
   },
   {
     id: 'cfg-9',
     code: 'night_work',
     title: 'فوق‌العاده شب‌کاری',
+    category: 'earning',
     calcType: 'hourly',
     defaultAmount: 0,
+    ratePercent: 35,
+    unit: 'ساعت',
     isInsurable: true,
     isTaxable: true,
     applyPartTimeCoefficient: false,
@@ -385,14 +448,18 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
+    isStatutory: true,
     legalReference: 'ماده ۵۸ قانون کار (۳۵٪ فوق‌العاده ساعت ۲۲ الی ۶ صبح)',
   },
   {
     id: 'cfg-10',
     code: 'shift_work',
     title: 'فوق‌العاده نوبت‌کاری',
+    category: 'earning',
     calcType: 'percentage',
     defaultAmount: 0,
+    ratePercent: 10,
+    unit: 'درصد حقوق پایه',
     isInsurable: true,
     isTaxable: true,
     applyPartTimeCoefficient: false,
@@ -400,14 +467,17 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
+    isStatutory: true,
     legalReference: 'مواد ۵۵ و ۵۶ قانون کار (۱۰٪، ۱۵٪ یا ۲۲.۵٪)',
   },
   {
     id: 'cfg-11',
     code: 'mission',
     title: 'فوق‌العاده مأموریت',
+    category: 'earning',
     calcType: 'daily',
     defaultAmount: 0,
+    unit: 'روز',
     isInsurable: false,
     isTaxable: false,
     applyPartTimeCoefficient: false,
@@ -415,14 +485,17 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
+    isStatutory: true,
     legalReference: 'ماده ۴۶ قانون کار',
   },
   {
     id: 'cfg-12',
     code: 'bonus',
     title: 'پاداش',
-    calcType: 'fixed',
+    category: 'earning',
+    calcType: 'agreed',
     defaultAmount: 0,
+    unit: 'تومان',
     isInsurable: true,
     isTaxable: true,
     applyPartTimeCoefficient: false,
@@ -430,14 +503,17 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
+    isStatutory: false,
     legalReference: 'ماده ۴۷ قانون کار (پاداش افزایش تولید و عملکرد)',
   },
   {
     id: 'cfg-13',
     code: 'custom_benefit',
     title: 'سایر مزایای توافقی',
-    calcType: 'fixed',
+    category: 'earning',
+    calcType: 'agreed',
     defaultAmount: 0,
+    unit: 'تومان',
     isInsurable: true,
     isTaxable: true,
     applyPartTimeCoefficient: false,
@@ -445,6 +521,7 @@ export const INITIAL_SALARY_ITEM_CONFIGS: SalaryItemConfig[] = [
     applyWorkCoefficient: false,
     isActive: true,
     isEditable: true,
+    isStatutory: false,
     legalReference: 'توافق قرارداد کار',
   },
 ];
@@ -485,6 +562,7 @@ export const INITIAL_CONTRACTS: EmploymentContractTemplate[] = [
     description: 'قرائت خودکار مقادیر پایه، بن، مسکن و سنوات از بخشنامه سال مالی جاری',
     createdAt: '1404/01/01',
     updatedAt: '1404/01/01',
+    isSeedData: true,
   },
   {
     id: 'cnt-custom-tech-senior',
@@ -521,6 +599,7 @@ export const INITIAL_CONTRACTS: EmploymentContractTemplate[] = [
     description: 'قرارداد کارشناسی ارشد و توسعه نرم‌افزار با حقوق پایه ۳۰ میلیون تومان',
     createdAt: '1404/01/01',
     updatedAt: '1404/01/01',
+    isSeedData: true,
   },
   {
     id: 'cnt-custom-manager',
@@ -557,11 +636,12 @@ export const INITIAL_CONTRACTS: EmploymentContractTemplate[] = [
     description: 'قرارداد مدیریتی با حقوق پایه ۳۸ میلیون تومان',
     createdAt: '1404/01/01',
     updatedAt: '1404/01/01',
+    isSeedData: true,
   },
   {
     id: 'cnt-custom-shift-prod',
     code: 'CNT-SHIFT-15',
-    title: 'قرارداد نوبت‌کاری خط تولید (گردش ۳ شیفت ۱۵٪)',
+    title: 'قرارداد نوبت‌کاری عملیات و پشتیبانی (گردش ۳ شیفت ۱۵٪)',
     method: 'custom_employer',
     contractType: 'full_time',
     referenceYear: 1404,
@@ -577,7 +657,7 @@ export const INITIAL_CONTRACTS: EmploymentContractTemplate[] = [
     marriageOverride: 500000,
     specialConditions: 'شامل ۱۵٪ فوق‌العاده نوبت‌کاری گردش صبح، عصر و شب طبق ماده ۵۶ قانون کار.',
     contractBodyText: generateOfficialContractBodyText({
-      title: 'قرارداد نوبت‌کاری خط تولید (گردش ۳ شیفت ۱۵٪)',
+      title: 'قرارداد نوبت‌کاری عملیات و پشتیبانی (گردش ۳ شیفت ۱۵٪)',
       method: 'custom_employer',
       year: 1404,
       weeklyWorkHours: 44,
@@ -590,9 +670,10 @@ export const INITIAL_CONTRACTS: EmploymentContractTemplate[] = [
       validFrom: '1404/01/01',
       validTo: '1405/12/29',
     }),
-    description: 'مختص کارگاه تولیدی البرز با گردش سه شیفت',
+    description: 'مختص شیفت‌های عملیات و پشتیبانی ۲۴ ساعته با گردش سه شیفت',
     createdAt: '1404/01/01',
     updatedAt: '1404/01/01',
+    isSeedData: true,
   },
   {
     id: 'cnt-parttime-36-shift10',
@@ -632,6 +713,7 @@ export const INITIAL_CONTRACTS: EmploymentContractTemplate[] = [
     description: 'قرارداد پاره‌وقت ۳۶ ساعت هفتگی با گردش صبح و عصر (منطبق با سناریوی آموزشی ادریس رحمتی)',
     createdAt: '1405/08/09',
     updatedAt: '1405/08/09',
+    isSeedData: true,
   },
 ];
 
@@ -707,6 +789,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     hasPayrollHistory: true,
     isActive: true,
     description: 'کارشناس ارشد توسعه نرم‌افزار',
+    isSeedData: true,
   },
   {
     id: 'emp-1024',
@@ -762,6 +845,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     hasPayrollHistory: true,
     isActive: true,
     description: 'مدیر مالی و سرپرست حسابداری حقوق و دستمزد',
+    isSeedData: true,
   },
   {
     id: 'emp-1025',
@@ -817,6 +901,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     hasPayrollHistory: true,
     isActive: true,
     description: 'مسئول سرورها و شبکه داخلی شرکت',
+    isSeedData: true,
   },
   {
     id: 'emp-1026',
@@ -870,10 +955,11 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     hasPayrollHistory: true,
     isActive: true,
     description: 'کارشناس جذب و امور قراردادها',
+    isSeedData: true,
   },
   {
     id: 'emp-1027',
-    workshopId: 'ws-parsian-2',
+    workshopId: 'ws-parsian-1',
     currentContractId: 'cnt-custom-shift-prod',
     contractStartDate: '1404/01/01',
     contractEndDate: '1404/12/29',
@@ -881,10 +967,10 @@ export const INITIAL_EMPLOYEES: Employee[] = [
       {
         id: 'hist-1027-1',
         contractId: 'cnt-custom-shift-prod',
-        contractTitle: 'قرارداد نوبت‌کاری خط تولید (گردش ۳ شیفت ۱۵٪)',
+        contractTitle: 'قرارداد نوبت‌کاری عملیات و پشتیبانی (گردش ۳ شیفت ۱۵٪)',
         contractCode: 'CNT-SHIFT-15',
-        workshopId: 'ws-parsian-2',
-        workshopName: 'مجتمع تولیدی و صنعتی البرز پارسیان',
+        workshopId: 'ws-parsian-1',
+        workshopName: 'شرکت توسعه فناوری پارسیان',
         startDate: '1404/01/01',
         endDate: '1404/12/29',
         status: 'active',
@@ -903,11 +989,11 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     maritalStatus: 'married',
     childrenCount: 3,
     mobile: '09126655443',
-    address: 'کرج، عظیمیه، میدان مهران',
+    address: 'تهران، سعادت‌آباد، میدان کاج',
     educationDegree: 'کارشناسی',
     studyField: 'مهندسی صنایع',
-    jobTitle: 'سرپرست خط تولید',
-    department: 'تولید و عملیات',
+    jobTitle: 'سرپرست شیفت عملیات',
+    department: 'عملیات و پشتیبانی',
     hireDate: '1398/01/15',
     startDate: '1398/01/15',
     employmentType: 'official',
@@ -922,7 +1008,8 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     lastSeveranceBaseDate: '1404/01/01',
     hasPayrollHistory: true,
     isActive: true,
-    description: 'سرپرست شیفت و کنترل کیفیت خط تولید',
+    description: 'سرپرست شیفت و کنترل عملیات ۲۴ ساعته',
+    isSeedData: true,
   },
   {
     id: 'emp-1029',
@@ -937,7 +1024,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
         contractTitle: 'قرارداد پاره‌وقت ۳۶ ساعت هفتگی + نوبت‌کاری صبح و عصر (۱۰٪)',
         contractCode: 'CNT-PT36-SH10',
         workshopId: 'ws-parsian-3',
-        workshopName: 'داروخانه و کلینیک شبانه‌روزی مهر پارسیان',
+        workshopName: 'داروخانه دکتر شبنم قلندر',
         startDate: '1405/08/09',
         endDate: '1406/08/09',
         status: 'active',
@@ -960,8 +1047,8 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     address: 'تهران، صادقیه، بلوار فردوس',
     educationDegree: 'کارشناسی',
     studyField: 'علوم آزمایشگاهی',
-    jobTitle: 'کارشناس شیفت و پذیرش',
-    department: 'خدمات درمانی و داروخانه',
+    jobTitle: 'کارشناس شیفت و پذیرش داروخانه',
+    department: 'خدمات دارویی',
     hireDate: '1405/08/09',
     startDate: '1405/08/09',
     employmentType: 'contractual',
@@ -977,10 +1064,11 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     hasPayrollHistory: true,
     isActive: true,
     description: 'کارمند پاره‌وقت ۳۶ ساعت هفتگی (گردش یک‌روزدرمیان صبح ۹-۱۵ و عصر ۱۵-۲۱)',
+    isSeedData: true,
   },
   {
     id: 'emp-1028',
-    workshopId: 'ws-parsian-2',
+    workshopId: 'ws-parsian-3',
     currentContractId: 'cnt-labor-law-1404',
     contractStartDate: '1404/01/01',
     contractEndDate: '1404/06/31',
@@ -990,8 +1078,8 @@ export const INITIAL_EMPLOYEES: Employee[] = [
         contractId: 'cnt-labor-law-1404',
         contractTitle: 'قرارداد استاندارد مطابق قانون کار (تمام‌وقت ۴۴ ساعت)',
         contractCode: 'CNT-LAW-1404',
-        workshopId: 'ws-parsian-2',
-        workshopName: 'مجتمع تولیدی و صنعتی البرز پارسیان',
+        workshopId: 'ws-parsian-3',
+        workshopName: 'داروخانه دکتر شبنم قلندر',
         startDate: '1404/01/01',
         endDate: '1404/06/31',
         status: 'terminated',
@@ -1011,11 +1099,11 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     maritalStatus: 'married',
     childrenCount: 2,
     mobile: '09123339988',
-    address: 'کرج، گوهردشت، خیابان سوم',
+    address: 'تهران، گیشا، خیابان سوم',
     educationDegree: 'کاردانی',
-    studyField: 'برق صنعتی',
-    jobTitle: 'تکنسین نگهداری و تعمیرات',
-    department: 'فنی و مهندسی',
+    studyField: 'امور دارویی',
+    jobTitle: 'تکنسین داروخانه',
+    department: 'خدمات دارویی',
     hireDate: '1400/04/01',
     startDate: '1400/04/01',
     endDate: '1404/06/31',
@@ -1032,6 +1120,7 @@ export const INITIAL_EMPLOYEES: Employee[] = [
     hasPayrollHistory: true,
     isActive: false,
     description: 'پایان همکاری و تسویه‌حساب در پایان شهریور ۱۴۰۴',
+    isSeedData: true,
   },
 ];
 
@@ -1238,8 +1327,9 @@ export const INITIAL_ATTENDANCE: AttendanceRecord[] = [
     advancePayment: 0,
     otherDeductions: 0,
     description: 'سناریوی عملی آبان ۱۴۰۵: شروع اشتغال از ۹ آبان (۲۲ روز تقویمی، ۳ جمعه، ۱۹ روز کاری، ۱۱۴ ساعت کارکرد واقعی)',
+    isSeedData: true,
   },
-];
+].map((a) => ({ ...a, isSeedData: true }));
 
 export const INITIAL_LOANS: EmployeeLoan[] = [
   {
@@ -1254,6 +1344,7 @@ export const INITIAL_LOANS: EmployeeLoan[] = [
     startYear: 1404,
     startMonth: 5,
     isActive: true,
+    isSeedData: true,
   },
   {
     id: 'loan-2',
@@ -1267,6 +1358,7 @@ export const INITIAL_LOANS: EmployeeLoan[] = [
     startYear: 1404,
     startMonth: 2,
     isActive: true,
+    isSeedData: true,
   },
 ];
 
@@ -1289,63 +1381,360 @@ export const INITIAL_SETTLEMENTS: EndOfServiceSettlement[] = [
     finalDeductions: 1200000,
     netSettlementPayable: 104298265,
     createdAt: '1404/06/31',
+    isSeedData: true,
   },
 ];
 
+const KNOWN_SEED_WORKSHOP_IDS = new Set(['ws-parsian-1', 'ws-parsian-2', 'ws-parsian-3']);
+const KNOWN_SEED_CONTRACT_IDS = new Set([
+  'cnt-labor-law-1404',
+  'cnt-custom-tech-senior',
+  'cnt-custom-manager',
+  'cnt-custom-shift-prod',
+  'cnt-parttime-36-shift10',
+]);
+const KNOWN_SEED_EMPLOYEE_IDS = new Set([
+  'emp-1023',
+  'emp-1024',
+  'emp-1025',
+  'emp-1026',
+  'emp-1027',
+  'emp-1028',
+  'emp-1029',
+]);
+const KNOWN_SEED_ATTENDANCE_IDS = new Set([
+  'att-1023-1404-08',
+  'att-1024-1404-08',
+  'att-1025-1404-08',
+  'att-1026-1404-08',
+  'att-1027-1404-08',
+  'att-1029-1404-08',
+  'att-1029-1405-08',
+]);
+const KNOWN_SEED_LOAN_IDS = new Set(['loan-1', 'loan-2']);
+const KNOWN_SEED_SETTLEMENT_IDS = new Set(['settle-emp-1028']);
+
 export function getDefaultSnapshot(): PayrollDatabaseSnapshot {
   return {
-    version: '1.1.0',
+    version: '1.2.0',
     exportedAt: new Date().toISOString(),
-    workshops: INITIAL_WORKSHOPS,
-    contracts: INITIAL_CONTRACTS,
-    employees: INITIAL_EMPLOYEES,
-    annualLaws: INITIAL_LAWS,
-    salaryItemConfigs: INITIAL_SALARY_ITEM_CONFIGS,
-    attendanceRecords: INITIAL_ATTENDANCE,
-    loans: INITIAL_LOANS,
-    settlements: INITIAL_SETTLEMENTS,
+    demoDataCleared: false,
+    fiscalYears: INITIAL_FISCAL_YEARS.map((fy) => ({ ...fy })),
+    workshops: INITIAL_WORKSHOPS.map((w) => ({ ...w })),
+    contracts: INITIAL_CONTRACTS.map((c) => ({ ...c })),
+    employees: INITIAL_EMPLOYEES.map((e) => ({
+      ...e,
+      contractHistory: e.contractHistory.map((h) => ({ ...h })),
+    })),
+    annualLaws: JSON.parse(JSON.stringify(INITIAL_LAWS)),
+    salaryItemConfigs: INITIAL_SALARY_ITEM_CONFIGS.map((c) => ({ ...c })),
+    salaryItemOverrides: [],
+    salarySettingsAuditLogs: [],
+    attendanceRecords: INITIAL_ATTENDANCE.map((a) => ({ ...a })),
+    loans: INITIAL_LOANS.map((l) => ({ ...l })),
+    settlements: INITIAL_SETTLEMENTS.map((s) => ({ ...s })),
     finalizedPayslips: [],
   };
 }
 
 /**
- * مهاجرت امن و غیرمخرب پایگاه داده از نسخه‌های قبلی (v1.0.0) به v1.1.0
- * کلیه کارگاه‌ها، پرسنل، کارکردها، وام‌ها و سوابق قبلی بدون کوچک‌ترین حذف حفظ می‌شوند.
+ * شمارش دقیق داده‌های نمونه (isSeedData === true) در پایگاه داده فعلی
+ */
+export function getDemoDataInventory(snapshot: PayrollDatabaseSnapshot) {
+  const demoWorkshops = snapshot.workshops.filter((w) => w.isSeedData === true);
+  const demoEmployees = snapshot.employees.filter((e) => e.isSeedData === true);
+  const demoContracts = snapshot.contracts.filter((c) => c.isSeedData === true);
+  const demoAttendance = snapshot.attendanceRecords.filter((a) => a.isSeedData === true);
+  const demoLoans = snapshot.loans.filter((l) => l.isSeedData === true);
+  const demoSettlements = snapshot.settlements.filter((s) => s.isSeedData === true);
+  const demoPayslips = snapshot.finalizedPayslips.filter((p) => p.isSeedData === true);
+
+  return {
+    demoWorkshops,
+    demoEmployees,
+    demoContracts,
+    demoAttendance,
+    demoLoans,
+    demoSettlements,
+    demoPayslips,
+    totalDemoItems:
+      demoWorkshops.length +
+      demoEmployees.length +
+      demoContracts.length +
+      demoAttendance.length +
+      demoLoans.length +
+      demoSettlements.length +
+      demoPayslips.length,
+    realWorkshopsCount: snapshot.workshops.length - demoWorkshops.length,
+    realEmployeesCount: snapshot.employees.length - demoEmployees.length,
+    realContractsCount: snapshot.contracts.length - demoContracts.length,
+  };
+}
+
+/**
+ * پاک‌سازی ایمن و هدفمند صرفاً داده‌های نمونه (isSeedData === true)
+ * بدون کوچک‌ترین آسیب به داده‌های واقعی کاربر و با حفظ یکپارچگی ارجاعات دیتابیس
+ */
+export function cleanupDemoDataSnapshot(
+  snapshot: PayrollDatabaseSnapshot,
+  options: DemoCleanupOptions
+): { nextSnapshot: PayrollDatabaseSnapshot; report: DemoCleanupReport } {
+  const preservedDependencies: string[] = [];
+
+  // ۱. حذف پرسنل نمونه (اگر انتخاب شده باشد)
+  const removedDemoEmployeeIds = new Set<string>();
+  const nextEmployees = snapshot.employees.filter((emp) => {
+    if (options.clearEmployees && emp.isSeedData === true) {
+      removedDemoEmployeeIds.add(emp.id);
+      return false;
+    }
+    return true;
+  });
+
+  // کارگاه‌ها و قراردادهایی که توسط پرسنل واقعی (یا پرسنل باقی‌مانده) ارجاع شده‌اند باید حفظ شوند
+  const referencedWorkshopIds = new Set<string>();
+  const referencedContractIds = new Set<string>();
+  for (const emp of nextEmployees) {
+    if (emp.workshopId) referencedWorkshopIds.add(emp.workshopId);
+    if (emp.currentContractId) referencedContractIds.add(emp.currentContractId);
+    for (const h of emp.contractHistory || []) {
+      if (h.workshopId) referencedWorkshopIds.add(h.workshopId);
+      if (h.contractId) referencedContractIds.add(h.contractId);
+    }
+  }
+
+  // همچنین فیش‌های قطعی واقعی که باقی می‌مانند
+  const nextPayslips = snapshot.finalizedPayslips.filter((fp) => {
+    if (options.clearPayslips && fp.isSeedData === true) {
+      return false;
+    }
+    if (removedDemoEmployeeIds.has(fp.employeeId) && fp.isSeedData === true) {
+      return false;
+    }
+    return true;
+  });
+  for (const fp of nextPayslips) {
+    if (fp.workshopId) referencedWorkshopIds.add(fp.workshopId);
+  }
+
+  // ۲. حذف کارگاه‌های نمونه (به جز کارگاه‌هایی که به پرسنل واقعی یا فیش واقعی متصل‌اند)
+  let removedWorkshops = 0;
+  const nextWorkshops = snapshot.workshops.filter((ws) => {
+    if (options.clearWorkshops && ws.isSeedData === true) {
+      if (referencedWorkshopIds.has(ws.id)) {
+        preservedDependencies.push(
+          `کارگاه «${ws.name}» به دلیل اتصال به پرسنل یا سوابق واقعی حفظ شد تا خطای ارجاعی رخ ندهد.`
+        );
+        return true;
+      }
+      removedWorkshops += 1;
+      return false;
+    }
+    return true;
+  });
+
+  // ۳. حذف قراردادهای نمونه (به جز قراردادهایی که به پرسنل باقی‌مانده متصل‌اند)
+  let removedContracts = 0;
+  const nextContracts = snapshot.contracts.filter((cnt) => {
+    if (options.clearContracts && cnt.isSeedData === true) {
+      if (referencedContractIds.has(cnt.id)) {
+        preservedDependencies.push(
+          `قرارداد «${cnt.title}» به دلیل استفاده در پرونده پرسنل واقعی حفظ شد.`
+        );
+        return true;
+      }
+      removedContracts += 1;
+      return false;
+    }
+    return true;
+  });
+
+  // ۴. حذف کارکردهای نمونه (یا کارکردهای وابسته به پرسنل نمونه حذف‌شده)
+  let removedAttendance = 0;
+  const nextAttendance = snapshot.attendanceRecords.filter((att) => {
+    const shouldRemove =
+      (options.clearAttendance && att.isSeedData === true) ||
+      (removedDemoEmployeeIds.has(att.employeeId) && att.isSeedData !== false);
+    if (shouldRemove) {
+      removedAttendance += 1;
+      return false;
+    }
+    return true;
+  });
+
+  // ۵. حذف وام‌های نمونه
+  let removedLoans = 0;
+  const nextLoans = snapshot.loans.filter((ln) => {
+    const shouldRemove =
+      (options.clearLoans && ln.isSeedData === true) ||
+      (removedDemoEmployeeIds.has(ln.employeeId) && ln.isSeedData !== false);
+    if (shouldRemove) {
+      removedLoans += 1;
+      return false;
+    }
+    return true;
+  });
+
+  // ۶. حذف تسویه‌حساب‌های نمونه
+  let removedSettlements = 0;
+  const nextSettlements = snapshot.settlements.filter((st) => {
+    const shouldRemove =
+      (options.clearSettlements && st.isSeedData === true) ||
+      (removedDemoEmployeeIds.has(st.employeeId) && st.isSeedData !== false);
+    if (shouldRemove) {
+      removedSettlements += 1;
+      return false;
+    }
+    return true;
+  });
+
+  // ۷. پاک‌سازی تنظیمات اختصاصی آیتم حقوقی برای پرسنل نمونه حذف‌شده
+  const nextOverrides = (snapshot.salaryItemOverrides || []).filter(
+    (ov) => !removedDemoEmployeeIds.has(ov.employeeId)
+  );
+
+  const report: DemoCleanupReport = {
+    removedWorkshops,
+    removedEmployees: removedDemoEmployeeIds.size,
+    removedContracts,
+    removedAttendance,
+    removedLoans,
+    removedSettlements,
+    removedPayslips: snapshot.finalizedPayslips.length - nextPayslips.length,
+    preservedDependencies,
+  };
+
+  return {
+    nextSnapshot: {
+      ...snapshot,
+      demoDataCleared: true,
+      workshops: nextWorkshops,
+      contracts: nextContracts,
+      employees: nextEmployees,
+      attendanceRecords: nextAttendance,
+      loans: nextLoans,
+      settlements: nextSettlements,
+      finalizedPayslips: nextPayslips,
+      salaryItemOverrides: nextOverrides,
+    },
+    report,
+  };
+}
+
+/**
+ * مهاجرت امن و غیرمخرب پایگاه داده از نسخه‌های قبلی (v1.0.0 / v1.1.0) به v1.2.0
+ * کلیه کارگاه‌ها، پرسنل، کارکردها، وام‌ها و سوابق واقعی کاربران بدون کوچک‌ترین حذف حفظ می‌شوند.
  */
 export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): PayrollDatabaseSnapshot {
   const defaults = getDefaultSnapshot();
+  const isCleared = raw.demoDataCleared === true;
 
-  const workshops = Array.isArray(raw.workshops) && raw.workshops.length > 0 ? raw.workshops : defaults.workshops;
-  const contracts =
-    Array.isArray(raw.contracts) && raw.contracts.length > 0 ? raw.contracts : defaults.contracts;
+  // مهاجرت کارگاه‌ها با حفظ کامل داده‌های واقعی و به‌روزرسانی ایمن کارگاه‌های نمونه قدیمی
+  const rawWorkshops = Array.isArray(raw.workshops)
+    ? raw.workshops.length > 0 || isCleared
+      ? raw.workshops
+      : defaults.workshops
+    : defaults.workshops;
 
-  // مهاجرت تنظیمات آیتم‌های حقوق و مزایا جهت پشتیبانی از دو ضریب مستقل
-  const rawConfigs = Array.isArray(raw.salaryItemConfigs) && raw.salaryItemConfigs.length > 0
-    ? raw.salaryItemConfigs
-    : defaults.salaryItemConfigs;
+  const rawEmployeesSource = Array.isArray(raw.employees)
+    ? raw.employees.length > 0 || isCleared
+      ? raw.employees
+      : defaults.employees
+    : defaults.employees;
+
+  // تشخیص اینکه آیا کارگاه نمونه قدیمی ws-parsian-2 هنوز کارمند واقعی دارد یا خیر
+  const realUserOnWs2 = rawEmployeesSource.some(
+    (e) => e.workshopId === 'ws-parsian-2' && !KNOWN_SEED_EMPLOYEE_IDS.has(e.id) && e.isSeedData !== true
+  );
+
+  const workshops: Workshop[] = rawWorkshops
+    .filter((w) => {
+      // حذف کارگاه نمونه سوم قدیمی فقط در صورت عدم وجود کارمند واقعی و عدم ویرایش کاربر
+      if (
+        !isCleared &&
+        w.id === 'ws-parsian-2' &&
+        w.name === 'مجتمع تولیدی و صنعتی البرز پارسیان' &&
+        !realUserOnWs2 &&
+        raw.version !== '1.2.0'
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .map((w) => {
+      const inferredSeed =
+        typeof w.isSeedData === 'boolean' ? w.isSeedData : KNOWN_SEED_WORKSHOP_IDS.has(w.id);
+      if (
+        inferredSeed &&
+        w.id === 'ws-parsian-3' &&
+        w.name === 'داروخانه و کلینیک شبانه‌روزی مهر پارسیان'
+      ) {
+        return {
+          ...w,
+          name: 'داروخانه دکتر شبنم قلندر',
+          departmentSubtitle: 'مدیریت امور پرسنلی و شیفت‌های داروخانه',
+          employerName: 'دکتر شبنم قلندر',
+          description: 'داروخانه با الگوی شیفت‌های چرخشی صبح و عصر',
+          isSeedData: true,
+        };
+      }
+      return { ...w, isSeedData: inferredSeed };
+    });
+
+  const rawContracts = Array.isArray(raw.contracts)
+    ? raw.contracts.length > 0 || isCleared
+      ? raw.contracts
+      : defaults.contracts
+    : defaults.contracts;
+
+  const contracts: EmploymentContractTemplate[] = rawContracts.map((c) => ({
+    ...c,
+    isSeedData: typeof c.isSeedData === 'boolean' ? c.isSeedData : KNOWN_SEED_CONTRACT_IDS.has(c.id),
+  }));
+
+  // مهاجرت تنظیمات آیتم‌های حقوق و مزایا جهت پشتیبانی از دو ضریب مستقل، دسته‌بندی و اقلام قانونی
+  const rawConfigs =
+    Array.isArray(raw.salaryItemConfigs) && raw.salaryItemConfigs.length > 0
+      ? raw.salaryItemConfigs
+      : defaults.salaryItemConfigs;
 
   const migratedConfigs: SalaryItemConfig[] = rawConfigs.map((cfg) => {
     const defCfg = defaults.salaryItemConfigs.find((d) => d.code === cfg.code);
-    const hasDual =
-      typeof cfg.applyPartTimeCoefficient === 'boolean' &&
-      typeof cfg.applyMonthlyWorkCoefficient === 'boolean';
-    if (hasDual) return cfg;
-
     return {
       ...cfg,
+      category: cfg.category || defCfg?.category || 'earning',
+      unit: cfg.unit || defCfg?.unit || 'تومان',
+      isStatutory:
+        typeof cfg.isStatutory === 'boolean' ? cfg.isStatutory : Boolean(defCfg?.isStatutory),
       applyPartTimeCoefficient:
-        defCfg ? defCfg.applyPartTimeCoefficient : cfg.code === 'base_salary',
+        typeof cfg.applyPartTimeCoefficient === 'boolean'
+          ? cfg.applyPartTimeCoefficient
+          : defCfg
+          ? defCfg.applyPartTimeCoefficient
+          : cfg.code === 'base_salary',
       applyMonthlyWorkCoefficient:
-        typeof cfg.applyWorkCoefficient === 'boolean'
+        typeof cfg.applyMonthlyWorkCoefficient === 'boolean'
+          ? cfg.applyMonthlyWorkCoefficient
+          : typeof cfg.applyWorkCoefficient === 'boolean'
           ? cfg.applyWorkCoefficient
           : defCfg?.applyMonthlyWorkCoefficient ?? true,
     };
   });
 
-  // مهاجرت پرسنل قدیمی به ساختار متصل به قرارداد و تاریخچه قراردادها
-  const rawEmployees = Array.isArray(raw.employees) && raw.employees.length > 0 ? raw.employees : defaults.employees;
-  const migratedEmployees: Employee[] = rawEmployees.map((emp) => {
-    const ws = workshops.find((w) => w.id === emp.workshopId) || workshops[0];
+  // مهاجرت پرسنل به ساختار متصل به قرارداد، تاریخچه قراردادها و برچسب isSeedData
+  const migratedEmployees: Employee[] = rawEmployeesSource.map((emp) => {
+    const inferredSeed =
+      typeof emp.isSeedData === 'boolean' ? emp.isSeedData : KNOWN_SEED_EMPLOYEE_IDS.has(emp.id);
+
+    let resolvedWorkshopId = emp.workshopId;
+    if (
+      resolvedWorkshopId === 'ws-parsian-2' &&
+      !workshops.some((w) => w.id === 'ws-parsian-2')
+    ) {
+      resolvedWorkshopId = emp.id === 'emp-1028' ? 'ws-parsian-3' : workshops[0]?.id || 'ws-parsian-1';
+    }
+    const ws = workshops.find((w) => w.id === resolvedWorkshopId) || workshops[0];
+
     const assignedContractId =
       emp.currentContractId && contracts.some((c) => c.id === emp.currentContractId)
         ? emp.currentContractId
@@ -1353,7 +1742,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
         ? 'cnt-custom-manager'
         : emp.agreedBaseMonthly === 30000000
         ? 'cnt-custom-tech-senior'
-        : contracts[0]?.id || 'cnt-labor-law-1404';
+        : contracts[0]?.id || '';
 
     const assignedContract = contracts.find((c) => c.id === assignedContractId) || contracts[0];
     const start = emp.contractStartDate || emp.startDate || '1404/01/01';
@@ -1361,8 +1750,22 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
 
     const history =
       Array.isArray(emp.contractHistory) && emp.contractHistory.length > 0
-        ? emp.contractHistory
-        : [
+        ? emp.contractHistory.map((h) => {
+            if (inferredSeed && h.workshopName === 'داروخانه و کلینیک شبانه‌روزی مهر پارسیان') {
+              return { ...h, workshopName: 'داروخانه دکتر شبنم قلندر' };
+            }
+            if (
+              inferredSeed &&
+              h.workshopId === 'ws-parsian-2' &&
+              ws &&
+              !workshops.some((w) => w.id === 'ws-parsian-2')
+            ) {
+              return { ...h, workshopId: ws.id, workshopName: ws.name };
+            }
+            return h;
+          })
+        : assignedContract && ws
+        ? [
             {
               id: `hist-migrated-${emp.id}`,
               contractId: assignedContract.id,
@@ -1376,35 +1779,74 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
               baseMonthlySnapshot: emp.agreedBaseMonthly ?? assignedContract.baseMonthlySalary,
               weeklyWorkHoursSnapshot: assignedContract.weeklyWorkHours,
               shiftRotationSnapshot: assignedContract.shiftRotationType,
-              note: 'تبدیل خودکار و امن از نسخه ۱.۰.۰',
+              note: 'تبدیل خودکار و امن از نسخه قبلی',
               assignedAt: start,
             },
-          ];
+          ]
+        : [];
 
     return {
       ...emp,
-      workshopId: ws.id,
-      currentContractId: assignedContract.id,
+      workshopId: ws?.id || emp.workshopId,
+      currentContractId: assignedContract?.id || emp.currentContractId,
       contractStartDate: start,
       contractEndDate: end,
       contractHistory: history,
+      isSeedData: inferredSeed,
     };
   });
 
+  // مهاجرت سال‌های مالی (حفظ تمام سال‌های موجود و پشتیبانی از افزودن سال‌های جدید مانند ۱۴۰۶)
+  const annualLaws = raw.annualLaws
+    ? { ...defaults.annualLaws, ...raw.annualLaws }
+    : defaults.annualLaws;
+
+  const fiscalYears: FiscalYearRecord[] =
+    Array.isArray(raw.fiscalYears) && raw.fiscalYears.length > 0
+      ? raw.fiscalYears
+      : defaults.fiscalYears;
+
+  const rawAttendance = Array.isArray(raw.attendanceRecords)
+    ? raw.attendanceRecords.length > 0 || isCleared
+      ? raw.attendanceRecords
+      : defaults.attendanceRecords
+    : defaults.attendanceRecords;
+
+  const attendanceRecords: AttendanceRecord[] = rawAttendance.map((a) => ({
+    ...a,
+    isSeedData: typeof a.isSeedData === 'boolean' ? a.isSeedData : KNOWN_SEED_ATTENDANCE_IDS.has(a.id),
+  }));
+
+  const rawLoans = Array.isArray(raw.loans) ? raw.loans : defaults.loans;
+  const loans: EmployeeLoan[] = rawLoans.map((l) => ({
+    ...l,
+    isSeedData: typeof l.isSeedData === 'boolean' ? l.isSeedData : KNOWN_SEED_LOAN_IDS.has(l.id),
+  }));
+
+  const rawSettlements = Array.isArray(raw.settlements) ? raw.settlements : defaults.settlements;
+  const settlements: EndOfServiceSettlement[] = rawSettlements.map((s) => ({
+    ...s,
+    isSeedData:
+      typeof s.isSeedData === 'boolean' ? s.isSeedData : KNOWN_SEED_SETTLEMENT_IDS.has(s.id),
+  }));
+
   return {
-    version: '1.1.0',
+    version: '1.2.0',
     exportedAt: raw.exportedAt || new Date().toISOString(),
+    demoDataCleared: isCleared,
+    fiscalYears,
     workshops,
     contracts,
     employees: migratedEmployees,
-    annualLaws: raw.annualLaws ? { ...defaults.annualLaws, ...raw.annualLaws } : defaults.annualLaws,
+    annualLaws,
     salaryItemConfigs: migratedConfigs,
-    attendanceRecords:
-      Array.isArray(raw.attendanceRecords) && raw.attendanceRecords.length > 0
-        ? raw.attendanceRecords
-        : defaults.attendanceRecords,
-    loans: Array.isArray(raw.loans) ? raw.loans : defaults.loans,
-    settlements: Array.isArray(raw.settlements) ? raw.settlements : defaults.settlements,
+    salaryItemOverrides: Array.isArray(raw.salaryItemOverrides) ? raw.salaryItemOverrides : [],
+    salarySettingsAuditLogs: Array.isArray(raw.salarySettingsAuditLogs)
+      ? raw.salarySettingsAuditLogs
+      : [],
+    attendanceRecords,
+    loans,
+    settlements,
     finalizedPayslips: Array.isArray(raw.finalizedPayslips) ? raw.finalizedPayslips : [],
   };
 }
@@ -1461,7 +1903,7 @@ export async function saveDatabaseToIndexedDB(snapshot: PayrollDatabaseSnapshot)
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      const updated = { ...snapshot, version: '1.1.0', exportedAt: new Date().toISOString() };
+      const updated = { ...snapshot, version: '1.2.0', exportedAt: new Date().toISOString() };
       const req = store.put(updated, SNAPSHOT_KEY);
       req.onsuccess = () => resolve();
       req.onerror = () => reject(req.error);

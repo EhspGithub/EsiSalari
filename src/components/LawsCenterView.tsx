@@ -10,7 +10,7 @@ import {
   X,
   ArrowLeft,
 } from 'lucide-react';
-import { AnnualLaw } from '../types/payroll';
+import { AnnualLaw, FiscalYearRecord } from '../types/payroll';
 import { formatToman, toPersianDigits } from '../utils/numberToPersianWords';
 
 interface LawsCenterViewProps {
@@ -18,6 +18,7 @@ interface LawsCenterViewProps {
   onSelectYear: (year: number) => void;
   annualLaws: Record<number, AnnualLaw>;
   onSaveLaw: (year: number, updatedLaw: AnnualLaw) => void;
+  fiscalYears?: FiscalYearRecord[];
 }
 
 export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
@@ -25,8 +26,27 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
   onSelectYear,
   annualLaws,
   onSaveLaw,
+  fiscalYears = [],
 }) => {
-  const currentLaw = annualLaws[selectedYear] || annualLaws[1404];
+  const buildLawForYear = (yr: number): AnnualLaw => {
+    if (annualLaws[yr]) return annualLaws[yr];
+    const existingYears = Object.keys(annualLaws)
+      .map(Number)
+      .sort((a, b) => a - b);
+    const nearestPrev =
+      [...existingYears].reverse().find((y) => y < yr) ?? existingYears[existingYears.length - 1] ?? 1404;
+    const base = annualLaws[nearestPrev] || annualLaws[1404];
+    return {
+      ...base,
+      year: yr,
+      circularNumber: `پیش‌نویس بخشنامه سال ${toPersianDigits(yr)} (آماده ویرایش و ذخیره)`,
+      effectiveDate: `${yr}/01/01`,
+      updatedAt: `${yr}/01/01`,
+    };
+  };
+
+  const currentLaw = buildLawForYear(selectedYear);
+  const isNewUnsavedYearLaw = !annualLaws[selectedYear];
   const [formLaw, setFormLaw] = useState<AnnualLaw>(currentLaw);
   const [isCheckingOnline, setIsCheckingOnline] = useState(false);
   const [previewProposal, setPreviewProposal] = useState<AnnualLaw | null>(null);
@@ -34,8 +54,17 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
   const [proposalSummary, setProposalSummary] = useState<string>('');
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
 
+  const availableYears = React.useMemo(() => {
+    const s = new Set<number>([
+      ...Object.keys(annualLaws).map(Number),
+      ...fiscalYears.map((f) => f.year),
+      selectedYear,
+    ]);
+    return Array.from(s).sort((a, b) => a - b);
+  }, [annualLaws, fiscalYears, selectedYear]);
+
   React.useEffect(() => {
-    setFormLaw(annualLaws[selectedYear] || annualLaws[1404]);
+    setFormLaw(buildLawForYear(selectedYear));
   }, [selectedYear, annualLaws]);
 
   const handleFieldChange = (field: keyof AnnualLaw, value: number | string) => {
@@ -49,6 +78,7 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
     e.preventDefault();
     const updated: AnnualLaw = {
       ...formLaw,
+      year: selectedYear,
       updatedAt: `${selectedYear}/02/25`,
     };
     onSaveLaw(selectedYear, updated);
@@ -146,9 +176,9 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {/* انتخاب سال مالی */}
-            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
-              {[1403, 1404, 1405].map((yr) => (
+            {/* انتخاب پویا سال مالی */}
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+              {availableYears.map((yr) => (
                 <button
                   key={yr}
                   onClick={() => onSelectYear(yr)}
@@ -163,7 +193,7 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
               ))}
             </div>
 
-            {selectedYear > 1403 && (
+            {annualLaws[selectedYear - 1] && (
               <button
                 type="button"
                 onClick={handleCopyFromPreviousYear}
@@ -189,6 +219,15 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
             </button>
           </div>
         </div>
+
+        {isNewUnsavedYearLaw && (
+          <div className="mt-4 p-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-200 text-xs font-semibold flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-blue-600 shrink-0" />
+            <span>
+              قوانین اختصاصی سال {toPersianDigits(selectedYear)} هنوز به‌صورت مستقل ذخیره نشده است و مقادیر پیش‌فرض از نزدیک‌ترین سال قبل بارگذاری شده‌اند. پس از بررسی یا ویرایش، دکمه «ذخیره قوانین سال {toPersianDigits(selectedYear)}» را بزنید.
+            </span>
+          </div>
+        )}
 
         {saveMessage && (
           <div className="mt-4 p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs font-semibold flex items-center gap-2">

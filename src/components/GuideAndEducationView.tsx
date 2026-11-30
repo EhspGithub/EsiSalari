@@ -84,7 +84,21 @@ export const GuideAndEducationView: React.FC<GuideAndEducationViewProps> = ({
   const totalActualWorkHours = Number((actualWorkingDays * simDailyHours).toFixed(1));
 
   const simulatedPayroll = useMemo(() => {
-    const simWorkshop: Workshop = workshops[2] || workshops[0];
+    const simWorkshop: Workshop =
+      workshops[1] ||
+      workshops[0] || {
+        id: 'edu-ws-default',
+        name: 'کارگاه آموزشی نمونه (داروخانه)',
+        departmentSubtitle: 'مدیریت امور پرسنلی و شیفت‌ها',
+        employerName: 'کارفرمای نمونه آموزشی',
+        nationalId: '10100000000',
+        socialSecurityCode: '0000000000',
+        economicCode: '411000000000',
+        phone: '',
+        address: 'تهران',
+        description: 'کارگاه پیش‌فرض شبیه‌ساز آموزشی',
+        isActive: true,
+      };
     const simContract: EmploymentContractTemplate = {
       id: 'sim-cnt-edris',
       code: 'EDU-PT36-SH10',

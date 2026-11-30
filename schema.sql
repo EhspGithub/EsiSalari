@@ -1,10 +1,23 @@
 -- ============================================================================
--- سامانه جامع حقوق و دستمزد پارسیان (Parsian Comprehensive Payroll System v1.1.0)
+-- سامانه جامع حقوق و دستمزد پارسیان (Parsian Comprehensive Payroll System v1.2.0)
 -- ساختار استاندارد پایگاه داده رابطه‌ای SQLite ویژه نسخه‌های نصبی ویندوز و موبایل
--- شامل جداول قراردادها، تاریخچه قرارداد پرسنل، ضرایب مستقل و فیش‌های قطعی تغییرناپذیر
+-- شامل تفکیک داده‌های نمونه (is_seed_data)، مدیریت سال مالی، تنظیمات اختصاصی آیتم‌های حقوقی و تاریخچه تغییرات
 -- ============================================================================
 
 PRAGMA foreign_keys = ON;
+
+-- ۰. جدول سال‌های مالی (Fiscal Years) - قابل تفکیک از سال مبنای قوانین
+CREATE TABLE IF NOT EXISTS fiscal_years (
+    year INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    law_reference_year INTEGER NOT NULL,
+    is_active INTEGER DEFAULT 1,
+    is_default INTEGER DEFAULT 0,
+    is_closed INTEGER DEFAULT 0,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
 
 -- ۱. جدول کارگاه‌ها و شرکت‌ها (Workshops / Companies)
 CREATE TABLE IF NOT EXISTS workshops (
@@ -20,6 +33,7 @@ CREATE TABLE IF NOT EXISTS workshops (
     logo_url TEXT,
     description TEXT,
     is_active INTEGER DEFAULT 1,
+    is_seed_data INTEGER DEFAULT 0,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -45,11 +59,12 @@ CREATE TABLE IF NOT EXISTS contract_templates (
     special_conditions TEXT,
     contract_body_text TEXT NOT NULL,
     description TEXT,
+    is_seed_data INTEGER DEFAULT 0,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
--- ۳. جدول پرسنل (Employees) - متصل به کارگاه و قرارداد؛ بدون فیلد مستقل حقوق پایه و پایه سنوات
+-- ۳. جدول پرسنل (Employees)
 CREATE TABLE IF NOT EXISTS employees (
     id TEXT PRIMARY KEY,
     workshop_id TEXT NOT NULL,
@@ -85,6 +100,7 @@ CREATE TABLE IF NOT EXISTS employees (
     last_severance_base_date TEXT,
     has_payroll_history INTEGER DEFAULT 0,
     is_active INTEGER DEFAULT 1,
+    is_seed_data INTEGER DEFAULT 0,
     description TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (workshop_id) REFERENCES workshops(id) ON DELETE RESTRICT,
@@ -113,7 +129,7 @@ CREATE TABLE IF NOT EXISTS employee_contract_history (
     FOREIGN KEY (workshop_id) REFERENCES workshops(id) ON DELETE RESTRICT
 );
 
--- ۵. جدول قوانین و بخشنامه‌های سالانه (Annual Labor Laws)
+-- ۵. جدول قوانین و بخشنامه‌های سالانه (Annual Labor Laws - مرجع واحد)
 CREATE TABLE IF NOT EXISTS annual_laws (
     year INTEGER PRIMARY KEY,
     min_daily_wage INTEGER NOT NULL,
@@ -142,20 +158,60 @@ CREATE TABLE IF NOT EXISTS annual_laws (
     updated_at TEXT
 );
 
--- ۶. جدول آیتم‌های حقوق و مزایا با کنترل مستقل دو ضریب پاره‌وقت و کارکرد ماهانه
+-- ۶. جدول آیتم‌های حقوق و مزایا و کسورات
 CREATE TABLE IF NOT EXISTS salary_item_configs (
     id TEXT PRIMARY KEY,
     code TEXT NOT NULL UNIQUE,
     title TEXT NOT NULL,
-    calc_type TEXT CHECK(calc_type IN ('monthly', 'daily', 'hourly', 'percentage', 'formula', 'fixed')) NOT NULL,
+    category TEXT CHECK(category IN ('earning', 'deduction')) DEFAULT 'earning',
+    calc_type TEXT CHECK(calc_type IN ('monthly', 'daily', 'hourly', 'percentage', 'percent_of_item', 'formula', 'fixed', 'agreed')) NOT NULL,
     default_amount INTEGER DEFAULT 0,
+    rate_percent REAL DEFAULT 0,
+    reference_item_code TEXT,
+    unit TEXT DEFAULT 'تومان',
+    formula_expression TEXT,
     is_insurable INTEGER DEFAULT 1,
     is_taxable INTEGER DEFAULT 1,
     apply_part_time_coefficient INTEGER DEFAULT 0,
     apply_monthly_work_coefficient INTEGER DEFAULT 1,
     is_active INTEGER DEFAULT 1,
     is_editable INTEGER DEFAULT 1,
-    legal_reference TEXT
+    is_statutory INTEGER DEFAULT 0,
+    legal_reference TEXT,
+    description TEXT
+);
+
+-- ۶-ب. جدول تنظیمات اختصاصی آیتم‌های حقوقی به تفکیک کارمند و بازه زمانی (ماه / تمام سال / بازه)
+CREATE TABLE IF NOT EXISTS employee_salary_item_overrides (
+    id TEXT PRIMARY KEY,
+    employee_id TEXT NOT NULL,
+    item_code TEXT NOT NULL,
+    scope_type TEXT CHECK(scope_type IN ('month', 'year', 'range')) NOT NULL,
+    year INTEGER NOT NULL,
+    month INTEGER,
+    from_month INTEGER,
+    to_month INTEGER,
+    is_active INTEGER,
+    custom_amount INTEGER,
+    rate_percent REAL,
+    is_insurable INTEGER,
+    is_taxable INTEGER,
+    apply_part_time_coefficient INTEGER,
+    apply_monthly_work_coefficient INTEGER,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    updated_by TEXT NOT NULL,
+    FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE
+);
+
+-- ۶-ج. جدول تاریخچه تغییرات تنظیمات حقوق و مزایا (Audit Log)
+CREATE TABLE IF NOT EXISTS salary_settings_audit_logs (
+    id TEXT PRIMARY KEY,
+    timestamp TEXT DEFAULT CURRENT_TIMESTAMP,
+    actor TEXT NOT NULL,
+    target_scope_label TEXT NOT NULL,
+    affected_employee_count INTEGER DEFAULT 0,
+    time_scope_label TEXT NOT NULL,
+    summary TEXT NOT NULL
 );
 
 -- ۷. جدول ثبت کارکرد ماهانه (Monthly Attendance Records)
@@ -187,6 +243,7 @@ CREATE TABLE IF NOT EXISTS attendance_records (
     advance_payment INTEGER DEFAULT 0,
     other_deductions INTEGER DEFAULT 0,
     description TEXT,
+    is_seed_data INTEGER DEFAULT 0,
     UNIQUE(employee_id, year, month),
     FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE RESTRICT
 );
@@ -204,6 +261,7 @@ CREATE TABLE IF NOT EXISTS employee_loans (
     start_year INTEGER NOT NULL,
     start_month INTEGER NOT NULL,
     is_active INTEGER DEFAULT 1,
+    is_seed_data INTEGER DEFAULT 0,
     FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE RESTRICT
 );
 
@@ -235,6 +293,7 @@ CREATE TABLE IF NOT EXISTS payslips (
     deductions_json TEXT NOT NULL,
     snapshot_json TEXT NOT NULL,
     is_finalized INTEGER DEFAULT 1,
+    is_seed_data INTEGER DEFAULT 0,
     finalized_at TEXT DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(employee_id, year, month),
     FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE RESTRICT,
@@ -258,6 +317,7 @@ CREATE TABLE IF NOT EXISTS settlements (
     other_claims INTEGER DEFAULT 0,
     final_deductions INTEGER DEFAULT 0,
     net_settlement_payable INTEGER NOT NULL,
+    is_seed_data INTEGER DEFAULT 0,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE RESTRICT
 );

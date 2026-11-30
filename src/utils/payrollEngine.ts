@@ -4,6 +4,7 @@ import {
   CalculatedPayrollResult,
   Employee,
   EmployeeLoan,
+  EmployeeSalaryItemOverride,
   EmploymentContractTemplate,
   EndOfServiceSettlement,
   FinalizedPayslipRecord,
@@ -14,6 +15,141 @@ import {
   Workshop,
 } from '../types/payroll';
 import { formatToman, numberToPersianWords, toPersianDigits } from './numberToPersianWords';
+
+const BUILTIN_SALARY_ITEM_CODES = new Set([
+  'base_salary',
+  'seniority_base',
+  'housing',
+  'grocery',
+  'marriage',
+  'children',
+  'overtime',
+  'friday_work',
+  'night_work',
+  'shift_work',
+  'mission',
+  'bonus',
+  'custom_benefit',
+]);
+
+/**
+ * ارزیاب امن عبارات ریاضی برای آیتم‌های حقوقی فرمولی (بدون eval و Function)
+ * متغیرهای پشتیبانی‌شده: base, daily, hourly, days, hours, seniority, gross
+ */
+export function evaluateSafeFormula(
+  expression: string,
+  variables: Record<string, number>
+): number {
+  if (!expression || !expression.trim()) return 0;
+  let normalized = expression.trim();
+  // جایگزینی نام متغیرها با مقادیر عددی
+  const sortedKeys = Object.keys(variables).sort((a, b) => b.length - a.length);
+  for (const key of sortedKeys) {
+    const val = Number.isFinite(variables[key]) ? variables[key] : 0;
+    normalized = normalized.replace(new RegExp(`\\b${key}\\b`, 'gi'), String(val));
+  }
+  // حذف فاصله‌ها و بررسی کاراکترهای مجاز
+  normalized = normalized.replace(/\s+/g, '');
+  if (!/^[0-9+\-*/().]+$/.test(normalized)) {
+    return 0;
+  }
+
+  let pos = 0;
+  const peek = () => normalized[pos];
+  const consume = () => normalized[pos++];
+
+  const parseNumber = (): number => {
+    let start = pos;
+    if (peek() === '+' || peek() === '-') consume();
+    while (pos < normalized.length && /[0-9.]/.test(normalized[pos])) {
+      pos++;
+    }
+    const num = Number(normalized.slice(start, pos));
+    return Number.isFinite(num) ? num : 0;
+  };
+
+  const parseFactor = (): number => {
+    if (peek() === '(') {
+      consume();
+      const val = parseExpression();
+      if (peek() === ')') consume();
+      return val;
+    }
+    if (peek() === '+') {
+      consume();
+      return parseFactor();
+    }
+    if (peek() === '-') {
+      consume();
+      return -parseFactor();
+    }
+    return parseNumber();
+  };
+
+  const parseTerm = (): number => {
+    let left = parseFactor();
+    while (peek() === '*' || peek() === '/') {
+      const op = consume();
+      const right = parseFactor();
+      if (op === '*') {
+        left *= right;
+      } else {
+        left = right === 0 ? 0 : left / right;
+      }
+    }
+    return left;
+  };
+
+  const parseExpression = (): number => {
+    let left = parseTerm();
+    while (peek() === '+' || peek() === '-') {
+      const op = consume();
+      const right = parseTerm();
+      left = op === '+' ? left + right : left - right;
+    }
+    return left;
+  };
+
+  try {
+    const res = parseExpression();
+    return Number.isFinite(res) ? Math.max(0, Math.round(res)) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * یافتن تنظیم اختصاصی مؤثر برای یک کارمند، یک آیتم و یک سال/ماه مشخص
+ * اولویت: ۱) ماه مشخص ← ۲) بازه ماه‌ها ← ۳) تمام سال مالی
+ */
+export function resolveEffectiveEmployeeItemOverride(
+  overrides: EmployeeSalaryItemOverride[] | undefined,
+  employeeId: string,
+  itemCode: string,
+  year: number,
+  month: number
+): EmployeeSalaryItemOverride | undefined {
+  if (!overrides || overrides.length === 0) return undefined;
+
+  const matching = overrides.filter(
+    (ov) => ov.employeeId === employeeId && ov.itemCode === itemCode && ov.year === year
+  );
+  if (matching.length === 0) return undefined;
+
+  const exactMonth = matching.find((ov) => ov.scopeType === 'month' && ov.month === month);
+  if (exactMonth) return exactMonth;
+
+  const matchingRange = matching.find(
+    (ov) =>
+      ov.scopeType === 'range' &&
+      (ov.fromMonth ?? 1) <= month &&
+      month <= (ov.toMonth ?? 12)
+  );
+  if (matchingRange) return matchingRange;
+
+  const fullYear = matching.find((ov) => ov.scopeType === 'year');
+  return fullYear;
+}
 
 export const LEGAL_WEEKLY_HOURS = 44;
 
@@ -158,6 +294,7 @@ export function calculateMonthlyPayroll(params: {
   attendance: AttendanceRecord;
   law: AnnualLaw;
   itemConfigs: SalaryItemConfig[];
+  salaryItemOverrides?: EmployeeSalaryItemOverride[];
   loans: EmployeeLoan[];
   finalizedRecord?: FinalizedPayslipRecord;
 }): CalculatedPayrollResult {
@@ -170,7 +307,16 @@ export function calculateMonthlyPayroll(params: {
     };
   }
 
-  const { employee, workshop, contract, attendance, law, itemConfigs, loans } = params;
+  const {
+    employee,
+    workshop,
+    contract,
+    attendance,
+    law,
+    itemConfigs,
+    salaryItemOverrides,
+    loans,
+  } = params;
   const warnings: string[] = [];
 
   const standardDays = attendance.standardMonthDays || 30;
@@ -193,20 +339,68 @@ export function calculateMonthlyPayroll(params: {
       standardMonthDays: standardDays,
     });
 
-  // ادغام تنظیمات اختصاصی آیتم‌های قرارداد (در صورت وجود) با تنظیمات عمومی آیتم‌های حقوق و مزایا
-  const resolveItemRule = (code: SalaryItemConfig['code']) => {
+  // ادغام تنظیمات عمومی، قوانین قرارداد و تنظیمات اختصاصی کارمند/دوره زمانی
+  // اولویت: تنظیم اختصاصی کارمند (ماه > بازه > تمام سال) > قوانین اختصاصی قرارداد > تنظیمات عمومی آیتم
+  const resolveItemRule = (code: string) => {
     const baseCfg = itemConfigs.find((c) => c.code === code);
-    const contractRule = contract?.itemRules?.find((r) => r.code === code);
     if (!baseCfg) return undefined;
-    if (!contractRule) return baseCfg;
-    return {
+    const contractRule = contract?.itemRules?.find((r) => r.code === code);
+    const empOverride = resolveEffectiveEmployeeItemOverride(
+      salaryItemOverrides,
+      employee.id,
+      code,
+      attendance.year,
+      attendance.month
+    );
+
+    const merged: SalaryItemConfig & {
+      overrideCustomAmount?: number | null;
+      overrideRatePercent?: number | null;
+    } = {
       ...baseCfg,
-      isActive: contractRule.isActive,
-      isInsurable: contractRule.isInsurable,
-      isTaxable: contractRule.isTaxable,
-      applyPartTimeCoefficient: contractRule.applyPartTimeCoefficient,
-      applyMonthlyWorkCoefficient: contractRule.applyMonthlyWorkCoefficient,
+      isActive:
+        empOverride?.isActive !== undefined
+          ? empOverride.isActive
+          : contractRule
+          ? contractRule.isActive
+          : baseCfg.isActive,
+      isInsurable:
+        empOverride?.isInsurable !== undefined
+          ? empOverride.isInsurable
+          : contractRule
+          ? contractRule.isInsurable
+          : baseCfg.isInsurable,
+      isTaxable:
+        empOverride?.isTaxable !== undefined
+          ? empOverride.isTaxable
+          : contractRule
+          ? contractRule.isTaxable
+          : baseCfg.isTaxable,
+      applyPartTimeCoefficient:
+        empOverride?.applyPartTimeCoefficient !== undefined
+          ? empOverride.applyPartTimeCoefficient
+          : contractRule
+          ? contractRule.applyPartTimeCoefficient
+          : baseCfg.applyPartTimeCoefficient,
+      applyMonthlyWorkCoefficient:
+        empOverride?.applyMonthlyWorkCoefficient !== undefined
+          ? empOverride.applyMonthlyWorkCoefficient
+          : contractRule
+          ? contractRule.applyMonthlyWorkCoefficient
+          : baseCfg.applyMonthlyWorkCoefficient,
+      overrideCustomAmount:
+        empOverride?.customAmount !== undefined
+          ? empOverride.customAmount
+          : contractRule?.customAmount !== undefined
+          ? contractRule.customAmount
+          : baseCfg.useCustomAmountOverride
+          ? baseCfg.defaultAmount
+          : null,
+      overrideRatePercent:
+        empOverride?.ratePercent !== undefined ? empOverride.ratePercent : null,
     };
+
+    return merged;
   };
 
   // بررسی هشدارهای قانونی
@@ -336,28 +530,41 @@ export function calculateMonthlyPayroll(params: {
   };
 
   // ۱. حقوق پایه
-  addEarningIfActive('base_salary', null, baseMonthlyRef);
+  const baseOverrideAmount = resolveItemRule('base_salary')?.overrideCustomAmount;
+  const effectiveBaseMonthly =
+    baseOverrideAmount != null && baseOverrideAmount > 0 ? baseOverrideAmount : baseMonthlyRef;
+  addEarningIfActive('base_salary', null, effectiveBaseMonthly);
 
   // ۲. پایه سنوات (مستقل از سنوات پایان کار)
-  if (seniorityMonthlyRef > 0) {
-    addEarningIfActive('seniority_base', null, seniorityMonthlyRef);
+  const seniorityOverrideAmount = resolveItemRule('seniority_base')?.overrideCustomAmount;
+  const effectiveSeniorityMonthly =
+    seniorityOverrideAmount != null ? seniorityOverrideAmount : seniorityMonthlyRef;
+  if (effectiveSeniorityMonthly > 0) {
+    addEarningIfActive('seniority_base', null, effectiveSeniorityMonthly);
   }
 
   // ۳. حق مسکن
-  addEarningIfActive('housing', null, housingBaseRef);
+  const housingOverrideAmount = resolveItemRule('housing')?.overrideCustomAmount;
+  addEarningIfActive('housing', null, housingOverrideAmount != null ? housingOverrideAmount : housingBaseRef);
 
   // ۴. بن کارگری / خواروبار
-  addEarningIfActive('grocery', null, groceryBaseRef);
+  const groceryOverrideAmount = resolveItemRule('grocery')?.overrideCustomAmount;
+  addEarningIfActive('grocery', null, groceryOverrideAmount != null ? groceryOverrideAmount : groceryBaseRef);
 
   // ۵. حق تأهل
-  if (employee.maritalStatus === 'married' && marriageBaseRef > 0) {
-    addEarningIfActive('marriage', null, marriageBaseRef);
+  const marriageOverrideAmount = resolveItemRule('marriage')?.overrideCustomAmount;
+  const effectiveMarriage = marriageOverrideAmount != null ? marriageOverrideAmount : marriageBaseRef;
+  if (employee.maritalStatus === 'married' && effectiveMarriage > 0) {
+    addEarningIfActive('marriage', null, effectiveMarriage);
   }
 
   // ۶. حق اولاد
+  const childrenOverrideAmount = resolveItemRule('children')?.overrideCustomAmount;
   if (employee.childrenCount > 0) {
     const childTitle = `حق اولاد (${toPersianDigits(employee.childrenCount)} فرزند)`;
-    addEarningIfActive('children', childTitle, employee.childrenCount * law.childAllowancePerChild);
+    const childUnitAmount =
+      childrenOverrideAmount != null ? childrenOverrideAmount : law.childAllowancePerChild;
+    addEarningIfActive('children', childTitle, employee.childrenCount * childUnitAmount);
   }
 
   // ۷. اضافه‌کاری (ساعات اضافه‌کاری × مزد ساعتی × ۱.۴)
@@ -440,6 +647,83 @@ export function calculateMonthlyPayroll(params: {
   // ۱۳. سایر مزایا
   if (attendance.otherBenefits > 0) {
     addEarningIfActive('custom_benefit', 'مزایای توافقی و رفاهی', attendance.otherBenefits);
+  }
+
+  // ۱۴. آیتم‌های حقوقی تعریف‌شده توسط کاربر (بخش مزایا) — پشتیبانی از تمام ۷ روش محاسبه
+  const customConfigs = itemConfigs.filter((c) => !BUILTIN_SALARY_ITEM_CODES.has(c.code));
+  const dailyBaseRate = Math.round(effectiveBaseMonthly / standardDays);
+
+  const computeCustomItemRawAmount = (
+    cfg: SalaryItemConfig & {
+      overrideCustomAmount?: number | null;
+      overrideRatePercent?: number | null;
+    }
+  ): { rawAmount: number; formulaPrefix?: string } => {
+    const customAmt =
+      cfg.overrideCustomAmount !== undefined && cfg.overrideCustomAmount !== null
+        ? cfg.overrideCustomAmount
+        : cfg.defaultAmount;
+    const rate =
+      cfg.overrideRatePercent !== undefined && cfg.overrideRatePercent !== null
+        ? cfg.overrideRatePercent
+        : cfg.ratePercent ?? 0;
+
+    switch (cfg.calcType) {
+      case 'daily':
+        return {
+          rawAmount: Math.round(customAmt * effectiveDays),
+          formulaPrefix: `${toPersianDigits(effectiveDays)} روز × ${formatToman(customAmt)}`,
+        };
+      case 'hourly':
+        return {
+          rawAmount: Math.round(customAmt * attendance.actualWorkHours),
+          formulaPrefix: `${toPersianDigits(attendance.actualWorkHours)} ساعت × ${formatToman(customAmt)}`,
+        };
+      case 'percentage':
+        return {
+          rawAmount: Math.round((effectiveBaseMonthly * rate) / 100),
+          formulaPrefix: `${formatToman(effectiveBaseMonthly)} × ${toPersianDigits(rate)}٪`,
+        };
+      case 'percent_of_item': {
+        const refItem = earnings.find((e) => e.code === cfg.referenceItemCode);
+        const refBase = refItem ? refItem.amount : effectiveBaseMonthly;
+        return {
+          rawAmount: Math.round((refBase * rate) / 100),
+          formulaPrefix: `${formatToman(refBase)} × ${toPersianDigits(rate)}٪`,
+        };
+      }
+      case 'formula': {
+        const currentGross = earnings.reduce((s, e) => s + e.amount, 0);
+        const computed = evaluateSafeFormula(cfg.formulaExpression || '', {
+          base: effectiveBaseMonthly,
+          daily: dailyBaseRate,
+          hourly: hourlyBaseRate,
+          days: effectiveDays,
+          hours: attendance.actualWorkHours,
+          seniority: effectiveSeniorityMonthly,
+          gross: currentGross,
+        });
+        return {
+          rawAmount: computed,
+          formulaPrefix: `فرمول (${cfg.formulaExpression || '—'})`,
+        };
+      }
+      case 'monthly':
+      case 'fixed':
+      case 'agreed':
+      default:
+        return { rawAmount: Math.round(customAmt) };
+    }
+  };
+
+  for (const rawCustom of customConfigs) {
+    if ((rawCustom.category || 'earning') !== 'earning') continue;
+    const resolved = resolveItemRule(rawCustom.code);
+    if (!resolved || !resolved.isActive) continue;
+    const { rawAmount, formulaPrefix } = computeCustomItemRawAmount(resolved);
+    if (rawAmount > 0) {
+      addEarningIfActive(resolved.code, resolved.title, rawAmount, formulaPrefix);
+    }
   }
 
   const grossSalary = earnings.reduce((sum, item) => sum + item.amount, 0);
@@ -548,6 +832,25 @@ export function calculateMonthlyPayroll(params: {
       title: 'سایر کسورات',
       amount: otherDeductions,
     });
+  }
+
+  // آیتم‌های کسورات تعریف‌شده توسط کاربر (با پشتیبانی از تنظیمات اختصاصی کارمند و دوره زمانی)
+  for (const rawCustom of customConfigs) {
+    if (rawCustom.category !== 'deduction') continue;
+    const resolved = resolveItemRule(rawCustom.code);
+    if (!resolved || !resolved.isActive) continue;
+    const { rawAmount } = computeCustomItemRawAmount(resolved);
+    const ptFactor = resolved.applyPartTimeCoefficient ? partTimeCoefficient : 1;
+    const mwFactor = resolved.applyMonthlyWorkCoefficient ? monthlyWorkCoefficient : 1;
+    const finalDed = Math.round(rawAmount * ptFactor * mwFactor);
+    if (finalDed > 0) {
+      deductions.push({
+        row: dedRow++,
+        code: resolved.code,
+        title: resolved.title,
+        amount: finalDed,
+      });
+    }
   }
 
   const totalDeductions = deductions.reduce((sum, d) => sum + d.amount, 0);
@@ -999,6 +1302,167 @@ export function runAllTwentyTestScenarios(
     passed: res10.insurableSalary < res3.insurableSalary && res10.grossSalary === res3.grossSalary,
     expectedSummary: 'با غیرفعال‌سازی بیمه حق مسکن، دستمزد مشمول بیمه کاهش یابد ولی ناخالص ثابت بماند',
     actualSummary: `مشمول بیمه قبل: ${formatToman(res3.insurableSalary)} ← بعد: ${formatToman(res10.insurableSalary)} تومان`,
+  });
+
+  // ۱۱. تعریف آیتم حقوقی جدید (درصدی و کسوراتی) و محاسبه دقیق آن
+  const customRespItem: SalaryItemConfig = {
+    id: 'test-custom-resp',
+    code: 'responsibility_allowance',
+    title: 'حق مسئولیت',
+    category: 'earning',
+    calcType: 'percentage',
+    defaultAmount: 0,
+    ratePercent: 10,
+    unit: 'درصد حقوق پایه',
+    isInsurable: true,
+    isTaxable: true,
+    applyPartTimeCoefficient: false,
+    applyMonthlyWorkCoefficient: false,
+    isActive: true,
+    isEditable: true,
+    isStatutory: false,
+    legalReference: 'آیین‌نامه داخلی کارفرما',
+  };
+  const customUnionDed: SalaryItemConfig = {
+    id: 'test-custom-ded',
+    code: 'welfare_fund',
+    title: 'حق عضویت صندوق رفاه',
+    category: 'deduction',
+    calcType: 'fixed',
+    defaultAmount: 500000,
+    unit: 'تومان',
+    isInsurable: false,
+    isTaxable: false,
+    applyPartTimeCoefficient: false,
+    applyMonthlyWorkCoefficient: false,
+    isActive: true,
+    isEditable: true,
+    isStatutory: false,
+    legalReference: 'توافق کارکنان',
+  };
+  const res11 = calculateMonthlyPayroll({
+    employee: sampleEmployee,
+    workshop,
+    contract: fullTimeContract,
+    attendance: makeAtt({ weeklyWorkHours: 44, actualWorkDays: 30 }),
+    law,
+    itemConfigs: [...defaultPolicyConfigs, customRespItem, customUnionDed],
+    loans: [],
+  });
+  const respAmt = res11.earnings.find((e) => e.code === 'responsibility_allowance')?.amount || 0;
+  const dedAmt = res11.deductions.find((d) => d.code === 'welfare_fund')?.amount || 0;
+  results.push({
+    id: 11,
+    title: '۱۱. تعریف آیتم حقوقی جدید (مزایای درصدی و کسورات ثابت) و محاسبه در فیش',
+    passed: respAmt > 0 && dedAmt === 500000,
+    expectedSummary: 'حق مسئولیت (۱۰٪ حقوق پایه) و کسور صندوق رفاه (۵۰۰,۰۰۰ تومان) محاسبه شود',
+    actualSummary: `حق مسئولیت: ${formatToman(respAmt)} | کسور صندوق رفاه: ${formatToman(dedAmt)} تومان`,
+  });
+
+  // ۱۲. تنظیم اختصاصی برای یک کارمند (بدون تأثیر بر سایر کارکنان) و تفکیک ماه از تمام سال
+  const secondEmployee: Employee = { ...sampleEmployee, id: 'test-emp-other', fullName: 'کارمند دوم' };
+  const overridesTest: EmployeeSalaryItemOverride[] = [
+    {
+      id: 'ov-test-1',
+      employeeId: sampleEmployee.id,
+      itemCode: 'responsibility_allowance',
+      scopeType: 'month',
+      year: law.year,
+      month: 8,
+      isActive: true,
+      ratePercent: 20,
+      updatedAt: '1405/08/01',
+      updatedBy: 'مدیر سیستم',
+    },
+    {
+      id: 'ov-test-2',
+      employeeId: secondEmployee.id,
+      itemCode: 'responsibility_allowance',
+      scopeType: 'year',
+      year: law.year,
+      isActive: false,
+      updatedAt: '1405/08/01',
+      updatedBy: 'مدیر سیستم',
+    },
+  ];
+  const res12Emp1M8 = calculateMonthlyPayroll({
+    employee: sampleEmployee,
+    workshop,
+    contract: fullTimeContract,
+    attendance: makeAtt({ month: 8 }),
+    law,
+    itemConfigs: [...defaultPolicyConfigs, customRespItem],
+    salaryItemOverrides: overridesTest,
+    loans: [],
+  });
+  const res12Emp1M9 = calculateMonthlyPayroll({
+    employee: sampleEmployee,
+    workshop,
+    contract: fullTimeContract,
+    attendance: makeAtt({ month: 9 }),
+    law,
+    itemConfigs: [...defaultPolicyConfigs, customRespItem],
+    salaryItemOverrides: overridesTest,
+    loans: [],
+  });
+  const res12Emp2M8 = calculateMonthlyPayroll({
+    employee: secondEmployee,
+    workshop,
+    contract: fullTimeContract,
+    attendance: makeAtt({ employeeId: secondEmployee.id, month: 8 }),
+    law,
+    itemConfigs: [...defaultPolicyConfigs, customRespItem],
+    salaryItemOverrides: overridesTest,
+    loans: [],
+  });
+  const r1m8 = res12Emp1M8.earnings.find((e) => e.code === 'responsibility_allowance')?.amount || 0;
+  const r1m9 = res12Emp1M9.earnings.find((e) => e.code === 'responsibility_allowance')?.amount || 0;
+  const r2m8 = res12Emp2M8.earnings.find((e) => e.code === 'responsibility_allowance')?.amount || 0;
+  results.push({
+    id: 12,
+    title: '۱۲. تنظیم اختصاصی کارمند و تفکیک ماه مشخص از تمام سال (عدم اثرگذاری روی دیگران)',
+    passed: r1m8 === r1m9 * 2 && r2m8 === 0,
+    expectedSummary: 'کارمند اول در ماه ۸ (۲۰٪) دو برابر ماه ۹ (۱۰٪) و کارمند دوم (غیرفعال تمام سال) برابر ۰ باشد',
+    actualSummary: `کارمند ۱ ماه ۸: ${formatToman(r1m8)} | ماه ۹: ${formatToman(r1m9)} | کارمند ۲: ${formatToman(r2m8)} تومان`,
+  });
+
+  // ۱۳. محاسبه آیتم فرمولی امن (بدون eval) و درصدی از آیتم دیگر
+  const formulaItem: SalaryItemConfig = {
+    id: 'test-formula-item',
+    code: 'special_formula_bonus',
+    title: 'فوق‌العاده ویژه فرمولی',
+    category: 'earning',
+    calcType: 'formula',
+    defaultAmount: 0,
+    formulaExpression: '(base * 0.05) + (days * 50000)',
+    unit: 'تومان',
+    isInsurable: true,
+    isTaxable: true,
+    applyPartTimeCoefficient: false,
+    applyMonthlyWorkCoefficient: false,
+    isActive: true,
+    isEditable: true,
+    isStatutory: false,
+    legalReference: 'فرمول توافقی',
+  };
+  const res13 = calculateMonthlyPayroll({
+    employee: sampleEmployee,
+    workshop,
+    contract: fullTimeContract,
+    attendance: makeAtt({ actualWorkDays: 30 }),
+    law,
+    itemConfigs: [...defaultPolicyConfigs, formulaItem],
+    loans: [],
+  });
+  const formAmt = res13.earnings.find((e) => e.code === 'special_formula_bonus')?.amount || 0;
+  const baseUsed = fullTimeContract.method === 'labor_law' ? law.minMonthlyWage : (fullTimeContract.baseMonthlySalary ?? law.minMonthlyWage);
+  const expectedFormAmt = Math.round(baseUsed * 0.05 + 30 * 50000);
+  results.push({
+    id: 13,
+    title: '۱۳. محاسبه آیتم حقوقی بر اساس فرمول ریاضی امن ((base * 0.05) + (days * 50000))',
+    passed: formAmt === expectedFormAmt,
+    expectedSummary: `مبلغ فرمولی دقیق برابر ${formatToman(expectedFormAmt)} تومان`,
+    actualSummary: `خروجی موتور فرمول: ${formatToman(formAmt)} تومان`,
   });
 
   return results;

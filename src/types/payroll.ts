@@ -10,6 +10,20 @@ export interface Workshop {
   address: string;
   description: string;
   isActive: boolean;
+  isSeedData?: boolean;
+}
+
+export interface FiscalYearRecord {
+  year: number;
+  title: string;
+  startDate: string;
+  endDate: string;
+  /** سال مبنای قوانین و بخشنامه‌های مرتبط (کاملاً قابل تفکیک از سال مالی) */
+  lawReferenceYear: number;
+  isActive: boolean;
+  isDefault: boolean;
+  isClosed?: boolean;
+  createdAt: string;
 }
 
 export type MaritalStatus = 'single' | 'married';
@@ -23,7 +37,7 @@ export type ShiftRotationType =
   | 'night_combo'; // گردش صبح و شب یا عصر و شب (۲۲.۵٪ ماده ۵۶ قانون کار)
 
 export interface ContractItemRule {
-  code: SalaryItemConfig['code'];
+  code: string;
   title: string;
   isActive: boolean;
   customAmount?: number | null; // null/undefined means read from AnnualLaw
@@ -58,6 +72,7 @@ export interface EmploymentContractTemplate {
   description: string;
   createdAt: string;
   updatedAt: string;
+  isSeedData?: boolean;
 }
 
 export interface EmployeeContractAssignment {
@@ -118,6 +133,7 @@ export interface Employee {
   hasPayrollHistory: boolean;
   isActive: boolean;
   description: string;
+  isSeedData?: boolean;
 }
 
 export interface TaxBracket {
@@ -154,27 +170,29 @@ export interface AnnualLaw {
   updatedAt: string;
 }
 
-export type SalaryItemCalcType = 'monthly' | 'daily' | 'hourly' | 'percentage' | 'formula' | 'fixed';
+export type SalaryItemCalcType =
+  | 'monthly'
+  | 'daily'
+  | 'hourly'
+  | 'percentage'
+  | 'percent_of_item'
+  | 'formula'
+  | 'fixed'
+  | 'agreed';
+
+export type SalaryItemCategory = 'earning' | 'deduction';
 
 export interface SalaryItemConfig {
   id: string;
-  code:
-    | 'base_salary'
-    | 'seniority_base'
-    | 'housing'
-    | 'grocery'
-    | 'marriage'
-    | 'children'
-    | 'overtime'
-    | 'friday_work'
-    | 'night_work'
-    | 'shift_work'
-    | 'mission'
-    | 'bonus'
-    | 'custom_benefit';
+  code: string;
   title: string;
+  category?: SalaryItemCategory;
   calcType: SalaryItemCalcType;
   defaultAmount: number;
+  ratePercent?: number;
+  referenceItemCode?: string;
+  unit?: string;
+  formulaExpression?: string;
   isInsurable: boolean;
   isTaxable: boolean;
   /** اعمال ضریب پاره‌وقت (ساعات کار هفتگی ÷ ۴۴) */
@@ -185,8 +203,65 @@ export interface SalaryItemConfig {
   applyWorkCoefficient?: boolean;
   isActive: boolean;
   isEditable: boolean;
+  isStatutory?: boolean;
+  useCustomAmountOverride?: boolean;
   mandatoryWorkCoefficientWarning?: string;
   legalReference: string;
+  description?: string;
+  isSeedData?: boolean;
+}
+
+export type SalaryOverrideScopeType = 'month' | 'year' | 'range';
+
+export interface EmployeeSalaryItemOverride {
+  id: string;
+  employeeId: string;
+  itemCode: string;
+  scopeType: SalaryOverrideScopeType;
+  year: number;
+  month?: number; // 1..12 when scopeType === 'month'
+  fromMonth?: number; // 1..12 when scopeType === 'range'
+  toMonth?: number; // 1..12 when scopeType === 'range'
+  isActive?: boolean;
+  customAmount?: number | null;
+  ratePercent?: number | null;
+  isInsurable?: boolean;
+  isTaxable?: boolean;
+  applyPartTimeCoefficient?: boolean;
+  applyMonthlyWorkCoefficient?: boolean;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface SalarySettingsAuditLog {
+  id: string;
+  timestamp: string;
+  actor: string;
+  targetScopeLabel: string;
+  affectedEmployeeCount: number;
+  timeScopeLabel: string;
+  summary: string;
+}
+
+export interface DemoCleanupOptions {
+  clearWorkshops: boolean;
+  clearEmployees: boolean;
+  clearContracts: boolean;
+  clearAttendance: boolean;
+  clearLoans: boolean;
+  clearSettlements: boolean;
+  clearPayslips: boolean;
+}
+
+export interface DemoCleanupReport {
+  removedWorkshops: number;
+  removedEmployees: number;
+  removedContracts: number;
+  removedAttendance: number;
+  removedLoans: number;
+  removedSettlements: number;
+  removedPayslips: number;
+  preservedDependencies: string[];
 }
 
 export interface AttendanceRecord {
@@ -219,6 +294,7 @@ export interface AttendanceRecord {
   advancePayment: number; // مساعده دریافتی در ماه
   otherDeductions: number; // سایر کسورات
   description: string;
+  isSeedData?: boolean;
 }
 
 export interface EmployeeLoan {
@@ -233,6 +309,7 @@ export interface EmployeeLoan {
   startYear: number;
   startMonth: number;
   isActive: boolean;
+  isSeedData?: boolean;
 }
 
 export interface PayslipLineItem {
@@ -302,6 +379,7 @@ export interface FinalizedPayslipRecord {
   month: number;
   finalizedAt: string;
   snapshot: CalculatedPayrollResult;
+  isSeedData?: boolean;
 }
 
 export interface EndOfServiceSettlement {
@@ -322,4 +400,5 @@ export interface EndOfServiceSettlement {
   finalDeductions: number; // کسورات نهایی و تسویه وام
   netSettlementPayable: number;
   createdAt: string;
+  isSeedData?: boolean;
 }

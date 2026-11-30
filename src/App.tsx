@@ -3,10 +3,9 @@ import {
   Home,
   Users,
   Clock,
-  Wallet,
+  Sliders,
   Scale,
   FileBarChart2,
-  Settings,
   Database,
   Search,
   Calendar,
@@ -15,8 +14,6 @@ import {
   FileText,
   CheckCircle2,
   Printer,
-  BarChart3,
-  CalendarCheck,
   ChevronRight,
   ChevronLeft,
   Sun,
@@ -26,22 +23,32 @@ import {
   X,
   FileSignature,
   BookOpen,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   AnnualLaw,
   AttendanceRecord,
   CalculatedPayrollResult,
+  DemoCleanupOptions,
+  DemoCleanupReport,
   Employee,
   EmployeeContractAssignment,
   EmployeeLoan,
+  EmployeeSalaryItemOverride,
   EmploymentContractTemplate,
   EndOfServiceSettlement,
   FinalizedPayslipRecord,
+  FiscalYearRecord,
   SalaryItemConfig,
+  SalarySettingsAuditLog,
   Workshop,
 } from './types/payroll';
 import {
+  cleanupDemoDataSnapshot,
   getDefaultSnapshot,
+  INITIAL_CONTRACTS,
+  INITIAL_EMPLOYEES,
+  INITIAL_WORKSHOPS,
   loadDatabaseFromIndexedDB,
   migrateDatabaseSnapshot,
   PayrollDatabaseSnapshot,
@@ -59,6 +66,7 @@ import { PayslipA4View } from './components/PayslipA4View';
 import { LawsCenterView } from './components/LawsCenterView';
 import { WorkshopsAndPersonnelView } from './components/WorkshopsAndPersonnelView';
 import { AttendanceAndItemsView } from './components/AttendanceAndItemsView';
+import { SalaryItemsSettingsView } from './components/SalaryItemsSettingsView';
 import { SeveranceAndSettlementView } from './components/SeveranceAndSettlementView';
 import { ReportsAndTestsView } from './components/ReportsAndTestsView';
 import { ContractsView } from './components/ContractsView';
@@ -74,13 +82,29 @@ type NavTabId =
   | 'severance'
   | 'payslip'
   | 'reports'
+  | 'tests'
   | 'guide_education'
   | 'backup';
+
+const EMPTY_WORKSHOP_FALLBACK: Workshop = {
+  id: 'ws-empty-placeholder',
+  name: 'کارگاه ثبت‌نشده',
+  departmentSubtitle: 'مدیریت منابع انسانی و امور کارکنان',
+  employerName: '—',
+  nationalId: '',
+  socialSecurityCode: '',
+  economicCode: '',
+  phone: '',
+  address: '',
+  description: '',
+  isActive: true,
+};
 
 export default function App() {
   const [db, setDb] = useState<PayrollDatabaseSnapshot>(() => getDefaultSnapshot());
   const [isLoaded, setIsLoaded] = useState(false);
-  const [activeTab, setActiveTab] = useState<NavTabId>('dashboard');
+  // صفحه شروع برنامه مستقیماً بخش «پرسنل و کارگاه» است (حذف داشبورد از منوی دسکتاپ)
+  const [activeTab, setActiveTab] = useState<NavTabId>('personnel');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
@@ -88,13 +112,25 @@ export default function App() {
   const [selectedWorkshopId, setSelectedWorkshopId] = useState('ws-parsian-1');
   const [selectedYear, setSelectedYear] = useState(1404);
   const [selectedMonth, setSelectedMonth] = useState(8); // آبان ۱۴۰۴
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState('emp-1023'); // علی محمدی
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState('emp-1023');
   const [globalSearch, setGlobalSearch] = useState('');
 
   // بارگذاری اولیه از پایگاه داده IndexedDB
   useEffect(() => {
     loadDatabaseFromIndexedDB().then((loaded) => {
       setDb(loaded);
+      const defaultFy = loaded.fiscalYears.find((fy) => fy.isDefault && fy.isActive);
+      if (defaultFy) {
+        setSelectedYear(defaultFy.year);
+      }
+      if (loaded.workshops.length > 0) {
+        setSelectedWorkshopId(loaded.workshops[0].id);
+      }
+      if (loaded.employees.length > 0) {
+        setSelectedEmployeeId(loaded.employees[0].id);
+      } else {
+        setSelectedEmployeeId('');
+      }
       setIsLoaded(true);
     });
   }, []);
@@ -115,18 +151,46 @@ export default function App() {
     }
   }, [darkMode]);
 
+  const sortedFiscalYears = useMemo(
+    () => [...db.fiscalYears].sort((a, b) => a.year - b.year),
+    [db.fiscalYears]
+  );
+
+  const activeFiscalYear: FiscalYearRecord | undefined = useMemo(() => {
+    return (
+      db.fiscalYears.find((fy) => fy.year === selectedYear) ||
+      db.fiscalYears.find((fy) => fy.isDefault) ||
+      db.fiscalYears[0]
+    );
+  }, [db.fiscalYears, selectedYear]);
+
   const currentWorkshop: Workshop = useMemo(() => {
     return (
       db.workshops.find((w) => w.id === selectedWorkshopId) ||
-      db.workshops[0]
+      db.workshops[0] ||
+      EMPTY_WORKSHOP_FALLBACK
     );
   }, [db.workshops, selectedWorkshopId]);
 
+  // تفکیک کامل سال مالی و سال مبنای قوانین
   const currentLaw: AnnualLaw = useMemo(() => {
-    return db.annualLaws[selectedYear] || db.annualLaws[1404];
-  }, [db.annualLaws, selectedYear]);
+    const lawRefYear = activeFiscalYear?.lawReferenceYear ?? selectedYear;
+    return (
+      db.annualLaws[lawRefYear] ||
+      db.annualLaws[selectedYear] ||
+      db.annualLaws[1404]
+    );
+  }, [db.annualLaws, activeFiscalYear, selectedYear]);
 
-  // محاسبه حقوق تمام پرسنل با موتور محاسباتی مرکزی (اتصال کامل: کارگاه ← قرارداد ← کارمند ← کارکرد ← فیش)
+  const availableLawYears = useMemo(
+    () =>
+      Object.keys(db.annualLaws)
+        .map(Number)
+        .sort((a, b) => a - b),
+    [db.annualLaws]
+  );
+
+  // محاسبه حقوق تمام پرسنل با موتور محاسباتی مرکزی (شامل آیتم‌های سفارشی و تنظیمات فردی/دوره‌ای)
   const allPayrolls = useMemo(() => {
     return db.employees.map((emp) => {
       const finalizedId = `${emp.id}-${selectedYear}-${selectedMonth}`;
@@ -191,6 +255,7 @@ export default function App() {
         attendance: fallbackAtt,
         law: currentLaw,
         itemConfigs: db.salaryItemConfigs,
+        salaryItemOverrides: db.salaryItemOverrides,
         loans: db.loans,
         finalizedRecord,
       });
@@ -201,6 +266,7 @@ export default function App() {
     db.attendanceRecords,
     db.workshops,
     db.salaryItemConfigs,
+    db.salaryItemOverrides,
     db.loans,
     db.finalizedPayslips,
     selectedYear,
@@ -209,23 +275,29 @@ export default function App() {
     currentWorkshop,
   ]);
 
-  const currentPayroll = useMemo(() => {
+  const currentPayroll: CalculatedPayrollResult | undefined = useMemo(() => {
     return (
       allPayrolls.find((p) => p.employee.id === selectedEmployeeId) ||
       allPayrolls[0]
     );
   }, [allPayrolls, selectedEmployeeId]);
 
+  // تست‌های خودکار حتی پس از پاک‌سازی داده‌های نمونه نیز با مرجع استاندارد بدون خطا اجرا می‌شوند
   const testResults = useMemo(() => {
-    const ali = db.employees.find((e) => e.id === 'emp-1023') || db.employees[0];
+    const sampleEmp =
+      db.employees.find((e) => e.id === 'emp-1023') ||
+      db.employees[0] ||
+      INITIAL_EMPLOYEES[0];
+    const sampleWs = db.workshops[0] || INITIAL_WORKSHOPS[0];
+    const sampleContracts = db.contracts.length > 0 ? db.contracts : INITIAL_CONTRACTS;
     return runAllTwentyTestScenarios(
       currentLaw,
-      currentWorkshop,
+      sampleWs,
       db.salaryItemConfigs,
-      ali,
-      db.contracts
+      sampleEmp,
+      sampleContracts
     );
-  }, [currentLaw, currentWorkshop, db.salaryItemConfigs, db.employees, db.contracts]);
+  }, [currentLaw, db.workshops, db.salaryItemConfigs, db.employees, db.contracts]);
 
   // هندلرهای به‌روزرسانی پایگاه داده
   const handleSaveLaw = (year: number, updatedLaw: AnnualLaw) => {
@@ -238,11 +310,95 @@ export default function App() {
     }));
   };
 
+  // مدیریت سال‌های مالی
+  const handleSaveFiscalYear = (fy: FiscalYearRecord) => {
+    setDb((prev) => {
+      const exists = prev.fiscalYears.some((item) => item.year === fy.year);
+      let nextFiscalYears = exists
+        ? prev.fiscalYears.map((item) => (item.year === fy.year ? fy : item))
+        : [...prev.fiscalYears, fy];
+
+      if (fy.isDefault) {
+        nextFiscalYears = nextFiscalYears.map((item) => ({
+          ...item,
+          isDefault: item.year === fy.year,
+        }));
+      }
+
+      // اگر سال مبنای قوانین جدید انتخاب شده و هنوز در annualLaws نیست، نسخه مستقل بدون تغییر سال‌های قبلی بساز
+      const nextAnnualLaws = { ...prev.annualLaws };
+      if (!nextAnnualLaws[fy.lawReferenceYear]) {
+        const prevLawYears = Object.keys(nextAnnualLaws)
+          .map(Number)
+          .sort((a, b) => a - b);
+        const templateYear = prevLawYears[prevLawYears.length - 1] || 1404;
+        const template = nextAnnualLaws[templateYear];
+        if (template) {
+          nextAnnualLaws[fy.lawReferenceYear] = {
+            ...template,
+            year: fy.lawReferenceYear,
+            circularNumber: `نسخه قوانین سال ${toPersianDigits(fy.lawReferenceYear)} (ایجادشده از الگوی سال ${toPersianDigits(templateYear)})`,
+            effectiveDate: `${fy.lawReferenceYear}/01/01`,
+            updatedAt: `${fy.lawReferenceYear}/01/01`,
+          };
+        }
+      }
+
+      return {
+        ...prev,
+        fiscalYears: nextFiscalYears.sort((a, b) => a.year - b.year),
+        annualLaws: nextAnnualLaws,
+      };
+    });
+  };
+
+  const handleSetDefaultFiscalYear = (year: number) => {
+    setDb((prev) => ({
+      ...prev,
+      fiscalYears: prev.fiscalYears.map((fy) => ({
+        ...fy,
+        isDefault: fy.year === year,
+        isActive: fy.year === year ? true : fy.isActive,
+      })),
+    }));
+    setSelectedYear(year);
+  };
+
+  const handleToggleFiscalYearActive = (year: number) => {
+    setDb((prev) => ({
+      ...prev,
+      fiscalYears: prev.fiscalYears.map((fy) =>
+        fy.year === year && !fy.isDefault ? { ...fy, isActive: !fy.isActive } : fy
+      ),
+    }));
+  };
+
+  // پاک‌سازی هدفمند داده‌های نمونه (isSeedData === true) با حفظ کامل داده‌های واقعی کاربر
+  const handleCleanupDemoData = (options: DemoCleanupOptions): DemoCleanupReport => {
+    const { nextSnapshot, report } = cleanupDemoDataSnapshot(db, options);
+    setDb(nextSnapshot);
+    if (nextSnapshot.workshops.length > 0) {
+      if (!nextSnapshot.workshops.some((w) => w.id === selectedWorkshopId)) {
+        setSelectedWorkshopId(nextSnapshot.workshops[0].id);
+      }
+    } else {
+      setSelectedWorkshopId('');
+    }
+    if (nextSnapshot.employees.length > 0) {
+      if (!nextSnapshot.employees.some((e) => e.id === selectedEmployeeId)) {
+        setSelectedEmployeeId(nextSnapshot.employees[0].id);
+      }
+    } else {
+      setSelectedEmployeeId('');
+    }
+    return report;
+  };
+
   // کارگاه‌ها
   const handleAddWorkshop = (ws: Workshop) => {
     setDb((prev) => ({
       ...prev,
-      workshops: [...prev.workshops, ws],
+      workshops: [...prev.workshops, { ...ws, isSeedData: false }],
     }));
     setSelectedWorkshopId(ws.id);
   };
@@ -250,7 +406,9 @@ export default function App() {
   const handleUpdateWorkshop = (updatedWs: Workshop) => {
     setDb((prev) => ({
       ...prev,
-      workshops: prev.workshops.map((w) => (w.id === updatedWs.id ? updatedWs : w)),
+      workshops: prev.workshops.map((w) =>
+        w.id === updatedWs.id ? { ...updatedWs, isSeedData: false } : w
+      ),
     }));
   };
 
@@ -285,11 +443,12 @@ export default function App() {
   const handleSaveContract = (contract: EmploymentContractTemplate) => {
     setDb((prev) => {
       const exists = prev.contracts.some((c) => c.id === contract.id);
+      const tagged = { ...contract, isSeedData: false };
       return {
         ...prev,
         contracts: exists
-          ? prev.contracts.map((c) => (c.id === contract.id ? contract : c))
-          : [contract, ...prev.contracts],
+          ? prev.contracts.map((c) => (c.id === contract.id ? tagged : c))
+          : [tagged, ...prev.contracts],
       };
     });
   };
@@ -320,11 +479,12 @@ export default function App() {
 
   // پرسنل و تاریخچه قراردادها
   const handleSaveEmployee = (emp: Employee) => {
+    const tagged = { ...emp, isSeedData: false };
     setDb((prev) => {
       const exists = prev.employees.some((e) => e.id === emp.id);
       const nextEmployees = exists
-        ? prev.employees.map((e) => (e.id === emp.id ? emp : e))
-        : [...prev.employees, emp];
+        ? prev.employees.map((e) => (e.id === emp.id ? tagged : e))
+        : [...prev.employees, tagged];
       return {
         ...prev,
         employees: nextEmployees,
@@ -348,7 +508,10 @@ export default function App() {
         ...prev,
         employees: prev.employees.map((emp) => {
           if (emp.id !== empId) return emp;
-          const ws = prev.workshops.find((w) => w.id === emp.workshopId) || prev.workshops[0];
+          const ws =
+            prev.workshops.find((w) => w.id === emp.workshopId) ||
+            prev.workshops[0] ||
+            EMPTY_WORKSHOP_FALLBACK;
           const updatedOldHistory: EmployeeContractAssignment[] = (emp.contractHistory || []).map(
             (h) => (h.status === 'active' ? { ...h, status: 'replaced' as const } : h)
           );
@@ -406,10 +569,11 @@ export default function App() {
           a.month === att.month
       );
       const nextList = [...prev.attendanceRecords];
+      const tagged = { ...att, isSeedData: false };
       if (idx >= 0) {
-        nextList[idx] = att;
+        nextList[idx] = tagged;
       } else {
-        nextList.push(att);
+        nextList.push(tagged);
       }
       const nextEmployees = prev.employees.map((e) =>
         e.id === att.employeeId ? { ...e, hasPayrollHistory: true } : e
@@ -422,10 +586,62 @@ export default function App() {
     });
   };
 
-  const handleUpdateSalaryItemConfigs = (configs: SalaryItemConfig[]) => {
+  // هندلرهای ماژول پیشرفته تنظیمات حقوق و مزایا (بخش ۴)
+  const handleSaveSalaryItemConfig = (
+    item: SalaryItemConfig,
+    auditLog: SalarySettingsAuditLog
+  ) => {
+    setDb((prev) => {
+      const exists = prev.salaryItemConfigs.some((c) => c.id === item.id);
+      const nextConfigs = exists
+        ? prev.salaryItemConfigs.map((c) => (c.id === item.id ? item : c))
+        : [...prev.salaryItemConfigs, item];
+      return {
+        ...prev,
+        salaryItemConfigs: nextConfigs,
+        salarySettingsAuditLogs: [auditLog, ...prev.salarySettingsAuditLogs].slice(0, 150),
+      };
+    });
+  };
+
+  const handleDeleteCustomSalaryItem = (
+    itemId: string,
+    auditLog: SalarySettingsAuditLog
+  ) => {
+    setDb((prev) => {
+      const target = prev.salaryItemConfigs.find((c) => c.id === itemId);
+      return {
+        ...prev,
+        salaryItemConfigs: prev.salaryItemConfigs.filter((c) => c.id !== itemId),
+        salaryItemOverrides: target
+          ? prev.salaryItemOverrides.filter((ov) => ov.itemCode !== target.code)
+          : prev.salaryItemOverrides,
+        salarySettingsAuditLogs: [auditLog, ...prev.salarySettingsAuditLogs].slice(0, 150),
+      };
+    });
+  };
+
+  const handleUpdateGlobalSalaryItemConfigs = (
+    configs: SalaryItemConfig[],
+    auditLog?: SalarySettingsAuditLog
+  ) => {
     setDb((prev) => ({
       ...prev,
       salaryItemConfigs: configs,
+      salarySettingsAuditLogs: auditLog
+        ? [auditLog, ...prev.salarySettingsAuditLogs].slice(0, 150)
+        : prev.salarySettingsAuditLogs,
+    }));
+  };
+
+  const handleApplyEmployeeOverrides = (
+    nextOverrides: EmployeeSalaryItemOverride[],
+    auditLog: SalarySettingsAuditLog
+  ) => {
+    setDb((prev) => ({
+      ...prev,
+      salaryItemOverrides: nextOverrides,
+      salarySettingsAuditLogs: [auditLog, ...prev.salarySettingsAuditLogs].slice(0, 150),
     }));
   };
 
@@ -448,6 +664,7 @@ export default function App() {
       month: payroll.attendance.month,
       finalizedAt: nowIso,
       snapshot: frozenSnapshot,
+      isSeedData: false,
     };
 
     setDb((prev) => {
@@ -466,46 +683,42 @@ export default function App() {
   const handleAddSettlement = (s: EndOfServiceSettlement) => {
     setDb((prev) => ({
       ...prev,
-      settlements: [s, ...prev.settlements],
+      settlements: [{ ...s, isSeedData: false }, ...prev.settlements],
     }));
   };
 
   const handleAddLoan = (loan: EmployeeLoan) => {
     setDb((prev) => ({
       ...prev,
-      loans: [loan, ...prev.loans],
+      loans: [{ ...loan, isSeedData: false }, ...prev.loans],
     }));
   };
 
-  // محاسبه آمار داشبورد
-  const extraEmployeesAdded = Math.max(0, db.employees.length - 7);
-  const displayTotalPersonnel = 50 + extraEmployeesAdded;
-  const inactiveCount = db.employees.filter((e) => !e.isActive).length;
-  const displayActivePersonnel = displayTotalPersonnel - Math.max(2, inactiveCount);
-  const sampleSumGross = allPayrolls
+  // آمار واقعی برای نمای موبایل (در صورت باز شدن تب خانه در موبایل)
+  const displayTotalPersonnel = db.employees.length;
+  const displayActivePersonnel = db.employees.filter((e) => e.isActive).length;
+  const displayMonthlyPayrollToman = allPayrolls
     .filter((p) => p.employee.isActive)
     .reduce((s, p) => s + p.grossSalary, 0);
-  const displayMonthlyPayrollToman =
-    sampleSumGross > 0 ? Math.max(598000000, sampleSumGross + 345000000) : 598000000;
-  const displayIssuedPayslipsCount =
-    125 + extraEmployeesAdded + db.finalizedPayslips.length;
+  const displayIssuedPayslipsCount = db.finalizedPayslips.length;
 
+  // ۱۱ گزینه منوی سایدبار نسخه ویندوز / دسکتاپ دقیقاً مطابق ترتیب و عناوین اصلاحیه (بدون داشبورد و بدون A4)
   const navItems: Array<{
     id: NavTabId;
     label: string;
     icon: React.FC<{ className?: string }>;
   }> = [
-    { id: 'dashboard', label: 'داشبورد', icon: Home },
     { id: 'personnel', label: 'پرسنل و کارگاه', icon: Users },
     { id: 'contracts', label: 'مدیریت قراردادها', icon: FileSignature },
     { id: 'attendance', label: 'کارکرد ماهانه', icon: Clock },
-    { id: 'salary_items', label: 'حقوق و مزایا', icon: Wallet },
+    { id: 'salary_items', label: 'تنظیمات حقوق و مزایا', icon: Sliders },
     { id: 'laws_insurance_tax', label: 'بیمه، مالیات و قوانین', icon: Scale },
     { id: 'severance', label: 'سنوات و تسویه‌حساب', icon: Award },
-    { id: 'payslip', label: 'صدور فیش حقوقی (A4)', icon: Printer },
-    { id: 'reports', label: 'گزارش‌ها و تست‌ها', icon: FileBarChart2 },
+    { id: 'payslip', label: 'فیش حقوقی', icon: Printer },
+    { id: 'reports', label: 'گزارش‌ها و آمار', icon: FileBarChart2 },
+    { id: 'tests', label: 'تست‌ها و کنترل محاسبات', icon: ShieldCheck },
     { id: 'guide_education', label: 'راهنما و آموزش', icon: BookOpen },
-    { id: 'backup', label: 'پشتیبان‌گیری', icon: Database },
+    { id: 'backup', label: 'پشتیبانی', icon: Database },
   ];
 
   return (
@@ -513,7 +726,7 @@ export default function App() {
       className="min-h-screen flex bg-[#F4F7FB] dark:bg-slate-950 text-slate-900 dark:text-slate-100"
       dir="rtl"
     >
-      {/* سایدبار اصلی سمت راست */}
+      {/* سایدبار اصلی سمت راست (نسخه دسکتاپ و ویندوز) */}
       <aside
         className={`hidden md:flex flex-col bg-[#0E233E] text-white transition-all duration-200 shrink-0 no-print ${
           sidebarCollapsed ? 'w-20' : 'w-64'
@@ -556,6 +769,7 @@ export default function App() {
               <button
                 key={item.id}
                 onClick={() => setActiveTab(item.id)}
+                title={sidebarCollapsed ? item.label : undefined}
                 className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                   isActive
                     ? 'bg-[#2574F5] text-white shadow-md shadow-blue-600/25'
@@ -574,7 +788,7 @@ export default function App() {
         {!sidebarCollapsed && (
           <div className="p-4 border-t border-white/10 text-[11px] text-slate-400 space-y-1">
             <div className="font-bold text-slate-200">سامانه جامع حقوق و دستمزد</div>
-            <div>نسخه تجاری v1.1.0</div>
+            <div>نسخه تجاری v1.2.0</div>
           </div>
         )}
       </aside>
@@ -639,19 +853,29 @@ export default function App() {
               </div>
               <div className="leading-tight">
                 <div className="text-xs font-extrabold text-slate-900 dark:text-white">
-                  شنبه ۲۴ {getMonthName(selectedMonth)} {toPersianDigits(selectedYear)}
+                  {getMonthName(selectedMonth)} {toPersianDigits(selectedYear)}
                 </div>
-                <div className="text-[11px] text-slate-500 flex items-center gap-1">
+                <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
                   <span>سال مالی:</span>
                   <select
                     value={selectedYear}
                     onChange={(e) => setSelectedYear(Number(e.target.value))}
                     className="font-bold text-blue-700 dark:text-blue-400 bg-transparent focus:outline-none cursor-pointer"
                   >
-                    <option value={1403}>۱۴۰۳</option>
-                    <option value={1404}>۱۴۰۴</option>
-                    <option value={1405}>۱۴۰۵</option>
+                    {sortedFiscalYears
+                      .filter((fy) => fy.isActive || fy.year === selectedYear)
+                      .map((fy) => (
+                        <option key={fy.year} value={fy.year}>
+                          {toPersianDigits(fy.year)}
+                          {fy.isDefault ? ' (پیش‌فرض)' : ''}
+                        </option>
+                      ))}
                   </select>
+                  {activeFiscalYear && activeFiscalYear.lawReferenceYear !== selectedYear && (
+                    <span className="text-[10px] text-slate-400">
+                      (مبنای قوانین: {toPersianDigits(activeFiscalYear.lawReferenceYear)})
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
@@ -666,7 +890,7 @@ export default function App() {
                 value={globalSearch}
                 onChange={(e) => {
                   setGlobalSearch(e.target.value);
-                  if (e.target.value.trim() && activeTab === 'dashboard') {
+                  if (e.target.value.trim() && activeTab !== 'personnel') {
                     setActiveTab('personnel');
                   }
                 }}
@@ -701,9 +925,9 @@ export default function App() {
 
         {/* محتوای صفحه بر اساس تب فعال */}
         <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto space-y-6">
+          {/* نمای خلاصه موبایل (در صورت انتخاب دکمه «خانه» در نوار پایین موبایل) */}
           {activeTab === 'dashboard' && (
-            <>
-              {/* ردیف اول داشبورد: ۴ کارت آماری */}
+            <div className="space-y-6">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div
                   onClick={() => setActiveTab('personnel')}
@@ -719,7 +943,6 @@ export default function App() {
                     <div className="text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums mt-0.5">
                       {toPersianDigits(displayTotalPersonnel)} نفر
                     </div>
-                    <div className="text-[11px] font-bold text-blue-600 mt-1">← ۰٪</div>
                   </div>
                 </div>
 
@@ -737,7 +960,6 @@ export default function App() {
                     <div className="text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums mt-0.5">
                       {toPersianDigits(displayActivePersonnel)} نفر
                     </div>
-                    <div className="text-[11px] font-bold text-emerald-600 mt-1">↑ ۲٪</div>
                   </div>
                 </div>
 
@@ -750,15 +972,10 @@ export default function App() {
                   </div>
                   <div className="text-left">
                     <div className="text-xs font-bold text-slate-600 dark:text-slate-400">
-                      حقوق ماه جاری
+                      جمع ناخالص ماه جاری
                     </div>
-                    <div className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums mt-0.5">
+                    <div className="text-xl font-extrabold text-slate-900 dark:text-white tabular-nums mt-0.5">
                       {formatToman(displayMonthlyPayrollToman)}
-                    </div>
-                    <div className="text-[11px] font-bold text-emerald-600 mt-1 flex items-center justify-end gap-1">
-                      <span>تومان</span>
-                      <span>·</span>
-                      <span>↑ ۸٪</span>
                     </div>
                   </div>
                 </div>
@@ -772,333 +989,45 @@ export default function App() {
                   </div>
                   <div className="text-left">
                     <div className="text-xs font-bold text-slate-600 dark:text-slate-400">
-                      فیش‌های صادر شده
+                      فیش‌های قطعی‌شده
                     </div>
                     <div className="text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums mt-0.5">
                       {toPersianDigits(displayIssuedPayslipsCount)} فقره
                     </div>
-                    <div className="text-[11px] font-bold text-emerald-600 mt-1">↑ ۱۲٪</div>
                   </div>
                 </div>
               </div>
 
-              {/* ردیف دوم داشبورد */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-                <div className="lg:col-span-3 flex flex-col gap-4">
-                  <div className="bg-[#E6F8F0] dark:bg-emerald-950/30 rounded-2xl p-5 border border-emerald-200 dark:border-emerald-900 flex-1 flex flex-col justify-between">
-                    <div className="flex items-start gap-3">
-                      <div className="w-9 h-9 rounded-full bg-[#16A34A] text-white flex items-center justify-center shrink-0">
-                        <CheckCircle2 className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                          همه چیز به‌روز است!
-                        </h3>
-                        <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">
-                          آخرین به‌روزرسانی قوانین: {toPersianDigits(currentLaw.updatedAt)}
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => setActiveTab('laws_insurance_tax')}
-                      className="mt-4 w-full py-2.5 px-4 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
-                    >
-                      بررسی و به‌روزرسانی قوانین
-                    </button>
+              <div className="bg-[#E6F8F0] dark:bg-emerald-950/30 rounded-2xl p-5 border border-emerald-200 dark:border-emerald-900 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-9 h-9 rounded-full bg-[#16A34A] text-white flex items-center justify-center shrink-0">
+                    <CheckCircle2 className="w-5 h-5" />
                   </div>
-
-                  <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-200 dark:border-slate-800">
-                    <div className="text-xs font-extrabold text-slate-800 dark:text-slate-200 mb-3">
-                      میانبرها
+                  <div>
+                    <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+                      قوانین سال {toPersianDigits(currentLaw.year)} فعال است
                     </div>
-                    <div className="grid grid-cols-3 gap-2.5">
-                      <button
-                        onClick={() => setActiveTab('contracts')}
-                        className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 flex flex-col items-center gap-1.5 transition-colors cursor-pointer"
-                      >
-                        <FileSignature className="w-5 h-5 text-blue-600" />
-                        <span className="text-[11px] font-bold">قراردادها</span>
-                      </button>
-                      <button
-                        onClick={() => setActiveTab('payslip')}
-                        className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 flex flex-col items-center gap-1.5 transition-colors cursor-pointer"
-                      >
-                        <Printer className="w-5 h-5 text-blue-600" />
-                        <span className="text-[11px] font-bold">صدور فیش</span>
-                      </button>
-                      <button
-                        onClick={() => setActiveTab('guide_education')}
-                        className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 hover:bg-blue-50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 flex flex-col items-center gap-1.5 transition-colors cursor-pointer"
-                      >
-                        <BookOpen className="w-5 h-5 text-blue-600" />
-                        <span className="text-[11px] font-bold">آموزش</span>
-                      </button>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                      آخرین به‌روزرسانی: {toPersianDigits(currentLaw.updatedAt)}
                     </div>
                   </div>
                 </div>
-
-                {/* نمودار روند پرداخت حقوق در ۶ ماه اخیر */}
-                <div className="lg:col-span-5 bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
-                  <div className="flex items-center justify-between mb-2">
-                    <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                      روند پرداخت حقوق در ۶ ماه اخیر
-                    </h3>
-                    <span className="text-[11px] text-slate-500">ارقام به میلیون تومان</span>
-                  </div>
-
-                  <div className="w-full h-48">
-                    <svg viewBox="0 0 500 200" className="w-full h-full overflow-visible">
-                      <defs>
-                        <linearGradient id="areaBlueGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#2574F5" stopOpacity="0.28" />
-                          <stop offset="100%" stopColor="#2574F5" stopOpacity="0.0" />
-                        </linearGradient>
-                      </defs>
-                      <line x1="45" y1="25" x2="475" y2="25" stroke="#E2E8F0" strokeWidth="1" />
-                      <line x1="45" y1="70" x2="475" y2="70" stroke="#E2E8F0" strokeWidth="1" />
-                      <line x1="45" y1="115" x2="475" y2="115" stroke="#E2E8F0" strokeWidth="1" />
-                      <line x1="45" y1="160" x2="475" y2="160" stroke="#CBD5E1" strokeWidth="1.5" />
-
-                      <text x="35" y="29" fontSize="11" fill="#64748B" textAnchor="end">۶۰۰M</text>
-                      <text x="35" y="74" fontSize="11" fill="#64748B" textAnchor="end">۴۰۰M</text>
-                      <text x="35" y="119" fontSize="11" fill="#64748B" textAnchor="end">۲۰۰M</text>
-                      <text x="35" y="164" fontSize="11" fill="#64748B" textAnchor="end">۰</text>
-
-                      <path
-                        d="M 65,105 L 145,82 L 225,70 L 305,54 L 385,40 L 465,26 L 465,160 L 65,160 Z"
-                        fill="url(#areaBlueGrad)"
-                      />
-                      <path
-                        d="M 65,105 L 145,82 L 225,70 L 305,54 L 385,40 L 465,26"
-                        fill="none"
-                        stroke="#1D68E5"
-                        strokeWidth="3"
-                        strokeLinecap="round"
-                      />
-
-                      {[
-                        { x: 65, y: 105, label: 'آبان' },
-                        { x: 145, y: 82, label: 'مهر' },
-                        { x: 225, y: 70, label: 'شهریور' },
-                        { x: 305, y: 54, label: 'مرداد' },
-                        { x: 385, y: 40, label: 'تیر' },
-                        { x: 465, y: 26, label: 'خرداد' },
-                      ].map((pt, idx) => (
-                        <g key={idx}>
-                          <circle cx={pt.x} cy={pt.y} r="5" fill="#1D68E5" stroke="#FFFFFF" strokeWidth="2" />
-                          <text x={pt.x} y="182" fontSize="11" fill="#475569" textAnchor="middle">
-                            {pt.label}
-                          </text>
-                        </g>
-                      ))}
-                    </svg>
-                  </div>
-                </div>
-
-                {/* نمودار حلقه‌ای خلاصه هزینه‌ها */}
-                <div className="lg:col-span-4 bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200 dark:border-slate-800 flex flex-col justify-between">
-                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                    خلاصه هزینه‌ها
-                  </h3>
-
-                  <div className="flex items-center justify-between gap-4 my-auto py-2">
-                    <div className="space-y-3 text-xs">
-                      <div className="flex items-center justify-between gap-4">
-                        <div className="flex items-center gap-2">
-                          <span className="w-2.5 h-2.5 rounded-full bg-[#2563EB] inline-block" />
-                          <span className="font-semibold text-slate-700 dark:text-slate-300">حقوق و مزایا</span>
-                        </div>
-                        <span className="font-extrabold tabular-nums">۶۲٪</span>
-                      </div>
-                      <div className="flex items-center justify-between gap-4">
-                        <div className="flex items-center gap-2">
-                          <span className="w-2.5 h-2.5 rounded-full bg-[#0EA5E9] inline-block" />
-                          <span className="font-semibold text-slate-700 dark:text-slate-300">بیمه کارفرما</span>
-                        </div>
-                        <span className="font-extrabold tabular-nums">۱۸٪</span>
-                      </div>
-                      <div className="flex items-center justify-between gap-4">
-                        <div className="flex items-center gap-2">
-                          <span className="w-2.5 h-2.5 rounded-full bg-[#F59E0B] inline-block" />
-                          <span className="font-semibold text-slate-700 dark:text-slate-300">مالیات</span>
-                        </div>
-                        <span className="font-extrabold tabular-nums">۸٪</span>
-                      </div>
-                      <div className="flex items-center justify-between gap-4">
-                        <div className="flex items-center gap-2">
-                          <span className="w-2.5 h-2.5 rounded-full bg-[#10B981] inline-block" />
-                          <span className="font-semibold text-slate-700 dark:text-slate-300">سایر کسورات</span>
-                        </div>
-                        <span className="font-extrabold tabular-nums">۱۲٪</span>
-                      </div>
-                    </div>
-
-                    <div className="relative w-36 h-36 shrink-0 flex items-center justify-center">
-                      <svg viewBox="0 0 120 120" className="w-full h-full -rotate-90">
-                        <circle cx="60" cy="60" r="46" fill="none" stroke="#E2E8F0" strokeWidth="14" />
-                        <circle cx="60" cy="60" r="46" fill="none" stroke="#2563EB" strokeWidth="14" strokeDasharray="179 289" strokeDashoffset="0" />
-                        <circle cx="60" cy="60" r="46" fill="none" stroke="#0EA5E9" strokeWidth="14" strokeDasharray="52 289" strokeDashoffset="-179" />
-                        <circle cx="60" cy="60" r="46" fill="none" stroke="#10B981" strokeWidth="14" strokeDasharray="35 289" strokeDashoffset="-231" />
-                        <circle cx="60" cy="60" r="46" fill="none" stroke="#F59E0B" strokeWidth="14" strokeDasharray="23 289" strokeDashoffset="-266" />
-                      </svg>
-                      <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                        <span className="text-xl font-extrabold text-slate-900 dark:text-white tabular-nums">
-                          {toPersianDigits(Math.round(displayMonthlyPayrollToman / 1000000))}
-                        </span>
-                        <span className="text-[10px] font-bold text-slate-500">میلیون تومان</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                <button
+                  onClick={() => setActiveTab('personnel')}
+                  className="px-4 py-2 rounded-xl bg-[#163B6D] text-white text-xs font-bold cursor-pointer"
+                >
+                  ورود به پرسنل و کارگاه
+                </button>
               </div>
 
-              {/* ردیف سوم داشبورد: فیش حقوقی A4 + پیش‌نمایش موبایل */}
-              <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-                <div className="xl:col-span-9">
-                  <PayslipA4View
-                    payroll={currentPayroll}
-                    allPayrolls={allPayrolls}
-                    selectedEmployeeId={selectedEmployeeId}
-                    onSelectEmployee={(id) => setSelectedEmployeeId(id)}
-                    onFinalizePayslip={handleFinalizePayslip}
-                  />
-                </div>
-
-                <div className="xl:col-span-3 flex justify-center">
-                  <div className="w-[300px] rounded-[36px] border-[8px] border-slate-900 bg-[#F4F7FB] text-slate-900 shadow-xl overflow-hidden flex flex-col">
-                    <div className="bg-[#1554AD] text-white px-5 pt-2 pb-3">
-                      <div className="flex items-center justify-between text-[10px] opacity-90 mb-2" dir="ltr">
-                        <span className="font-bold">9:41</span>
-                        <span>5G 100%</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <button
-                          onClick={() => setActiveTab('personnel')}
-                          className="p-1 rounded hover:bg-white/10 cursor-pointer"
-                        >
-                          <Menu className="w-4 h-4" />
-                        </button>
-                        <div className="flex items-center gap-1.5 font-extrabold text-sm">
-                          <span>حقوق و دستمزد</span>
-                          <Scale className="w-4 h-4 text-sky-200" />
-                        </div>
-                        <div className="w-4" />
-                      </div>
-                    </div>
-
-                    <div className="p-3.5 space-y-3 flex-1">
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <div
-                          onClick={() => setActiveTab('personnel')}
-                          className="bg-white rounded-xl p-2.5 border border-slate-200 flex items-center justify-between cursor-pointer"
-                        >
-                          <div className="w-8 h-8 rounded-lg bg-blue-100 text-blue-600 flex items-center justify-center">
-                            <Users className="w-4 h-4" />
-                          </div>
-                          <div className="text-left">
-                            <div className="text-sm font-extrabold tabular-nums">
-                              {toPersianDigits(displayActivePersonnel)}
-                            </div>
-                            <div className="text-[10px] text-slate-500">پرسنل فعال</div>
-                          </div>
-                        </div>
-
-                        <div
-                          onClick={() => setActiveTab('reports')}
-                          className="bg-white rounded-xl p-2.5 border border-slate-200 flex items-center justify-between cursor-pointer"
-                        >
-                          <div className="w-8 h-8 rounded-lg bg-amber-100 text-amber-600 flex items-center justify-center">
-                            <DollarSign className="w-4 h-4" />
-                          </div>
-                          <div className="text-left">
-                            <div className="text-sm font-extrabold tabular-nums">
-                              {toPersianDigits(Math.round(displayMonthlyPayrollToman / 1000000))} م
-                            </div>
-                            <div className="text-[10px] text-slate-500">حقوق ماه جاری</div>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="bg-white rounded-xl p-3 border border-slate-200">
-                        <div className="text-[11px] font-bold text-center text-slate-700 mb-1.5">
-                          روند پرداخت ۶ ماه اخیر
-                        </div>
-                        <svg viewBox="0 0 220 55" className="w-full h-12">
-                          <path d="M 10,42 L 50,35 L 90,33 L 130,24 L 170,18 L 210,12 L 210,50 L 10,50 Z" fill="#DBEAFE" />
-                          <path d="M 10,42 L 50,35 L 90,33 L 130,24 L 170,18 L 210,12" fill="none" stroke="#2563EB" strokeWidth="2.5" />
-                          <circle cx="10" cy="42" r="3" fill="#2563EB" />
-                          <circle cx="90" cy="33" r="3" fill="#2563EB" />
-                          <circle cx="130" cy="24" r="3" fill="#2563EB" />
-                          <circle cx="210" cy="12" r="3" fill="#2563EB" />
-                        </svg>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <button
-                          onClick={() => setActiveTab('payslip')}
-                          className="p-3 rounded-xl bg-[#E6F8F0] border border-emerald-200 flex flex-col items-center gap-1.5 cursor-pointer hover:opacity-90"
-                        >
-                          <Printer className="w-5 h-5 text-emerald-600" />
-                          <span className="text-xs font-extrabold text-slate-800">صدور فیش</span>
-                        </button>
-                        <button
-                          onClick={() => setActiveTab('attendance')}
-                          className="p-3 rounded-xl bg-[#EAF2FF] border border-blue-200 flex flex-col items-center gap-1.5 cursor-pointer hover:opacity-90"
-                        >
-                          <CalendarCheck className="w-5 h-5 text-blue-600" />
-                          <span className="text-xs font-extrabold text-slate-800">ثبت کارکرد</span>
-                        </button>
-                        <button
-                          onClick={() => setActiveTab('contracts')}
-                          className="p-3 rounded-xl bg-[#FFF2E5] border border-orange-200 flex flex-col items-center gap-1.5 cursor-pointer hover:opacity-90"
-                        >
-                          <FileSignature className="w-5 h-5 text-amber-600" />
-                          <span className="text-xs font-extrabold text-slate-800">قراردادها</span>
-                        </button>
-                        <button
-                          onClick={() => setActiveTab('guide_education')}
-                          className="p-3 rounded-xl bg-[#F3EEFF] border border-purple-200 flex flex-col items-center gap-1.5 cursor-pointer hover:opacity-90"
-                        >
-                          <BookOpen className="w-5 h-5 text-purple-600" />
-                          <span className="text-xs font-extrabold text-slate-800">آموزش</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="bg-white border-t border-slate-200 px-4 py-2 flex items-center justify-between text-[10px] font-bold text-slate-500">
-                      <button
-                        onClick={() => setActiveTab('dashboard')}
-                        className="flex flex-col items-center text-blue-600 cursor-pointer"
-                      >
-                        <Home className="w-4 h-4" />
-                        <span>خانه</span>
-                      </button>
-                      <button
-                        onClick={() => setActiveTab('contracts')}
-                        className="flex flex-col items-center hover:text-slate-800 cursor-pointer"
-                      >
-                        <FileSignature className="w-4 h-4" />
-                        <span>قرارداد</span>
-                      </button>
-                      <button
-                        onClick={() => setActiveTab('personnel')}
-                        className="flex flex-col items-center hover:text-slate-800 cursor-pointer"
-                      >
-                        <Users className="w-4 h-4" />
-                        <span>پرسنل</span>
-                      </button>
-                      <button
-                        onClick={() => setActiveTab('guide_education')}
-                        className="flex flex-col items-center hover:text-slate-800 cursor-pointer"
-                      >
-                        <BookOpen className="w-4 h-4" />
-                        <span>آموزش</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </>
+              <PayslipA4View
+                payroll={currentPayroll}
+                allPayrolls={allPayrolls}
+                selectedEmployeeId={selectedEmployeeId}
+                onSelectEmployee={(id) => setSelectedEmployeeId(id)}
+                onFinalizePayslip={handleFinalizePayslip}
+              />
+            </div>
           )}
 
           {activeTab === 'personnel' && (
@@ -1130,6 +1059,7 @@ export default function App() {
               contracts={db.contracts}
               employees={db.employees}
               annualLaws={db.annualLaws}
+              fiscalYears={db.fiscalYears}
               selectedYear={selectedYear}
               salaryItemConfigs={db.salaryItemConfigs}
               onSaveContract={handleSaveContract}
@@ -1138,7 +1068,7 @@ export default function App() {
             />
           )}
 
-          {(activeTab === 'attendance' || activeTab === 'salary_items') && (
+          {activeTab === 'attendance' && (
             <AttendanceAndItemsView
               employees={db.employees}
               contracts={db.contracts}
@@ -1147,13 +1077,32 @@ export default function App() {
               selectedYear={selectedYear}
               selectedMonth={selectedMonth}
               onSelectMonth={setSelectedMonth}
-              currentAttendance={currentPayroll.attendance}
+              currentAttendance={currentPayroll?.attendance}
               onSaveAttendance={handleSaveAttendance}
               salaryItemConfigs={db.salaryItemConfigs}
-              onUpdateSalaryItemConfigs={handleUpdateSalaryItemConfigs}
+              onUpdateSalaryItemConfigs={(configs) =>
+                handleUpdateGlobalSalaryItemConfigs(configs)
+              }
               currentPayroll={currentPayroll}
               currentLaw={currentLaw}
-              initialSubTab={activeTab === 'salary_items' ? 'items' : 'attendance'}
+              initialSubTab="attendance"
+            />
+          )}
+
+          {activeTab === 'salary_items' && (
+            <SalaryItemsSettingsView
+              employees={db.employees}
+              salaryItemConfigs={db.salaryItemConfigs}
+              salaryItemOverrides={db.salaryItemOverrides}
+              auditLogs={db.salarySettingsAuditLogs}
+              currentLaw={currentLaw}
+              fiscalYears={db.fiscalYears}
+              selectedYear={selectedYear}
+              selectedMonth={selectedMonth}
+              onSaveSalaryItemConfig={handleSaveSalaryItemConfig}
+              onDeleteCustomSalaryItem={handleDeleteCustomSalaryItem}
+              onUpdateGlobalSalaryItemConfigs={handleUpdateGlobalSalaryItemConfigs}
+              onApplyEmployeeOverrides={handleApplyEmployeeOverrides}
             />
           )}
 
@@ -1162,6 +1111,7 @@ export default function App() {
               selectedYear={selectedYear}
               onSelectYear={setSelectedYear}
               annualLaws={db.annualLaws}
+              fiscalYears={db.fiscalYears}
               onSaveLaw={handleSaveLaw}
             />
           )}
@@ -1188,7 +1138,7 @@ export default function App() {
             />
           )}
 
-          {(activeTab === 'reports' || activeTab === 'backup') && (
+          {(activeTab === 'reports' || activeTab === 'tests' || activeTab === 'backup') && (
             <ReportsAndTestsView
               allPayrolls={allPayrolls}
               workshops={db.workshops}
@@ -1197,7 +1147,20 @@ export default function App() {
               dbSnapshot={db}
               onRestoreSnapshot={(snap) => setDb(migrateDatabaseSnapshot(snap))}
               testResults={testResults}
-              initialSection={activeTab === 'backup' ? 'backup' : 'reports'}
+              initialSection={
+                activeTab === 'backup'
+                  ? 'backup'
+                  : activeTab === 'tests'
+                  ? 'tests'
+                  : 'reports'
+              }
+              fiscalYears={db.fiscalYears}
+              availableLawYears={availableLawYears}
+              onSaveFiscalYear={handleSaveFiscalYear}
+              onSetDefaultFiscalYear={handleSetDefaultFiscalYear}
+              onToggleFiscalYearActive={handleToggleFiscalYearActive}
+              onSelectActiveYear={setSelectedYear}
+              onCleanupDemoData={handleCleanupDemoData}
             />
           )}
 
@@ -1210,7 +1173,7 @@ export default function App() {
           )}
         </main>
 
-        {/* نوار ناوبری پایین ویژه نمایشگر موبایل */}
+        {/* نوار ناوبری پایین ویژه نمایشگر موبایل (حفظ‌شده مطابق دستور قبلی) */}
         <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-3 py-2 flex items-center justify-around z-40 no-print">
           <button
             onClick={() => setActiveTab('dashboard')}
@@ -1246,7 +1209,7 @@ export default function App() {
             }`}
           >
             <Printer className="w-4 h-4" />
-            <span>فیش A4</span>
+            <span>فیش حقوقی</span>
           </button>
           <button
             onClick={() => setActiveTab('guide_education')}

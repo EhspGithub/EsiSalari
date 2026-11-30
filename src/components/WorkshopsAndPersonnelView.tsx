@@ -290,6 +290,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
       // حقوق پایه و پایه سنوات از قرارداد خوانده می‌شوند؛ فیلدهای قدیمی حذف/به‌روز می‌شوند
       agreedBaseMonthly: undefined,
       agreedSeniorityMonthly: undefined,
+      isSeedData: false,
     };
 
     onSaveEmployee(sanitizedEmployee);
@@ -352,6 +353,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
       address: wsAddress.trim(),
       description: wsDescription.trim() || 'کارگاه ثبت‌شده در سامانه',
       isActive: true,
+      isSeedData: false,
     };
     onAddWorkshop(newWs);
     setWsName('');
@@ -371,7 +373,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   const handleSaveWorkshopEdit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingWorkshop || !editingWorkshop.name.trim()) return;
-    onUpdateWorkshop(editingWorkshop);
+    onUpdateWorkshop({ ...editingWorkshop, isSeedData: false });
     setEditingWorkshop(null);
     showNotice(
       'success',
@@ -822,6 +824,16 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                 </div>
               );
             })}
+            {filteredWorkshops.length === 0 && (
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-8 text-center text-xs text-slate-500 space-y-2">
+                <div className="font-extrabold text-slate-800 dark:text-slate-200">
+                  هیچ کارگاهی در لیست موجود نیست
+                </div>
+                <p>
+                  از فرم «تعریف کارگاه یا شرکت جدید» در همین صفحه، اولین کارگاه واقعی خود را ثبت نمایید.
+                </p>
+              </div>
+            )}
           </div>
 
           <form

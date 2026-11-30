@@ -77,9 +77,24 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
   };
 
   const selectedEmployee = employees.find((e) => e.id === selectedEmpId) || employees[0];
-  const selectedEmployeeContract = selectedEmployee
-    ? resolveEmployeeContract(selectedEmployee)
-    : undefined;
+
+  if (employees.length === 0 || !selectedEmployee) {
+    return (
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center space-y-3">
+        <div className="w-14 h-14 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mx-auto">
+          <Award className="w-7 h-7" />
+        </div>
+        <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+          هنوز پرسنلی برای محاسبه سنوات و تسویه‌حساب ثبت نشده است
+        </h3>
+        <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+          ابتدا در بخش «پرسنل و کارگاه» کارکنان خود را ثبت نمایید تا امکان محاسبه پایه سنوات، سنوات پایان کار، عیدی و مدیریت وام فعال شود.
+        </p>
+      </div>
+    );
+  }
+
+  const selectedEmployeeContract = resolveEmployeeContract(selectedEmployee);
 
   const livePreviewSettlement = calculateEndOfServiceSettlement({
     employee: selectedEmployee,
@@ -96,7 +111,7 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
 
   const handleRegisterSettlement = (e: React.FormEvent) => {
     e.preventDefault();
-    onAddSettlement(livePreviewSettlement);
+    onAddSettlement({ ...livePreviewSettlement, isSeedData: false });
     setNotice(
       `برگ تسویه‌حساب و سنوات پایان کار (ماده ۲۴) برای «${selectedEmployee.fullName}» به مبلغ خالص ${formatToman(livePreviewSettlement.netSettlementPayable)} تومان صادر و ثبت شد.`
     );
@@ -105,10 +120,13 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
 
   const handleCreateLoan = (e: React.FormEvent) => {
     e.preventDefault();
+    const targetEmpId = employees.some((emp) => emp.id === loanEmpId)
+      ? loanEmpId
+      : selectedEmployee.id;
     const monthlyInstallment = Math.round(loanTotal / Math.max(1, loanCount));
     const newLoan: EmployeeLoan = {
       id: `loan-${Date.now()}`,
-      employeeId: loanEmpId,
+      employeeId: targetEmpId,
       title: loanTitle,
       totalAmount: loanTotal,
       installmentsCount: loanCount,
@@ -118,6 +136,7 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
       startYear: currentLaw.year,
       startMonth: 8,
       isActive: true,
+      isSeedData: false,
     };
     onAddLoan(newLoan);
     setNotice(

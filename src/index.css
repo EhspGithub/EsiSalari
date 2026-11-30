@@ -35,8 +35,18 @@
   background: rgba(100, 116, 139, 0.6);
 }
 
-/* Official A4 Payslip Print Formatting */
+/* Official Payslip Print Formatting */
 @media print {
+  @page {
+    size: A4 landscape;
+    margin: 8mm;
+  }
+  html,
+  body {
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
   body * {
     visibility: hidden;
   }
@@ -45,14 +55,13 @@
     visibility: visible;
   }
   #printable-payslip-area {
-    position: absolute;
+    position: fixed;
     left: 0;
     top: 0;
     width: 100%;
     box-shadow: none !important;
-    border: none !important;
+    border: 1px solid #cbd5e1 !important;
     margin: 0 !important;
-    padding: 0 !important;
   }
   .no-print {
     display: none !important;

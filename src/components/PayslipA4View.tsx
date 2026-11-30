@@ -1,10 +1,22 @@
-import React from 'react';
-import { Printer, FileCode2, Lock, CheckCircle2 } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  Printer,
+  FileCode2,
+  FileDown,
+  ImageDown,
+  Lock,
+  CheckCircle2,
+  Loader2,
+  AlertTriangle,
+  FileText,
+} from 'lucide-react';
+import { toPng } from 'html-to-image';
+import { jsPDF } from 'jspdf';
 import { CalculatedPayrollResult } from '../types/payroll';
 import { formatToman, getMonthName, toPersianDigits } from '../utils/numberToPersianWords';
 
 interface PayslipA4ViewProps {
-  payroll: CalculatedPayrollResult;
+  payroll?: CalculatedPayrollResult;
   allPayrolls?: CalculatedPayrollResult[];
   selectedEmployeeId?: string;
   onSelectEmployee?: (empId: string) => void;
@@ -20,6 +32,25 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   onFinalizePayslip,
   compactPreview = false,
 }) => {
+  const [exportingType, setExportingType] = useState<'pdf' | 'image' | 'print' | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  if (!payroll) {
+    return (
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center space-y-3">
+        <div className="w-14 h-14 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mx-auto">
+          <FileText className="w-7 h-7" />
+        </div>
+        <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+          هیچ فیش حقوقی برای نمایش وجود ندارد
+        </h3>
+        <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+          در حال حاضر کارمندی در سامانه ثبت نشده است. برای مشاهده و دریافت فیش حقوقی، ابتدا در بخش «پرسنل و کارگاه» کارگاه و پرسنل خود را تعریف نمایید.
+        </p>
+      </div>
+    );
+  }
+
   const { employee, workshop, attendance, contract } = payroll;
 
   const employmentLabel =
@@ -31,10 +62,200 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
       ? 'پیمانی'
       : 'ساعتی';
 
-  const handlePrintA4 = () => {
-    window.print();
+  /**
+   * تبدیل دقیق عنصر رسمی فیش حقوقی به تصویر باکیفیت (یکپارچه با طراحی HTML فیش)
+   */
+  const renderPayslipPngDataUrl = async (): Promise<{
+    dataUrl: string;
+    width: number;
+    height: number;
+  }> => {
+    const el = document.getElementById('printable-payslip-area');
+    if (!el) {
+      throw new Error('ناحیه فیش حقوقی در صفحه یافت نشد.');
+    }
+
+    const baseOptions = {
+      cacheBust: true,
+      pixelRatio: 2,
+      backgroundColor: '#ffffff',
+      filter: (node: HTMLElement) =>
+        !(node instanceof HTMLElement && node.classList?.contains('no-print')),
+    };
+
+    let dataUrl: string;
+    try {
+      dataUrl = await toPng(el, baseOptions);
+    } catch {
+      // Fallback ایمن در صورت محدودیت CORS فونت‌های بیرونی
+      dataUrl = await toPng(el, { ...baseOptions, skipFonts: true });
+    }
+
+    const rect = el.getBoundingClientRect();
+    return {
+      dataUrl,
+      width: Math.max(1, rect.width),
+      height: Math.max(1, rect.height),
+    };
   };
 
+  /**
+   * چاپ مستقیم واقعی و دقیق فیش حقوقی از طریق iframe مجزا بدون صفحه سفید و بدون المان‌های اضافی
+   */
+  const handleDirectPrint = () => {
+    const el = document.getElementById('printable-payslip-area');
+    if (!el) return;
+
+    setExportError(null);
+    setExportingType('print');
+
+    try {
+      const styleTags = Array.from(
+        document.querySelectorAll('style, link[rel="stylesheet"]')
+      )
+        .map((node) => node.outerHTML)
+        .join('\n');
+
+      const iframe = document.createElement('iframe');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      iframe.style.opacity = '0';
+      document.body.appendChild(iframe);
+
+      const doc = iframe.contentDocument || iframe.contentWindow?.document;
+      if (!doc || !iframe.contentWindow) {
+        document.body.removeChild(iframe);
+        setExportingType(null);
+        window.print();
+        return;
+      }
+
+      doc.open();
+      doc.write(`<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>فیش حقوقی ${employee.fullName} - ${getMonthName(attendance.month)} ${toPersianDigits(attendance.year)}</title>
+  ${styleTags}
+  <style>
+    @page { size: A4 landscape; margin: 8mm; }
+    html, body {
+      margin: 0 !important;
+      padding: 0 !important;
+      background: #ffffff !important;
+      direction: rtl;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    .print-sheet {
+      width: 100%;
+      max-width: 1080px;
+      margin: 0 auto;
+    }
+    #printable-payslip-area {
+      position: static !important;
+      visibility: visible !important;
+      width: 100% !important;
+      box-shadow: none !important;
+      border: 1px solid #cbd5e1 !important;
+      border-radius: 12px !important;
+    }
+    .no-print { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="print-sheet">${el.outerHTML}</div>
+</body>
+</html>`);
+      doc.close();
+
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        setExportingType(null);
+        setTimeout(() => {
+          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        }, 500);
+      };
+
+      iframe.contentWindow.onafterprint = cleanup;
+
+      setTimeout(() => {
+        try {
+          iframe.contentWindow?.focus();
+          iframe.contentWindow?.print();
+        } finally {
+          setTimeout(cleanup, 1200);
+        }
+      }, 350);
+    } catch {
+      setExportingType(null);
+      window.print();
+    }
+  };
+
+  /**
+   * دریافت PDF واقعی و خوانا دقیقاً مطابق طراحی HTML فیش
+   */
+  const handleDownloadPdf = async () => {
+    setExportError(null);
+    setExportingType('pdf');
+    try {
+      const { dataUrl, width, height } = await renderPayslipPngDataUrl();
+      const isLandscape = width >= height;
+      const pdf = new jsPDF({
+        orientation: isLandscape ? 'landscape' : 'portrait',
+        unit: 'mm',
+        format: 'a4',
+      });
+
+      const pageW = pdf.internal.pageSize.getWidth();
+      const pageH = pdf.internal.pageSize.getHeight();
+      const margin = 8;
+      const availW = pageW - margin * 2;
+      const availH = pageH - margin * 2;
+      const ratio = Math.min(availW / width, availH / height);
+      const drawW = width * ratio;
+      const drawH = height * ratio;
+      const offsetX = (pageW - drawW) / 2;
+      const offsetY = margin;
+
+      pdf.addImage(dataUrl, 'PNG', offsetX, offsetY, drawW, drawH, undefined, 'FAST');
+      pdf.save(`Payslip-${employee.personnelCode}-${attendance.year}-${attendance.month}.pdf`);
+    } catch {
+      setExportError('خطا در تولید فایل PDF. لطفاً مجدداً تلاش کنید یا از چاپ مستقیم استفاده نمایید.');
+    } finally {
+      setExportingType(null);
+    }
+  };
+
+  /**
+   * دریافت تصویر PNG باکیفیت دقیقاً مطابق طراحی HTML فیش
+   */
+  const handleDownloadImage = async () => {
+    setExportError(null);
+    setExportingType('image');
+    try {
+      const { dataUrl } = await renderPayslipPngDataUrl();
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `Payslip-${employee.personnelCode}-${attendance.year}-${attendance.month}.png`;
+      a.click();
+    } catch {
+      setExportError('خطا در تولید تصویر فیش حقوقی. لطفاً مجدداً تلاش کنید.');
+    } finally {
+      setExportingType(null);
+    }
+  };
+
+  /**
+   * دریافت نسخه HTML مستقل و قابل چاپ فیش
+   */
   const handleDownloadStandalonePayslipHtml = () => {
     const el = document.getElementById('printable-payslip-area');
     if (!el) return;
@@ -47,14 +268,15 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
-    body { font-family: 'Vazirmatn', Tahoma, sans-serif; direction: rtl; background: #f1f5f9; padding: 24px; }
+    @page { size: A4 landscape; margin: 8mm; }
+    body { font-family: 'Vazirmatn', Tahoma, sans-serif; direction: rtl; background: #f1f5f9; padding: 24px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     @media print { body { background: white; padding: 0; } .no-print { display: none !important; } }
   </style>
 </head>
 <body>
   <div class="max-w-5xl mx-auto mb-4 flex justify-between items-center no-print">
-    <h1 class="font-bold text-slate-800">نسخه HTML مستقل فیش حقوقی</h1>
-    <button onclick="window.print()" class="px-4 py-2 bg-blue-900 text-white rounded-lg font-medium cursor-pointer">چاپ فیش (A4)</button>
+    <h1 class="font-bold text-slate-800">فیش حقوقی ${employee.fullName}</h1>
+    <button onclick="window.print()" class="px-4 py-2 bg-blue-900 text-white rounded-lg font-medium cursor-pointer">چاپ مستقیم فیش</button>
   </div>
   <div class="max-w-5xl mx-auto">${el.outerHTML}</div>
 </body>
@@ -78,63 +300,110 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   return (
     <div className="w-full">
       {!compactPreview && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 no-print">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-              انتخاب پرسنل جهت مشاهده و چاپ فیش:
-            </span>
-            {allPayrolls.length > 0 && onSelectEmployee && (
-              <select
-                value={selectedEmployeeId || employee.id}
-                onChange={(e) => onSelectEmployee(e.target.value)}
-                className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+        <div className="mb-4 space-y-3 no-print">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                انتخاب پرسنل جهت مشاهده و دریافت فیش حقوقی:
+              </span>
+              {allPayrolls.length > 0 && onSelectEmployee && (
+                <select
+                  value={selectedEmployeeId || employee.id}
+                  onChange={(e) => onSelectEmployee(e.target.value)}
+                  className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                >
+                  {allPayrolls.map((p) => (
+                    <option key={p.employee.id} value={p.employee.id}>
+                      {p.employee.fullName} (کد پرسنلی: {toPersianDigits(p.employee.personnelCode)} - {p.employee.jobTitle})
+                      {p.isFinalized ? ' [قطعی]' : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {payroll.isFinalized ? (
+                <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-bold">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  <span>فیش قطعی و قفل‌شده</span>
+                </span>
+              ) : (
+                onFinalizePayslip && (
+                  <button
+                    type="button"
+                    onClick={() => onFinalizePayslip(payroll)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Lock className="w-4 h-4" />
+                    <span>ثبت قطعی و قفل فیش</span>
+                  </button>
+                )
+              )}
+
+              <button
+                type="button"
+                onClick={handleDirectPrint}
+                disabled={exportingType !== null}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#163B6D] hover:bg-[#102C54] disabled:opacity-60 text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
-                {allPayrolls.map((p) => (
-                  <option key={p.employee.id} value={p.employee.id}>
-                    {p.employee.fullName} (کد پرسنلی: {toPersianDigits(p.employee.personnelCode)} - {p.employee.jobTitle})
-                    {p.isFinalized ? ' [قطعی]' : ''}
-                  </option>
-                ))}
-              </select>
-            )}
+                {exportingType === 'print' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Printer className="w-4 h-4" />
+                )}
+                <span>چاپ مستقیم</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDownloadPdf}
+                disabled={exportingType !== null}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {exportingType === 'pdf' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <FileDown className="w-4 h-4" />
+                )}
+                <span>دریافت PDF</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDownloadImage}
+                disabled={exportingType !== null}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {exportingType === 'image' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <ImageDown className="w-4 h-4" />
+                )}
+                <span>دریافت تصویر فیش</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDownloadStandalonePayslipHtml}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <FileCode2 className="w-4 h-4 text-blue-600" />
+                <span>دریافت HTML</span>
+              </button>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            {payroll.isFinalized ? (
-              <span className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-bold">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                <span>فیش قطعی و قفل‌شده</span>
-              </span>
-            ) : (
-              onFinalizePayslip && (
-                <button
-                  onClick={() => onFinalizePayslip(payroll)}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <Lock className="w-4 h-4" />
-                  <span>ثبت قطعی و قفل فیش</span>
-                </button>
-              )
-            )}
-            <button
-              onClick={handleDownloadStandalonePayslipHtml}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <FileCode2 className="w-4 h-4 text-blue-600" />
-              <span>دانلود فیش HTML</span>
-            </button>
-            <button
-              onClick={handlePrintA4}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Printer className="w-4 h-4" />
-              <span>چاپ مستقیم / PDF (A4)</span>
-            </button>
-          </div>
+          {exportError && (
+            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs font-bold flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{exportError}</span>
+            </div>
+          )}
         </div>
       )}
 
-      {/* قالب رسمی فیش حقوقی A4 - منطبق با تصویر مرجع */}
+      {/* قالب رسمی فیش حقوقی - منطبق با طراحی تأییدشده HTML */}
       <div
         id="printable-payslip-area"
         className="bg-white text-slate-900 rounded-2xl border border-slate-300 shadow-sm overflow-hidden relative"
