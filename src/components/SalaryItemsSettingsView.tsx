@@ -757,21 +757,16 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
   const legalAmountForModal = getStatutoryLegalAmount(itemForm.code, currentLaw);
 
   return (
-    <div className="space-y-6">
-      {/* هدر ماژول پیشرفته تنظیمات حقوق و مزایا */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
-            <Sliders className="w-6 h-6" />
+    <div className="space-y-4">
+      {/* کارت عنوان متمایز و کم‌ارتفاع تنظیمات حقوق */}
+      <div className="bg-[#EEF4FC] dark:bg-slate-800/85 rounded-2xl border border-[#CFDEF2] dark:border-slate-700 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+            <Sliders className="w-4 h-4" />
           </div>
-          <div>
-            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
-              تنظیمات پیشرفته حقوق و مزایا (آیتم‌های سفارشی، فردی و دوره‌ای)
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              امکان افزودن آیتم جدید، ویرایش کامل آیتم‌های موجود و اعمال تنظیمات به‌صورت جداگانه برای همه کارکنان یا افراد مشخص در ماه/بازه/سال دلخواه.
-            </p>
-          </div>
+          <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+            تنظیمات حقوق و مزایا (آیتم‌های سفارشی، فردی و دوره‌ای)
+          </h2>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -1434,12 +1429,18 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
 
       {/* مودال افزودن / ویرایش کامل آیتم حقوقی */}
       {showItemModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-3xl w-full p-6 space-y-5 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                <Sparkles className="w-5 h-5 text-emerald-600" />
-                <span>
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+          onClick={() => setShowItemModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-3xl w-full p-4 sm:p-5 space-y-4 max-h-[92vh] overflow-y-auto shadow-2xl"
+          >
+            <div className="flex items-center justify-between pb-2.5 border-b border-slate-200 dark:border-slate-800 gap-2">
+              <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2 truncate">
+                <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span className="truncate">
                   {editingItemId
                     ? `ویرایش آیتم حقوقی: ${itemForm.title}`
                     : 'افزودن آیتم حقوقی جدید'}
@@ -1447,10 +1448,11 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
               </h3>
               <button
                 type="button"
+                aria-label="بستن"
                 onClick={() => setShowItemModal(false)}
-                className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+                className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
@@ -1818,16 +1820,23 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
 
       {/* مودال تعیین مبلغ/نرخ اختصاصی برای کارمند(ان) مشخص */}
       {overrideEditItem && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full p-6 space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
-              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setOverrideEditItem(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full p-4 sm:p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800 gap-2">
+              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
                 تنظیم مبلغ/نرخ اختصاصی — {overrideEditItem.title}
               </h3>
               <button
                 type="button"
+                aria-label="بستن"
                 onClick={() => setOverrideEditItem(null)}
-                className="p-1 text-slate-400 hover:bg-slate-100 rounded-lg cursor-pointer"
+                className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1896,20 +1905,36 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
 
       {/* مودال تأیید شفاف پیش از اعمال تغییرات گروهی / عمومی */}
       {pendingConfirm && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-6 space-y-4">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-600 flex items-center justify-center shrink-0">
-                <AlertTriangle className="w-5 h-5" />
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setPendingConfirm(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-4 sm:p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-600 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                    {pendingConfirm.title}
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                    {pendingConfirm.summary}
+                  </p>
+                </div>
               </div>
-              <div>
-                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                  {pendingConfirm.title}
-                </h3>
-                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
-                  {pendingConfirm.summary}
-                </p>
-              </div>
+              <button
+                type="button"
+                aria-label="بستن"
+                onClick={() => setPendingConfirm(null)}
+                className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
 
             <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs space-y-1.5">

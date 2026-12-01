@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Users,
   Building2,
@@ -63,6 +63,7 @@ interface WorkshopsAndPersonnelViewProps {
   onToggleEmployeeActive: (empId: string) => void;
   onDeleteEmployeeWithoutHistory: (empId: string) => void;
   onViewPayslipForEmployee?: (empId: string) => void;
+  externalSearchQuery?: string;
 }
 
 export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps> = ({
@@ -82,13 +83,20 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   onChangeEmployeeContract,
   onToggleEmployeeActive,
   onDeleteEmployeeWithoutHistory,
+  externalSearchQuery,
 }) => {
   const activeSubTab = mode;
 
   // فیلترهای پرسنل
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(externalSearchQuery || '');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [workshopFilter, setWorkshopFilter] = useState<string>('all');
+
+  useEffect(() => {
+    if (externalSearchQuery !== undefined) {
+      setSearchQuery(externalSearchQuery);
+    }
+  }, [externalSearchQuery]);
 
   // فیلترهای کارگاه
   const [wsSearchQuery, setWsSearchQuery] = useState('');
@@ -616,45 +624,35 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   };
 
   return (
-    <div className="space-y-6">
-      {/* هدر مستقل منوی پرسنل یا منوی کارگاه‌ها */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-4">
+      {/* کارت عنوان متمایز و کم‌ارتفاع منوی پرسنل یا کارگاه‌ها */}
+      <div className="bg-[#EEF4FC] dark:bg-slate-800/85 rounded-2xl border border-[#CFDEF2] dark:border-slate-700 px-4 py-3 flex items-center justify-between gap-3">
         {activeSubTab === 'personnel' ? (
           <>
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-[#163B6D]/10 dark:bg-sky-500/10 flex items-center justify-center text-[#163B6D] dark:text-sky-400">
-                <Users className="w-5 h-5" />
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+                <Users className="w-4 h-4" />
               </div>
-              <div>
-                <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                  مدیریت پرسنل و تاریخچه قراردادها ({toPersianDigits(employees.length)} نفر)
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  مدیریت پرونده پرسنلی، اتصال به کارگاه و قرارداد کاری، و چاپ قراردادهای فعلی و تاریخی
-                </p>
-              </div>
+              <h2 className="text-xs sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+                مدیریت پرسنل و تاریخچه قراردادها ({toPersianDigits(employees.length)} نفر)
+              </h2>
             </div>
             <button
               onClick={openNewEmployeeForm}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer shrink-0 whitespace-nowrap"
             >
               <UserPlus className="w-4 h-4" />
               <span>ثبت کارمند جدید</span>
             </button>
           </>
         ) : (
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#163B6D]/10 dark:bg-sky-500/10 flex items-center justify-center text-[#163B6D] dark:text-sky-400">
-              <Building2 className="w-5 h-5" />
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+              <Building2 className="w-4 h-4" />
             </div>
-            <div>
-              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                مدیریت کارگاه‌ها و شرکت‌ها ({toPersianDigits(workshops.length)} کارگاه)
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                تعریف کارگاه جدید، ویرایش مشخصات کارفرما و کد کارگاهی بیمه، بارگذاری لوگو و مدیریت وضعیت فعال/غیرفعال
-              </p>
-            </div>
+            <h2 className="text-xs sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+              مدیریت کارگاه‌ها و شرکت‌ها ({toPersianDigits(workshops.length)} کارگاه)
+            </h2>
           </div>
         )}
       </div>
@@ -679,25 +677,26 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
       )}
 
       {activeSubTab === 'personnel' ? (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-5">
-          {/* فیلتر کارگاه، وضعیت و جستجو */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[260px]">
-              <div className="relative flex-1 min-w-[220px] max-w-md">
-                <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="جستجوی نام، کد ملی، شماره پرسنلی، کارگاه یا قرارداد..."
-                  className="w-full pr-10 pl-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
-              </div>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 sm:p-5 space-y-4">
+          {/* فیلتر جستجو (ردیف مستقل در موبایل) + کارگاه و وضعیت پرسنل (در یک ردیف کنار هم در موبایل) */}
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
+            <div className="relative w-full md:flex-1 md:max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="جستجوی نام، کد ملی، شماره پرسنلی، کارگاه یا قرارداد..."
+                className="w-full pr-9 pl-3 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
 
+            <div className="grid grid-cols-2 gap-2 w-full md:w-auto md:flex md:items-center md:gap-2.5">
               <select
+                aria-label="فیلتر کارگاه"
                 value={workshopFilter}
                 onChange={(e) => setWorkshopFilter(e.target.value)}
-                className="px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                className="w-full md:w-auto min-w-0 px-2.5 sm:px-3 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold truncate"
               >
                 <option value="all">همه کارگاه‌ها ({toPersianDigits(workshops.length)})</option>
                 {workshops.map((ws) => (
@@ -706,26 +705,39 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                   </option>
                 ))}
               </select>
-            </div>
 
-            <div className="flex items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs">
-              {[
-                { id: 'all', label: 'همه پرسنل' },
-                { id: 'active', label: 'فعال' },
-                { id: 'inactive', label: 'غیرفعال' },
-              ].map((tab) => (
-                <button
-                  key={tab.id}
-                  onClick={() => setStatusFilter(tab.id as 'all' | 'active' | 'inactive')}
-                  className={`px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
-                    statusFilter === tab.id
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
+              {/* فیلتر وضعیت در موبایل هم‌تراز و هم‌ارتفاع با کارگاه در یک ردیف */}
+              <select
+                aria-label="فیلتر وضعیت پرسنل"
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
+                className="md:hidden w-full min-w-0 px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+              >
+                <option value="all">همه پرسنل</option>
+                <option value="active">فعال</option>
+                <option value="inactive">غیرفعال</option>
+              </select>
+
+              {/* فیلتر وضعیت در دسکتاپ */}
+              <div className="hidden md:flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs h-9 shrink-0">
+                {[
+                  { id: 'all', label: 'همه پرسنل' },
+                  { id: 'active', label: 'فعال' },
+                  { id: 'inactive', label: 'غیرفعال' },
+                ].map((tab) => (
+                  <button
+                    key={tab.id}
+                    onClick={() => setStatusFilter(tab.id as 'all' | 'active' | 'inactive')}
+                    className={`px-3 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+                      statusFilter === tab.id
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -944,21 +956,21 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
         </div>
       ) : (
         /* مدیریت کارگاه‌ها (بخش چهارم پرامپت: مشاهده، جستجو، فیلتر، ویرایش، فعال/غیرفعال و حذف کنترل‌شده) */
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-7 space-y-4">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+          <div className="lg:col-span-7 space-y-3.5 min-w-0">
             {/* نوار جستجو و فیلتر کارگاه‌ها */}
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3">
-              <div className="relative flex-1 min-w-[200px]">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="relative flex-1 min-w-0">
                 <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={wsSearchQuery}
                   onChange={(e) => setWsSearchQuery(e.target.value)}
                   placeholder="جستجوی نام کارگاه، کارفرما، کد کارگاهی یا شناسه ملی..."
-                  className="w-full pr-9 pl-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                  className="w-full pr-9 pl-3 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                 />
               </div>
-              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs">
+              <div className="flex items-center justify-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs h-9 shrink-0">
                 {[
                   { id: 'all', label: 'همه' },
                   { id: 'active', label: 'فعال' },
@@ -967,7 +979,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                   <button
                     key={st.id}
                     onClick={() => setWsStatusFilter(st.id as 'all' | 'active' | 'inactive')}
-                    className={`px-3 py-1 rounded-lg font-bold cursor-pointer ${
+                    className={`flex-1 sm:flex-initial px-3 py-1 rounded-lg font-bold cursor-pointer ${
                       wsStatusFilter === st.id
                         ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
                         : 'text-slate-600 dark:text-slate-400'
@@ -987,7 +999,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                 <div
                   key={ws.id}
                   onClick={() => onSelectWorkshop(ws.id)}
-                  className={`p-5 rounded-2xl border transition-all cursor-pointer ${
+                  className={`p-4 rounded-2xl border transition-all cursor-pointer ${
                     selectedWorkshopId === ws.id
                       ? 'bg-blue-50/40 dark:bg-blue-950/20 border-blue-600'
                       : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
@@ -1330,45 +1342,53 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
         </div>
       )}
 
-      {/* مودال ثبت / ویرایش کارمند — بدون فیلدهای دستی حقوق پایه و پایه سنوات؛ متصل به کارگاه و قرارداد */}
+      {/* مودال ثبت / ویرایش کارمند — فرم فشرده ۴ ستونه در دسکتاپ و ۲ ستونه در موبایل */}
       {showAddModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-3xl w-full p-6 space-y-5 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+          onClick={() => setShowAddModal(false)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-3xl w-full p-4 sm:p-5 space-y-3.5 max-h-[92vh] overflow-y-auto shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-2.5 border-b border-slate-200 dark:border-slate-800 gap-2">
+              <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
                 {editingEmployee
                   ? `ویرایش پرونده پرسنلی: ${editingEmployee.fullName}`
                   : `ثبت کارمند جدید (کد پرسنلی خودکار: ${toPersianDigits(empForm.personnelCode)})`}
               </h3>
               <button
+                type="button"
+                aria-label="بستن"
                 onClick={() => setShowAddModal(false)}
-                className="p-1 text-slate-500 hover:text-slate-800 cursor-pointer"
+                className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
             {formError && (
-              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-300 text-rose-800 dark:text-rose-200 text-xs font-bold">
+              <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-300 text-rose-800 dark:text-rose-200 text-xs font-bold">
                 {formError}
               </div>
             )}
 
-            <form onSubmit={handleEmployeeFormSubmit} className="space-y-4">
+            <form onSubmit={handleEmployeeFormSubmit} className="space-y-3.5">
               {/* بخش الزامی انتخاب کارگاه و قرارداد کاری */}
-              <div className="p-4 rounded-xl bg-blue-50/60 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 space-y-3">
-                <div className="text-xs font-extrabold text-[#163B6D] dark:text-sky-300 flex items-center gap-2">
-                  <FileSignature className="w-4 h-4" />
-                  <span>اتصال کارمند به کارگاه محل اشتغال و قرارداد کاری (مبنای خودکار حقوق و سنوات)</span>
+              <div className="p-3 rounded-xl bg-blue-50/60 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 space-y-2.5">
+                <div className="text-[11px] font-extrabold text-[#163B6D] dark:text-sky-300 flex items-center gap-1.5">
+                  <FileSignature className="w-3.5 h-3.5 shrink-0" />
+                  <span>اتصال کارمند به کارگاه و قرارداد کاری</span>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="block text-xs font-bold mb-1">کارگاه محل اشتغال *</label>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+                  <div className="col-span-2 md:col-span-1">
+                    <label className="block text-[11px] font-bold mb-1">کارگاه محل اشتغال *</label>
                     <select
                       value={empForm.workshopId}
                       onChange={(e) => setEmpForm({ ...empForm, workshopId: e.target.value })}
-                      className="w-full px-3 py-2 rounded-lg border border-blue-300 dark:border-blue-800 bg-white dark:bg-slate-900 text-xs font-bold"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-blue-300 dark:border-blue-800 bg-white dark:bg-slate-900 text-xs font-bold"
                       required
                     >
                       {workshops
@@ -1381,8 +1401,8 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                     </select>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-bold mb-1">قرارداد کاری *</label>
+                  <div className="col-span-2 md:col-span-1">
+                    <label className="block text-[11px] font-bold mb-1">قرارداد کاری *</label>
                     <select
                       value={empForm.currentContractId}
                       onChange={(e) => {
@@ -1396,71 +1416,61 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                           contractEndDate: cnt?.validTo || empForm.contractEndDate,
                         });
                       }}
-                      className="w-full px-3 py-2 rounded-lg border border-blue-300 dark:border-blue-800 bg-white dark:bg-slate-900 text-xs font-bold"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-blue-300 dark:border-blue-800 bg-white dark:bg-slate-900 text-xs font-bold"
                       required
                     >
-                      <option value="">— انتخاب قرارداد از مدیریت قراردادها —</option>
+                      <option value="">— انتخاب قرارداد —</option>
                       {contracts
                         .filter((c) => c.isActive || c.id === empForm.currentContractId)
                         .map((cnt) => (
                           <option key={cnt.id} value={cnt.id}>
-                            {cnt.title} ({cnt.code}) — {toPersianDigits(cnt.weeklyWorkHours)} ساعت/هفته
+                            {cnt.title} ({cnt.code})
                           </option>
                         ))}
                     </select>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-bold mb-1">تاریخ شروع قرارداد (شمسی) *</label>
+                    <label className="block text-[11px] font-bold mb-1">شروع قرارداد *</label>
                     <input
                       type="text"
                       value={empForm.contractStartDate}
                       onChange={(e) =>
                         setEmpForm({ ...empForm, contractStartDate: e.target.value })
                       }
-                      placeholder="1404/01/01"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums"
+                      placeholder="1405/01/01"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums"
                       required
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold mb-1">تاریخ پایان قرارداد (شمسی)</label>
+                    <label className="block text-[11px] font-bold mb-1">پایان قرارداد</label>
                     <input
                       type="text"
                       value={empForm.contractEndDate}
                       onChange={(e) =>
                         setEmpForm({ ...empForm, contractEndDate: e.target.value })
                       }
-                      placeholder="1404/12/29"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums"
+                      placeholder="1405/12/29"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums"
                     />
                   </div>
                 </div>
 
                 {selectedFormContract && (
-                  <div className="p-3 rounded-xl bg-white/90 dark:bg-slate-900/90 border border-blue-200 dark:border-blue-800 text-[11px] space-y-2 text-slate-700 dark:text-slate-300">
-                    <div className="font-extrabold text-[#163B6D] dark:text-sky-300 flex items-center justify-between flex-wrap gap-2">
-                      <span>اطلاعات خوانده‌شده خودکار از قرارداد انتخابی (نیازی به ورود مجدد در کارکرد ماهانه نیست):</span>
-                      <span className="px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-950 text-[#163B6D] dark:text-sky-300 font-bold">
-                        {selectedFormContract.payBasis === 'hourly' || selectedFormContract.contractType === 'hourly'
-                          ? 'قرارداد ساعتی'
-                          : selectedFormContract.contractType === 'part_time'
-                          ? 'قرارداد ماهانه (پاره‌وقت)'
-                          : 'قرارداد ماهانه (تمام‌وقت)'}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+                  <div className="p-2.5 rounded-lg bg-white/90 dark:bg-slate-900/90 border border-blue-200 dark:border-blue-800 text-[11px] text-slate-700 dark:text-slate-300">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       <div>
-                        <span className="text-slate-500 block">ساعات هفتگی / روزانه:</span>
+                        <span className="text-slate-500 block text-[10px]">ساعات هفتگی / روزانه:</span>
                         <strong className="tabular-nums">
-                          {toPersianDigits(selectedFormContract.weeklyWorkHours)} ساعت/هفته (
-                          {toPersianDigits(getContractDailyWorkHours(selectedFormContract, currentLaw).toFixed(2))} ساعت/روز)
+                          {toPersianDigits(selectedFormContract.weeklyWorkHours)} ساعت (
+                          {toPersianDigits(getContractDailyWorkHours(selectedFormContract, currentLaw).toFixed(2))} روزانه)
                         </strong>
                       </div>
                       <div>
-                        <span className="text-slate-500 block">روزهای کاری هفته و ضریب:</span>
+                        <span className="text-slate-500 block text-[10px]">روزهای هفته و ضریب:</span>
                         <strong className="tabular-nums">
-                          {toPersianDigits(getContractWorkingDaysPerWeek(selectedFormContract))} روز | ضریب{' '}
+                          {toPersianDigits(getContractWorkingDaysPerWeek(selectedFormContract))} روز |{' '}
                           {toPersianDigits(
                             (Math.min(1, selectedFormContract.weeklyWorkHours / LEGAL_WEEKLY_HOURS) * 100).toFixed(2)
                           )}
@@ -1468,17 +1478,16 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                         </strong>
                       </div>
                       <div>
-                        <span className="text-slate-500 block">الگوی شیفت و نوبت‌کاری:</span>
-                        <strong>
-                          {getShiftPatternLabel(selectedFormContract.shiftPattern)} —{' '}
-                          {getShiftRotationLabel(selectedFormContract.shiftRotationType)}
+                        <span className="text-slate-500 block text-[10px]">الگوی شیفت:</span>
+                        <strong className="truncate block">
+                          {getShiftPatternLabel(selectedFormContract.shiftPattern)}
                         </strong>
                       </div>
                       <div>
-                        <span className="text-slate-500 block">مبنای حقوق پایه / ساعتی:</span>
-                        <strong>
+                        <span className="text-slate-500 block text-[10px]">مبنای پایه / ساعتی:</span>
+                        <strong className="truncate block">
                           {selectedFormContract.payBasis === 'hourly' && selectedFormContract.hourlyRate
-                            ? `${formatToman(selectedFormContract.hourlyRate)} تومان/ساعت`
+                            ? `${formatToman(selectedFormContract.hourlyRate)} ت/ساعت`
                             : resolveContractBaseDisplay(selectedFormContract)}
                         </strong>
                       </div>
@@ -1487,9 +1496,10 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              {/* ۱۶ فیلد پرسنلی: ۴ ستون در دسکتاپ و ۲ ستون در موبایل جهت کاهش ارتفاع و اسکرول */}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
                 <div>
-                  <label className="block text-xs font-bold mb-1">نام *</label>
+                  <label className="block text-[11px] font-bold mb-1">نام *</label>
                   <input
                     type="text"
                     value={empForm.firstName ?? splitPersianFullName(empForm).firstName}
@@ -1503,12 +1513,12 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                         fullName: `${nextFirst} ${currentLast}`.trim(),
                       });
                     }}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                     required
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">نام خانوادگی *</label>
+                  <label className="block text-[11px] font-bold mb-1">نام خانوادگی *</label>
                   <input
                     type="text"
                     value={empForm.lastName ?? splitPersianFullName(empForm).lastName}
@@ -1522,91 +1532,62 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                         fullName: `${currentFirst} ${nextLast}`.trim(),
                       });
                     }}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                     required
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">نام پدر *</label>
+                  <label className="block text-[11px] font-bold mb-1">نام پدر *</label>
                   <input
                     type="text"
                     value={empForm.fatherName}
                     onChange={(e) => setEmpForm({ ...empForm, fatherName: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                     required
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">کد ملی *</label>
+                  <label className="block text-[11px] font-bold mb-1">کد ملی *</label>
                   <input
                     type="text"
                     value={empForm.nationalCode}
                     onChange={(e) => setEmpForm({ ...empForm, nationalCode: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
                     required
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold mb-1">سمت شغلی *</label>
+                  <label className="block text-[11px] font-bold mb-1">سمت شغلی *</label>
                   <input
                     type="text"
                     value={empForm.jobTitle}
                     onChange={(e) => setEmpForm({ ...empForm, jobTitle: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                     required
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">واحد سازمانی *</label>
+                  <label className="block text-[11px] font-bold mb-1">واحد سازمانی *</label>
                   <input
                     type="text"
                     value={empForm.department}
                     onChange={(e) => setEmpForm({ ...empForm, department: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                     required
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">شماره بیمه تأمین اجتماعی</label>
+                  <label className="block text-[11px] font-bold mb-1">شماره بیمه تأمین اجتماعی</label>
                   <input
                     type="text"
                     value={empForm.insuranceNumber}
                     onChange={(e) => setEmpForm({ ...empForm, insuranceNumber: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold mb-1">وضعیت تأهل</label>
-                  <select
-                    value={empForm.maritalStatus}
-                    onChange={(e) =>
-                      setEmpForm({
-                        ...empForm,
-                        maritalStatus: e.target.value as Employee['maritalStatus'],
-                      })
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-                  >
-                    <option value="married">متأهل</option>
-                    <option value="single">مجرد</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-bold mb-1">تعداد فرزندان</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={empForm.childrenCount}
-                    onChange={(e) =>
-                      setEmpForm({ ...empForm, childrenCount: Math.max(0, Number(e.target.value)) })
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">نوع استخدام</label>
+                  <label className="block text-[11px] font-bold mb-1">نوع استخدام</label>
                   <select
                     value={empForm.employmentType}
                     onChange={(e) =>
@@ -1615,7 +1596,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                         employmentType: e.target.value as Employee['employmentType'],
                       })
                     }
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                   >
                     <option value="contractual">قراردادی</option>
                     <option value="official">رسمی</option>
@@ -1625,18 +1606,46 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold mb-1">تاریخ استخدام (شمسی)</label>
+                  <label className="block text-[11px] font-bold mb-1">وضعیت تأهل</label>
+                  <select
+                    value={empForm.maritalStatus}
+                    onChange={(e) =>
+                      setEmpForm({
+                        ...empForm,
+                        maritalStatus: e.target.value as Employee['maritalStatus'],
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                  >
+                    <option value="married">متأهل</option>
+                    <option value="single">مجرد</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold mb-1">تعداد فرزندان</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={empForm.childrenCount}
+                    onChange={(e) =>
+                      setEmpForm({ ...empForm, childrenCount: Math.max(0, Number(e.target.value)) })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold mb-1">تاریخ استخدام (شمسی)</label>
                   <input
                     type="text"
                     value={empForm.hireDate}
                     onChange={(e) =>
                       setEmpForm({ ...empForm, hireDate: e.target.value, startDate: e.target.value })
                     }
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">سابقه کار قبلی (سال)</label>
+                  <label className="block text-[11px] font-bold mb-1">سابقه کار قبلی (سال)</label>
                   <input
                     type="number"
                     min={0}
@@ -1648,11 +1657,12 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                         previousYearsExperience: Math.max(0, Number(e.target.value)),
                       })
                     }
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
                   />
                 </div>
+
                 <div>
-                  <label className="block text-xs font-bold mb-1">وضعیت معافیت مالیاتی</label>
+                  <label className="block text-[11px] font-bold mb-1">وضعیت معافیت مالیاتی</label>
                   <select
                     value={empForm.taxExemptionStatus}
                     onChange={(e) =>
@@ -1661,54 +1671,53 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                         taxExemptionStatus: e.target.value as Employee['taxExemptionStatus'],
                       })
                     }
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                   >
-                    <option value="normal">عادی (پلکانی با سقف معافیت)</option>
+                    <option value="normal">عادی (پلکانی)</option>
                     <option value="free_zone">معاف مناطق آزاد / ویژه</option>
                     <option value="veteran_exempt">معاف ایثارگری (ماده ۵۶)</option>
                   </select>
                 </div>
-
                 <div>
-                  <label className="block text-xs font-bold mb-1">شماره شبا (IBAN)</label>
+                  <label className="block text-[11px] font-bold mb-1">شماره شبا (IBAN)</label>
                   <input
                     type="text"
                     value={empForm.shebaNumber}
                     onChange={(e) => setEmpForm({ ...empForm, shebaNumber: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">شماره کارت بانکی</label>
+                  <label className="block text-[11px] font-bold mb-1">شماره کارت بانکی</label>
                   <input
                     type="text"
                     value={empForm.bankCard}
                     onChange={(e) => setEmpForm({ ...empForm, bankCard: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">شماره موبایل</label>
+                  <label className="block text-[11px] font-bold mb-1">شماره موبایل</label>
                   <input
                     type="text"
                     value={empForm.mobile}
                     onChange={(e) => setEmpForm({ ...empForm, mobile: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
                   />
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setShowAddModal(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold cursor-pointer"
+                  className="px-4 h-9 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold cursor-pointer"
                 >
                   انصراف
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2.5 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold cursor-pointer"
+                  className="px-5 h-9 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold cursor-pointer"
                 >
                   ذخیره پرونده پرسنلی
                 </button>
@@ -1720,13 +1729,19 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
 
       {/* مودال جزئیات کارمند و «تاریخچه قراردادها» با امکان تمدید / تغییر قرارداد بدون حذف سوابق */}
       {detailEmployee && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-4xl w-full p-6 space-y-5 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-              <div>
-                <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                  <History className="w-5 h-5 text-blue-600" />
-                  <span>جزئیات پرونده و تاریخچه قراردادهای «{detailEmployee.fullName}»</span>
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+          onClick={() => setDetailEmployeeId(null)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-4xl w-full p-4 sm:p-5 space-y-4 max-h-[92vh] overflow-y-auto shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800 gap-2">
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                  <History className="w-5 h-5 text-blue-600 shrink-0" />
+                  <span className="truncate">جزئیات پرونده و تاریخچه قراردادهای «{detailEmployee.fullName}»</span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   کد پرسنلی: {toPersianDigits(detailEmployee.personnelCode)} · سمت:{' '}
@@ -1735,10 +1750,12 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                 </p>
               </div>
               <button
+                type="button"
+                aria-label="بستن"
                 onClick={() => setDetailEmployeeId(null)}
-                className="p-1 text-slate-500 hover:text-slate-800 cursor-pointer"
+                className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
@@ -1931,13 +1948,19 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
 
       {/* مودال پیش‌نمایش و چاپ قرارداد تاریخی از تاریخچه قراردادهای کارمند */}
       {printingHistoryItem && (
-        <div className="fixed inset-0 z-[60] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-3xl w-full p-6 space-y-4 max-h-[92vh] overflow-y-auto">
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
-              <div>
+        <div
+          className="fixed inset-0 z-[60] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+          onClick={() => setPrintingHistoryItem(null)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-3xl w-full p-4 sm:p-5 space-y-4 max-h-[92vh] overflow-y-auto shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="min-w-0">
                 <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                  <FileSignature className="w-5 h-5 text-[#163B6D] dark:text-sky-400" />
-                  <span>
+                  <FileSignature className="w-4 h-4 text-[#163B6D] dark:text-sky-400 shrink-0" />
+                  <span className="truncate">
                     نسخه قابل چاپ قرارداد: {printingHistoryItem.assignment.contractTitle} (
                     {printingHistoryItem.assignment.contractCode})
                   </span>
@@ -1950,7 +1973,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                   {toPersianDigits(printingHistoryItem.assignment.endDate || '—')}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() =>
@@ -1959,22 +1982,23 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                       printingHistoryItem.employee
                     )
                   }
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 sm:px-4 h-9 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold cursor-pointer whitespace-nowrap"
                 >
                   <Printer className="w-4 h-4" />
-                  <span>چاپ مستقیم قرارداد (A4)</span>
+                  <span>چاپ مستقیم (A4)</span>
                 </button>
                 <button
                   type="button"
+                  aria-label="بستن"
                   onClick={() => setPrintingHistoryItem(null)}
-                  className="p-1.5 text-slate-500 hover:text-slate-800 cursor-pointer"
+                  className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                 >
-                  <X className="w-5 h-5" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
-            <div className="p-5 rounded-xl bg-slate-50 dark:bg-slate-950 border-2 border-[#163B6D]/30 text-xs leading-7 text-slate-800 dark:text-slate-200 whitespace-pre-wrap font-medium">
+            <div className="p-4 sm:p-5 rounded-xl bg-slate-50 dark:bg-slate-950 border-2 border-[#163B6D]/30 text-xs leading-7 text-slate-800 dark:text-slate-200 whitespace-pre-wrap font-medium">
               {
                 generatePopulatedHistoricalContractDocument({
                   historyEntry: printingHistoryItem.assignment,
@@ -1995,17 +2019,25 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
 
       {/* مودال ویرایش مشخصات کارگاه */}
       {editingWorkshop && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-2xl w-full p-6 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+          onClick={() => setEditingWorkshop(null)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-2xl w-full p-4 sm:p-5 space-y-4 max-h-[92vh] overflow-y-auto shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800 gap-2">
+              <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
                 ویرایش مشخصات کارگاه: {editingWorkshop.name}
               </h3>
               <button
+                type="button"
+                aria-label="بستن"
                 onClick={() => setEditingWorkshop(null)}
-                className="p-1 text-slate-500 hover:text-slate-800 cursor-pointer"
+                className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
@@ -2215,12 +2247,18 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
 
       {/* مودال مشاهده جزئیات کارگاه */}
       {detailWorkshop && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-2xl w-full p-6 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-              <div className="flex items-center gap-3">
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+          onClick={() => setDetailWorkshop(null)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-2xl w-full p-4 sm:p-5 space-y-4 max-h-[92vh] overflow-y-auto shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800 gap-2">
+              <div className="flex items-center gap-3 min-w-0">
                 {detailWorkshop.logoDataUrl && (
-                  <div className="w-12 h-12 rounded-xl border border-slate-200 bg-white p-1 flex items-center justify-center shrink-0">
+                  <div className="w-11 h-11 rounded-xl border border-slate-200 bg-white p-1 flex items-center justify-center shrink-0">
                     <img
                       src={detailWorkshop.logoDataUrl}
                       alt={`لوگوی ${detailWorkshop.name}`}
@@ -2228,18 +2266,20 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                     />
                   </div>
                 )}
-                <div>
-                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
                     جزئیات کارگاه: {detailWorkshop.name}
                   </h3>
-                  <p className="text-xs text-slate-500">{detailWorkshop.departmentSubtitle}</p>
+                  <p className="text-xs text-slate-500 truncate">{detailWorkshop.departmentSubtitle}</p>
                 </div>
               </div>
               <button
+                type="button"
+                aria-label="بستن"
                 onClick={() => setDetailWorkshop(null)}
-                className="p-1 text-slate-500 hover:text-slate-800 cursor-pointer"
+                className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 

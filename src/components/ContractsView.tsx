@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   FileSignature,
+  FileCheck2,
   Plus,
   Search,
   Edit3,
@@ -10,7 +11,6 @@ import {
   Trash2,
   CheckCircle2,
   ShieldAlert,
-  Scale,
   Briefcase,
   X,
   RefreshCw,
@@ -304,37 +304,37 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
   const activeYearLaw = annualLaws[form.referenceYear] || defaultLaw;
 
   return (
-    <div className="space-y-6">
-      {/* هدر مدیریت قراردادها */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 flex flex-wrap items-center justify-between gap-4 no-print">
-        <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
-            <FileSignature className="w-6 h-6" />
+    <div className="space-y-4">
+      {/* کارت عنوان متمایز و ریسپانسیو مدیریت قراردادهای کاری */}
+      <div className="bg-[#EEF4FC] dark:bg-slate-800/85 rounded-2xl border border-[#CFDEF2] dark:border-slate-700 px-4 py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-3 no-print">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+            <FileSignature className="w-4 h-4" />
           </div>
-          <div>
-            <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
-              مدیریت قراردادهای کاری (قانون کار و اختصاصی کارفرما)
+          <div className="min-w-0">
+            <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white whitespace-nowrap truncate">
+              مدیریت قراردادهای کاری
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <p className="hidden md:block text-xs text-slate-600 dark:text-slate-300 mt-0.5">
               انواع قراردادهای تمام‌وقت، پاره‌وقت و نوبت‌کاری را یک‌بار تعریف کنید و هنگام تعریف یا ویرایش پرسنل به آن‌ها اختصاص دهید.
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="grid grid-cols-2 gap-2 w-full md:w-auto md:flex md:items-center md:gap-2.5 shrink-0">
           <button
             onClick={() => openCreateModal('labor_law')}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 px-2 sm:px-3.5 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap min-w-0"
           >
-            <Scale className="w-4 h-4" />
-            <span>قرارداد جدید مطابق قانون کار</span>
+            <FileCheck2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span className="truncate">قرارداد مطابق قانون کار</span>
           </button>
           <button
             onClick={() => openCreateModal('custom_employer')}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold shadow-sm transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 px-2 sm:px-3.5 h-9 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap min-w-0"
           >
-            <Plus className="w-4 h-4" />
-            <span>قرارداد اختصاصی کارفرما</span>
+            <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span className="truncate">قرارداد اختصاصی کارفرما</span>
           </button>
         </div>
       </div>
@@ -588,17 +588,25 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
 
       {/* مودال تعریف / ویرایش قرارداد */}
       {showFormModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto no-print">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-4xl w-full p-6 space-y-5 max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto no-print"
+          onClick={() => setShowFormModal(false)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-4xl w-full p-4 sm:p-5 space-y-4 max-h-[92vh] overflow-y-auto shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800 gap-2">
+              <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
                 {editingId ? `ویرایش قرارداد: ${form.title}` : 'تعریف قرارداد کاری جدید'}
               </h3>
               <button
+                type="button"
+                aria-label="بستن"
                 onClick={() => setShowFormModal(false)}
-                className="p-1 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+                className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
@@ -607,14 +615,14 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleSwitchMethod('labor_law')}
-                className={`p-4 rounded-xl border text-right transition-all cursor-pointer ${
+                className={`p-3.5 rounded-xl border text-right transition-all cursor-pointer ${
                   form.method === 'labor_law'
                     ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/30'
                     : 'border-slate-200 dark:border-slate-800'
                 }`}
               >
-                <div className="flex items-center gap-2 font-extrabold text-sm text-slate-900 dark:text-white">
-                  <Scale className="w-4 h-4 text-emerald-600" />
+                <div className="flex items-center gap-2 font-extrabold text-xs sm:text-sm text-slate-900 dark:text-white">
+                  <FileCheck2 className="w-4 h-4 text-emerald-600" />
                   <span>روش اول: قرارداد مطابق قانون کار</span>
                 </div>
                 <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">
@@ -1135,25 +1143,33 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
 
       {/* مودال پیش‌نمایش و چاپ رسمی قرارداد (A4 / PDF) */}
       {previewContract && (
-        <div className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white text-slate-900 rounded-2xl border border-slate-300 max-w-3xl w-full p-7 space-y-5 max-h-[92vh] overflow-y-auto shadow-2xl">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 no-print">
-              <h3 className="text-base font-extrabold text-[#102C54]">
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+          onClick={() => setPreviewContract(null)}
+        >
+          <div
+            className="bg-white text-slate-900 rounded-2xl border border-slate-300 max-w-3xl w-full p-5 sm:p-6 space-y-4 max-h-[92vh] overflow-y-auto shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-200 no-print">
+              <h3 className="text-sm sm:text-base font-extrabold text-[#102C54] truncate">
                 پیش‌نمایش رسمی و چاپ قرارداد — {previewContract.code}
               </h3>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#163B6D] text-white text-xs font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 sm:px-4 h-9 rounded-xl bg-[#163B6D] text-white text-xs font-bold cursor-pointer whitespace-nowrap"
                 >
                   <Printer className="w-4 h-4" />
-                  <span>چاپ / خروجی PDF</span>
+                  <span>چاپ / PDF</span>
                 </button>
                 <button
+                  type="button"
+                  aria-label="بستن"
                   onClick={() => setPreviewContract(null)}
-                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+                  className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 text-rose-600 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                 >
-                  <X className="w-5 h-5" />
+                  <X className="w-4 h-4" />
                 </button>
               </div>
             </div>

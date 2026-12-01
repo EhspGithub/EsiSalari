@@ -269,27 +269,25 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
     <div className="w-full space-y-5">
       {!compactPreview && (
         <div className="space-y-4 no-print">
-          {/* بخش ۹ پرامپت: فیلترهای مرتبط (۱. کارگاه ۲. سال ۳. ماه) و جدول فهرست پرسنل در بالای صفحه فیش حقوقی */}
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
-                  <FileText className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                    فیش حقوقی — انتخاب دوره و فهرست پرسنل
-                  </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    کارگاه، سال و ماه را انتخاب کنید و سپس روی نام هر کارمند کلیک کنید تا فیش حقوقی کامل همان دوره در پایین نمایش داده شود.
-                  </p>
-                </div>
+          {/* کارت عنوان متمایز و کم‌ارتفاع فیش حقوقی */}
+          <div className="bg-[#EEF4FC] dark:bg-slate-800/85 rounded-2xl border border-[#CFDEF2] dark:border-slate-700 px-4 py-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+                <FileText className="w-4 h-4" />
               </div>
+              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+                فیش حقوقی — انتخاب دوره و فهرست پرسنل
+              </h2>
             </div>
+            <span className="hidden sm:inline-block text-[11px] font-bold text-[#163B6D] dark:text-sky-300 bg-white/80 dark:bg-slate-900/70 px-2.5 py-1 rounded-lg border border-[#C6D7EE] dark:border-slate-700 whitespace-nowrap">
+              {getMonthName(selectedMonth ?? attendance.month)} {toPersianDigits(selectedYear ?? attendance.year)}
+            </span>
+          </div>
 
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 space-y-3.5">
             {/* ۳ فیلتر مرتبط: ۱. کارگاه ۲. سال ۳. ماه */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
-              <div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              <div className="col-span-2 sm:col-span-1 min-w-0">
                 <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
                   ۱. کارگاه
                 </label>
@@ -305,7 +303,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                       if (firstInWs) onSelectEmployee(firstInWs.employee.id);
                     }
                   }}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                  className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
                 >
                   <option value="all">همه کارگاه‌ها ({toPersianDigits(workshops.length || 1)})</option>
                   {workshops.map((ws) => (
@@ -316,7 +314,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                 </select>
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
                   ۲. سال مالی
                 </label>
@@ -324,7 +322,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                   value={selectedYear ?? attendance.year}
                   onChange={(e) => onSelectYear?.(Number(e.target.value))}
                   disabled={!onSelectYear}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                  className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
                 >
                   {activeFiscalYears.map((fy) => (
                     <option key={fy.year} value={fy.year}>
@@ -334,7 +332,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                 </select>
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
                   ۳. ماه محاسبه
                 </label>
@@ -342,7 +340,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                   value={selectedMonth ?? attendance.month}
                   onChange={(e) => onSelectMonth?.(Number(e.target.value))}
                   disabled={!onSelectMonth}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                  className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
                 >
                   {PERSIAN_MONTHS.map((m) => (
                     <option key={m.id} value={m.id}>

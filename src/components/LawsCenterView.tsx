@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-  Scale,
+  ShieldCheck,
   RefreshCw,
   CheckCircle2,
   Copy,
@@ -157,27 +157,22 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
   ];
 
   return (
-    <div className="space-y-6">
-      {/* نوار بالایی مرکز قوانین */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-              <Scale className="w-6 h-6" />
+    <div className="space-y-4">
+      {/* کارت عنوان متمایز و کم‌ارتفاع بیمه، مالیات و قوانین */}
+      <div className="bg-[#EEF4FC] dark:bg-slate-800/85 rounded-2xl border border-[#CFDEF2] dark:border-slate-700 px-4 py-3 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+              <ShieldCheck className="w-4 h-4" />
             </div>
-            <div>
-              <h2 className="text-lg font-extrabold text-slate-900 dark:text-white">
-                مرکز هوشمند قوانین و بخشنامه‌های سالانه حقوق و دستمزد
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                قوانین هر سال مالی به‌صورت کاملاً مستقل ذخیره می‌شوند و تغییر قوانین سال جدید فیش‌های سال‌های قبل را تغییر نمی‌دهد.
-              </p>
-            </div>
+            <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+              بیمه، مالیات و قوانین سالانه حقوق و دستمزد
+            </h2>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             {/* انتخاب پویا سال مالی */}
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-white/80 dark:bg-slate-900 rounded-xl border border-[#C6D7EE] dark:border-slate-700">
               {availableYears.map((yr) => (
                 <button
                   key={yr}

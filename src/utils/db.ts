@@ -56,7 +56,7 @@ export const INITIAL_FISCAL_YEARS: FiscalYearRecord[] = [
     endDate: '1404/12/29',
     lawReferenceYear: 1404,
     isActive: true,
-    isDefault: true,
+    isDefault: false,
     isClosed: false,
     createdAt: '1404/01/01',
   },
@@ -67,7 +67,7 @@ export const INITIAL_FISCAL_YEARS: FiscalYearRecord[] = [
     endDate: '1405/12/29',
     lawReferenceYear: 1405,
     isActive: true,
-    isDefault: false,
+    isDefault: true,
     isClosed: false,
     createdAt: '1405/01/01',
   },
@@ -1908,7 +1908,7 @@ export function getDefaultSnapshot(): PayrollDatabaseSnapshot {
     };
   });
   return {
-    version: '1.6.0',
+    version: '1.7.0',
     exportedAt: new Date().toISOString(),
     demoDataCleared: false,
     fiscalYears: INITIAL_FISCAL_YEARS.map((fy) => ({ ...fy })),
@@ -2374,10 +2374,21 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
     ? { ...defaults.annualLaws, ...raw.annualLaws }
     : defaults.annualLaws;
 
-  const fiscalYears: FiscalYearRecord[] =
+  const rawFiscalYears: FiscalYearRecord[] =
     Array.isArray(raw.fiscalYears) && raw.fiscalYears.length > 0
       ? raw.fiscalYears
       : defaults.fiscalYears;
+
+  const isPre170 = !raw.version || raw.version < '1.7.0';
+  const has1405 = rawFiscalYears.some((fy) => fy.year === 1405 && fy.isActive);
+  const currentDefault = rawFiscalYears.find((fy) => fy.isDefault);
+  const fiscalYears: FiscalYearRecord[] =
+    isPre170 && has1405 && (!currentDefault || currentDefault.year === 1404)
+      ? rawFiscalYears.map((fy) => ({
+          ...fy,
+          isDefault: fy.year === 1405,
+        }))
+      : rawFiscalYears;
 
   const rawAttendance = Array.isArray(raw.attendanceRecords)
     ? raw.attendanceRecords.length > 0 || isCleared
@@ -2410,7 +2421,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
   }));
 
   return {
-    version: '1.6.0',
+    version: '1.7.0',
     exportedAt: raw.exportedAt || new Date().toISOString(),
     demoDataCleared: isCleared,
     fiscalYears,
@@ -2512,7 +2523,7 @@ export async function loadDatabaseFromIndexedDB(): Promise<PayrollDatabaseSnapsh
 export async function saveDatabaseToIndexedDB(snapshot: PayrollDatabaseSnapshot): Promise<void> {
   const updated: PayrollDatabaseSnapshot = {
     ...snapshot,
-    version: '1.6.0',
+    version: '1.7.0',
     exportedAt: new Date().toISOString(),
   };
   saveToLocalStorageFallback(updated);

@@ -4,15 +4,12 @@ import {
   Users,
   Clock,
   Sliders,
-  Scale,
+  ShieldCheck,
+  Calculator,
   FileBarChart2,
   Settings,
   Search,
   Calendar,
-  UserPlus,
-  DollarSign,
-  FileText,
-  CheckCircle2,
   Printer,
   ChevronRight,
   ChevronLeft,
@@ -104,11 +101,12 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [attendanceOpenFormSignal, setAttendanceOpenFormSignal] = useState(0);
+  const [attendanceResetListSignal, setAttendanceResetListSignal] = useState(0);
   const [darkMode, setDarkMode] = useState(false);
 
   const [selectedWorkshopId, setSelectedWorkshopId] = useState('ws-parsian-1');
-  const [selectedYear, setSelectedYear] = useState(1404);
-  const [selectedMonth, setSelectedMonth] = useState(8); // آبان ۱۴۰۴
+  const [selectedYear, setSelectedYear] = useState(1405);
+  const [selectedMonth, setSelectedMonth] = useState(8); // آبان ۱۴۰۵
   const [selectedEmployeeId, setSelectedEmployeeId] = useState('emp-1023');
   const [globalSearch, setGlobalSearch] = useState('');
 
@@ -906,7 +904,7 @@ export default function App() {
     }));
   };
 
-  // ۱۱ گزینه دقیق منوی اصلی سامانه به ترتیب الزامی بخش ۳ پرامپت (مشترک در سایدبار دسکتاپ و شبکه ۳ ستونی خانه)
+  // ۱۱ گزینه دقیق منوی اصلی سامانه با آیکون‌های هماهنگ و تخصصی
   const navItems: Array<{
     id: NavTabId;
     order: number;
@@ -921,15 +919,22 @@ export default function App() {
     { id: 'loans', order: 5, label: 'مساعده‌ها و وام‌ها', shortTitle: 'مساعده و وام', icon: Wallet },
     { id: 'payslip', order: 6, label: 'فیش حقوقی', shortTitle: 'فیش حقوقی', icon: Printer },
     { id: 'salary_items', order: 7, label: 'تنظیمات حقوق', shortTitle: 'تنظیمات حقوق', icon: Sliders },
-    { id: 'laws_insurance_tax', order: 8, label: 'بیمه، مالیات و قوانین', shortTitle: 'بیمه و قوانین', icon: Scale },
+    { id: 'laws_insurance_tax', order: 8, label: 'بیمه، مالیات و قوانین', shortTitle: 'بیمه و قوانین', icon: ShieldCheck },
     { id: 'severance', order: 9, label: 'سنوات و تسویه‌حساب', shortTitle: 'سنوات و تسویه', icon: Award },
     { id: 'reports', order: 10, label: 'گزارش و آمار', shortTitle: 'گزارش و آمار', icon: FileBarChart2 },
     { id: 'settings_guide', order: 11, label: 'تنظیمات و راهنما', shortTitle: 'تنظیمات و راهنما', icon: Settings },
   ];
 
+  const handleSelectNavTab = (tabId: NavTabId) => {
+    if (tabId === 'attendance') {
+      setAttendanceResetListSignal((s) => s + 1);
+    }
+    setActiveTab(tabId);
+  };
+
   return (
     <div
-      className="min-h-screen md:h-screen md:overflow-hidden flex bg-[#F4F7FB] dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+      className="min-h-screen md:h-screen md:overflow-hidden flex bg-[#F4F7FB] dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-x-hidden"
       dir="rtl"
     >
       {/* سایدبار اصلی سمت راست (ثابت در نسخه دسکتاپ و ویندوز) */}
@@ -938,18 +943,18 @@ export default function App() {
           sidebarCollapsed ? 'w-20' : 'w-64'
         }`}
       >
-        <div className="p-5 flex items-center justify-between border-b border-white/10">
+        <div className="px-4 py-4 flex items-center justify-between border-b border-white/10">
           <div
             onClick={() => setActiveTab('dashboard')}
-            className="flex items-center gap-3 overflow-hidden cursor-pointer"
+            className="flex items-center gap-2.5 overflow-hidden cursor-pointer"
           >
-            <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
-              <Scale className="w-6 h-6 text-sky-300" />
+            <div className="w-9 h-9 rounded-xl bg-sky-500/20 border border-sky-400/25 flex items-center justify-center shrink-0">
+              <Calculator className="w-5 h-5 text-sky-300" />
             </div>
             {!sidebarCollapsed && (
               <div className="leading-tight">
                 <div className="font-extrabold text-[13px] text-white whitespace-nowrap">
-                  سامانه جامع حقوق و دستمزد
+                  سامانه حقوق و دستمزد
                 </div>
                 <div className="font-extrabold text-sm text-sky-300 whitespace-nowrap">
                   نسیم
@@ -970,16 +975,16 @@ export default function App() {
           </button>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1.5 overflow-y-auto">
+        <nav className="flex-1 p-2.5 space-y-1 overflow-y-auto">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
             return (
               <button
                 key={item.id}
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => handleSelectNavTab(item.id)}
                 title={sidebarCollapsed ? `${toPersianDigits(item.order)}. ${item.label}` : undefined}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                   isActive
                     ? 'bg-[#2574F5] text-white shadow-md shadow-blue-600/25'
                     : 'text-slate-300 hover:bg-white/10 hover:text-white'
@@ -997,154 +1002,180 @@ export default function App() {
         </nav>
 
         {!sidebarCollapsed && (
-          <div className="p-4 border-t border-white/10 text-[11px] text-slate-400 space-y-1">
-            <div className="font-bold text-slate-200">سامانه جامع حقوق و دستمزد نسیم</div>
-            <div>نسخه تجاری v1.6.0</div>
+          <div className="px-4 py-3 border-t border-white/10 text-[11px] text-slate-300 space-y-0.5">
+            <div className="font-bold text-slate-100">سامانه حقوق و دستمزد نسیم</div>
+            <div className="text-[11px] text-sky-300/90 font-medium">نسخه وب v1.7.0</div>
+            <div className="text-[10px] text-slate-400/90 pt-0.5">
+              طراحی توسط دکتر (مهندس حسن‌پور)
+            </div>
           </div>
         )}
       </aside>
 
-      {/* بخش محتوای اصلی با هدر ثابت و اسکرول مستقل بدنه محتوا */}
+      {/* بخش محتوای اصلی با هدر ثابت و یکپارچه در تمام منوها */}
       <div className="flex-1 flex flex-col min-w-0 md:h-screen md:overflow-hidden pb-16 md:pb-0">
-        {/* نوار بالای صفحه (ثابت) — بدون منوی همبرگری موبایل طبق بخش ۲ پرامپت */}
-        <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0 z-30 no-print">
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setActiveTab('dashboard')}
-              title="صفحه اصلی (درگاه منوها)"
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${
-                activeTab === 'dashboard'
-                  ? 'bg-[#163B6D] text-white'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
-              }`}
-            >
-              <Home className="w-4 h-4" />
-              <span>خانه</span>
-            </button>
+        {/* هدر یکپارچه با پس‌زمینه ملایم غیرسفید (ثابت در تمام صفحات) */}
+        <header className="bg-[#E5EEF9] dark:bg-slate-900 border-b border-[#C6D7EE] dark:border-slate-800 px-3 sm:px-5 py-2.5 shrink-0 z-30 no-print">
+          {/* هدر دسکتاپ */}
+          <div className="hidden md:flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setActiveTab('dashboard')}
+                title="صفحه اصلی (درگاه منوها)"
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${
+                  activeTab === 'dashboard'
+                    ? 'bg-[#163B6D] text-white shadow-xs'
+                    : 'bg-white/80 dark:bg-slate-800 text-[#163B6D] dark:text-slate-200 hover:bg-white border border-[#C6D7EE] dark:border-slate-700'
+                }`}
+              >
+                <Home className="w-4 h-4" />
+                <span>خانه</span>
+              </button>
 
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 flex items-center justify-center">
-                <Calendar className="w-5 h-5" />
+              <div className="flex items-center gap-2 bg-white/80 dark:bg-slate-800/90 border border-[#C6D7EE] dark:border-slate-700 rounded-xl px-2.5 py-1.5">
+                <Calendar className="w-4 h-4 text-[#163B6D] dark:text-sky-400 shrink-0" />
+                <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                  سال مالی:
+                </span>
+                <select
+                  aria-label="انتخاب سال مالی"
+                  value={selectedYear}
+                  onChange={(e) => setSelectedYear(Number(e.target.value))}
+                  className="text-xs font-extrabold text-[#163B6D] dark:text-sky-300 bg-transparent focus:outline-none cursor-pointer"
+                >
+                  {sortedFiscalYears
+                    .filter((fy) => fy.isActive || fy.year === selectedYear)
+                    .map((fy) => (
+                      <option key={fy.year} value={fy.year} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
+                        {toPersianDigits(fy.year)}
+                      </option>
+                    ))}
+                </select>
+                {activeFiscalYear && activeFiscalYear.lawReferenceYear !== selectedYear && (
+                  <span className="text-[10px] text-slate-500 whitespace-nowrap">
+                    (قوانین {toPersianDigits(activeFiscalYear.lawReferenceYear)})
+                  </span>
+                )}
               </div>
-              <div className="leading-tight">
-                <div className="text-xs font-extrabold text-slate-900 dark:text-white">
-                  {getMonthName(selectedMonth)} {toPersianDigits(selectedYear)}
+            </div>
+
+            {/* جستجو در بخش‌ها و پرسنل */}
+            <div className="flex-1 max-w-md mx-auto">
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={globalSearch}
+                  onChange={(e) => {
+                    setGlobalSearch(e.target.value);
+                    if (e.target.value.trim() && activeTab !== 'personnel') {
+                      setActiveTab('personnel');
+                    }
+                  }}
+                  placeholder="جستجو در بخش‌ها و پرسنل..."
+                  className="w-full pl-9 pr-3.5 py-1.5 rounded-xl border border-[#C6D7EE] dark:border-slate-700 bg-white/90 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+            </div>
+
+            {/* سمت چپ هدر دسکتاپ: تغییر تم و مدیر سیستم، خوش‌آمدید */}
+            <div className="flex items-center gap-2.5 shrink-0">
+              <button
+                onClick={() => setDarkMode(!darkMode)}
+                title="تغییر حالت روشن / تاریک"
+                className="p-2 rounded-xl bg-white/80 dark:bg-slate-800 border border-[#C6D7EE] dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 cursor-pointer"
+              >
+                {darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+              </button>
+
+              <div className="flex items-center gap-2 border-r border-[#BDD0E8] dark:border-slate-700 pr-2.5">
+                <div className="text-left leading-tight">
+                  <div className="text-xs font-extrabold text-slate-900 dark:text-white whitespace-nowrap">
+                    مدیر سیستم، خوش‌آمدید
+                  </div>
                 </div>
-                <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
-                  <span>سال مالی:</span>
-                  <select
-                    value={selectedYear}
-                    onChange={(e) => setSelectedYear(Number(e.target.value))}
-                    className="font-bold text-blue-700 dark:text-blue-400 bg-transparent focus:outline-none cursor-pointer"
-                  >
-                    {sortedFiscalYears
-                      .filter((fy) => fy.isActive || fy.year === selectedYear)
-                      .map((fy) => (
-                        <option key={fy.year} value={fy.year}>
-                          {toPersianDigits(fy.year)}
-                          {fy.isDefault ? ' (پیش‌فرض)' : ''}
-                        </option>
-                      ))}
-                  </select>
-                  {activeFiscalYear && activeFiscalYear.lawReferenceYear !== selectedYear && (
-                    <span className="text-[10px] text-slate-400">
-                      (مبنای قوانین: {toPersianDigits(activeFiscalYear.lawReferenceYear)})
-                    </span>
-                  )}
+                <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-[#133863] to-blue-500 text-white font-bold text-[11px] flex items-center justify-center shadow-xs shrink-0">
+                  م‌س
                 </div>
               </div>
             </div>
           </div>
 
-          {/* جستجو در بخش‌ها و پرسنل */}
-          <div className="flex-1 max-w-md mx-auto hidden sm:block">
-            <div className="relative">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={globalSearch}
-                onChange={(e) => {
-                  setGlobalSearch(e.target.value);
-                  if (e.target.value.trim() && activeTab !== 'personnel') {
-                    setActiveTab('personnel');
-                  }
-                }}
-                placeholder="جستجو در بخش‌ها و پرسنل..."
-                className="w-full pl-10 pr-4 py-2 rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
-              />
+          {/* هدر موبایل: فشرده، تک‌خطی، بدون تکرار عنوان «خانه» */}
+          <div className="flex md:hidden items-center justify-between gap-2 flex-nowrap">
+            <div className="flex items-center gap-1.5 bg-white/85 dark:bg-slate-800 border border-[#C6D7EE] dark:border-slate-700 rounded-lg px-2 py-1 shrink-0">
+              <Calendar className="w-3.5 h-3.5 text-[#163B6D] dark:text-sky-400 shrink-0" />
+              <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                سال مالی:
+              </span>
+              <select
+                aria-label="انتخاب سال مالی"
+                value={selectedYear}
+                onChange={(e) => setSelectedYear(Number(e.target.value))}
+                className="text-xs font-extrabold text-[#163B6D] dark:text-sky-300 bg-transparent focus:outline-none cursor-pointer"
+              >
+                {sortedFiscalYears
+                  .filter((fy) => fy.isActive || fy.year === selectedYear)
+                  .map((fy) => (
+                    <option key={fy.year} value={fy.year} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
+                      {toPersianDigits(fy.year)}
+                    </option>
+                  ))}
+              </select>
             </div>
-          </div>
 
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setDarkMode(!darkMode)}
-              title="تغییر حالت روشن / تاریک"
-              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-            >
-              {darkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
-            </button>
-
-            <div className="flex items-center gap-2.5 pl-1 border-r border-slate-200 dark:border-slate-800 pr-3">
-              <div className="text-left leading-tight">
-                <div className="text-xs font-extrabold text-slate-900 dark:text-white">
-                  مدیر سیستم
+            <div className="flex items-center gap-1.5 min-w-0">
+              <button
+                onClick={() => setDarkMode(!darkMode)}
+                title="تغییر حالت روشن / تاریک"
+                className="p-1.5 rounded-lg bg-white/85 dark:bg-slate-800 border border-[#C6D7EE] dark:border-slate-700 text-slate-600 dark:text-slate-300 shrink-0 cursor-pointer"
+              >
+                {darkMode ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5" />}
+              </button>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-[11px] font-extrabold text-slate-800 dark:text-slate-100 whitespace-nowrap truncate">
+                  مدیر سیستم، خوش‌آمدید
+                </span>
+                <div className="w-7 h-7 rounded-full bg-gradient-to-tr from-[#133863] to-blue-500 text-white font-bold text-[10px] flex items-center justify-center shrink-0">
+                  م‌س
                 </div>
-                <div className="text-[11px] text-slate-500">خوش آمدید!</div>
-              </div>
-              <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-[#133863] to-blue-500 text-white font-bold text-xs flex items-center justify-center shadow-xs">
-                م‌س
               </div>
             </div>
           </div>
         </header>
 
         {/* محتوای صفحه بر اساس تب فعال — تنها ناحیه اسکرول‌شونده در دسکتاپ */}
-        <main className="flex-1 md:overflow-y-auto">
-          <div className="p-4 sm:p-6 max-w-[1440px] w-full mx-auto space-y-6">
-          {/* صفحه اصلی («خانه»): حذف کامل کارت‌های داشبورد و نمایش ۱۱ منوی اصلی به‌صورت شبکه سه‌ستونی (grid-cols-3) */}
+        <main className="flex-1 md:overflow-y-auto overflow-x-hidden">
+          <div className="p-3 sm:p-5 max-w-[1440px] w-full mx-auto space-y-4">
+          {/* صفحه اصلی («خانه»): کارت عنوان باریک و متمایز + شبکه ۴ ستونه دسکتاپ / ۳ ستونه موبایل */}
           {activeTab === 'dashboard' && (
-            <div className="space-y-5">
-              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 rounded-2xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
-                    <Scale className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <h1 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                      سامانه جامع حقوق و دستمزد نسیم
-                    </h1>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      درگاه دسترسی سریع به ۱۱ ماژول اصلی سامانه — روی هر بخش کلیک کنید
-                    </p>
-                  </div>
+            <div className="space-y-4">
+              <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 shadow-sm border border-[#1E4F8A]/40 flex items-center gap-3">
+                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-white/15 border border-white/20 flex items-center justify-center shrink-0">
+                  <Calculator className="w-5 h-5 text-sky-200" />
                 </div>
-                <span className="text-[11px] font-bold px-3 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-[#163B6D] dark:text-sky-300">
-                  دوره فعال: {getMonthName(selectedMonth)} {toPersianDigits(selectedYear)}
-                </span>
+                <h1 className="text-sm sm:text-base font-extrabold tracking-tight text-white whitespace-nowrap truncate">
+                  سامانه حقوق و دستمزد نسیم
+                </h1>
               </div>
 
-              {/* چیدمان سه‌ستونی (Three-Column Grid) برای ۱۱ منوی اصلی به ترتیب استاندارد ۱ تا ۱۱ */}
-              <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
+              {/* چیدمان ۴ ستونه در دسکتاپ و ۳ ستونه در موبایل بدون عناوین اضافی «بخش ۱» */}
+              <div className="grid grid-cols-3 md:grid-cols-4 gap-2.5 sm:gap-3.5">
                 {navItems.map((item) => {
                   const Icon = item.icon;
                   return (
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => setActiveTab(item.id)}
-                      className="group bg-white dark:bg-slate-900 hover:bg-blue-50/70 dark:hover:bg-slate-800/80 border border-slate-200 dark:border-slate-800 hover:border-[#2574F5] rounded-2xl p-3 sm:p-5 flex flex-col items-center justify-center text-center gap-2 sm:gap-3 shadow-xs hover:shadow-md transition-all cursor-pointer min-h-[96px] sm:min-h-[124px]"
+                      onClick={() => handleSelectNavTab(item.id)}
+                      className="group bg-white dark:bg-slate-900 hover:bg-[#EDF4FC] dark:hover:bg-slate-800/80 border border-slate-200/90 dark:border-slate-800 hover:border-[#2574F5] rounded-2xl p-2.5 sm:p-4 flex flex-col items-center justify-center text-center gap-2 sm:gap-2.5 shadow-xs hover:shadow-md transition-all cursor-pointer min-h-[88px] sm:min-h-[104px]"
                     >
-                      <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-[#EFF5FC] dark:bg-slate-800 group-hover:bg-[#163B6D] text-[#163B6D] dark:text-sky-300 group-hover:text-white flex items-center justify-center transition-colors shrink-0">
-                        <Icon className="w-5 h-5 sm:w-6 sm:h-6" />
+                      <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-[#EAF2FC] dark:bg-slate-800 group-hover:bg-[#163B6D] text-[#163B6D] dark:text-sky-300 group-hover:text-white flex items-center justify-center transition-colors shrink-0">
+                        <Icon className="w-5 h-5" />
                       </div>
-                      <div className="space-y-0.5">
-                        <div className="text-[11px] sm:text-xs font-extrabold text-slate-900 dark:text-white leading-snug">
-                          {item.label}
-                        </div>
-                        <div className="text-[10px] text-slate-400 font-bold hidden sm:block">
-                          بخش {toPersianDigits(item.order)}
-                        </div>
+                      <div className="text-[11px] sm:text-xs font-extrabold text-slate-900 dark:text-white leading-snug">
+                        {item.label}
                       </div>
                     </button>
                   );
@@ -1162,6 +1193,7 @@ export default function App() {
               finalizedPayslips={db.finalizedPayslips}
               currentLaw={currentLaw}
               selectedWorkshopId={selectedWorkshopId}
+              externalSearchQuery={globalSearch}
               onSelectWorkshop={setSelectedWorkshopId}
               onAddWorkshop={handleAddWorkshop}
               onUpdateWorkshop={handleUpdateWorkshop}
@@ -1240,6 +1272,7 @@ export default function App() {
               allAttendanceRecords={db.attendanceRecords}
               allFinalizedPayslips={db.finalizedPayslips}
               openFormSignal={attendanceOpenFormSignal}
+              resetListSignal={attendanceResetListSignal}
               onFinalizePayslip={handleFinalizePayslip}
               onOpenLoansModule={() => setActiveTab('loans')}
               currentLaw={currentLaw}
@@ -1366,7 +1399,8 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setMobileMoreOpen(false)}
-                  className="p-1 text-slate-500"
+                  aria-label="بستن"
+                  className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1380,7 +1414,7 @@ export default function App() {
                       key={item.id}
                       type="button"
                       onClick={() => {
-                        setActiveTab(item.id);
+                        handleSelectNavTab(item.id);
                         setMobileMoreOpen(false);
                       }}
                       className={`p-3 rounded-xl border flex flex-col items-center justify-center text-center gap-1.5 text-[11px] font-bold ${
@@ -1431,7 +1465,7 @@ export default function App() {
             type="button"
             onClick={() => {
               setMobileMoreOpen(false);
-              setActiveTab('attendance');
+              handleSelectNavTab('attendance');
             }}
             className={`flex flex-col items-center gap-0.5 text-[11px] font-bold cursor-pointer ${
               activeTab === 'attendance' && !mobileMoreOpen ? 'text-blue-600' : 'text-slate-500'

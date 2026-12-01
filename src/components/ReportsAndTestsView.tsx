@@ -390,28 +390,22 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
   // حالت ۱: منوی مستقل «گزارش و آمار» (فقط گزارش جامع حقوق، بیمه و مالیات)
   if (mode === 'reports') {
     return (
-      <div className="space-y-5">
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
-              <FileSpreadsheet className="w-5 h-5" />
+      <div className="space-y-4">
+        <div className="bg-[#EEF4FC] dark:bg-slate-800/85 rounded-2xl border border-[#CFDEF2] dark:border-slate-700 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+              <FileSpreadsheet className="w-4 h-4" />
             </div>
-            <div>
-              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                گزارش جامع لیست حقوق، بیمه تأمین اجتماعی و مالیات
-              </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                دوره {getMonthName(selectedMonth)} {toPersianDigits(selectedYear)} ·{' '}
-                {toPersianDigits(filteredPayrolls.length)} نفر
-              </p>
-            </div>
+            <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+              گزارش لیست حقوق، بیمه و مالیات ({getMonthName(selectedMonth)} {toPersianDigits(selectedYear)})
+            </h2>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={workshopFilter}
               onChange={(e) => setWorkshopFilter(e.target.value)}
-              className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+              className="px-2.5 h-9 rounded-xl border border-[#C6D7EE] dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold"
             >
               <option value="all">همه کارگاه‌ها ({toPersianDigits(workshops.length)})</option>
               {workshops.map((w) => (
@@ -602,9 +596,9 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
 
   // حالت ۲: منوی یکپارچه «تنظیمات و راهنما» (۴ تب منظم: پشتیبانی و پاکسازی، سال مالی، تنظیمات ظاهر فیش حقوقی، راهنما و آموزش)
   return (
-    <div className="space-y-5">
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl w-full sm:w-auto">
+    <div className="space-y-4">
+      <div className="bg-[#EEF4FC] dark:bg-slate-800/85 rounded-2xl border border-[#CFDEF2] dark:border-slate-700 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 p-1 bg-white/80 dark:bg-slate-900 rounded-xl border border-[#C6D7EE] dark:border-slate-700 w-full sm:w-auto">
           <button
             type="button"
             onClick={() => setSettingsTab('backup')}
@@ -1343,15 +1337,21 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
 
       {/* مودال تأیید پاک‌سازی اطلاعات پیش‌فرض */}
       {showCleanupModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-xl w-full p-6 space-y-5">
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+          onClick={() => setShowCleanupModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-xl w-full p-4 sm:p-5 space-y-4 shadow-2xl"
+          >
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-start gap-3">
-                <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 flex items-center justify-center shrink-0">
-                  <AlertTriangle className="w-5 h-5" />
+                <div className="w-9 h-9 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-600 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
                     تأیید پاک‌سازی اطلاعات پیش‌فرض (داده‌های نمونه)
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
@@ -1361,10 +1361,11 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
               </div>
               <button
                 type="button"
+                aria-label="بستن"
                 onClick={() => setShowCleanupModal(false)}
-                className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+                className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
@@ -1471,20 +1472,27 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
 
       {/* مودال افزودن / ویرایش سال مالی */}
       {showFiscalModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-6 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowFiscalModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-4 sm:p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-center justify-between pb-2.5 border-b border-slate-200 dark:border-slate-800 gap-2">
+              <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
                 {editingFiscalYear
                   ? `ویرایش سال مالی ${toPersianDigits(editingFiscalYear)}`
                   : 'افزودن سال مالی جدید'}
               </h3>
               <button
                 type="button"
+                aria-label="بستن"
                 onClick={() => setShowFiscalModal(false)}
-                className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
+                className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 

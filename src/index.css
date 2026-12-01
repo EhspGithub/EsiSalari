@@ -6,9 +6,12 @@
     font-family: 'Vazirmatn', system-ui, -apple-system, sans-serif;
   }
 
+  html,
   body {
     font-family: 'Vazirmatn', system-ui, -apple-system, sans-serif;
     direction: rtl;
+    overflow-x: hidden;
+    max-width: 100%;
   }
 }
 

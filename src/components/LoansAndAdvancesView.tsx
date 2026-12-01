@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   Wallet,
   Plus,
-  Search,
   Edit3,
   Eye,
   CheckCircle2,
@@ -15,7 +14,6 @@ import {
   Zap,
   ArrowRight,
   Calendar,
-  SlidersHorizontal,
 } from 'lucide-react';
 import {
   AttendanceRecord,
@@ -94,6 +92,22 @@ function getStatusTextClass(status: InstallmentStatus): string {
     default:
       return 'text-slate-600 dark:text-slate-400 font-semibold';
   }
+}
+
+/**
+ * تبدیل ایمن رشته مبلغ (شامل ارقام فارسی، عربی، ویرگول و فاصله) به عدد صحیح غیرمنفی
+ */
+export function parseNumericAmountInput(raw: string | number): number {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? Math.max(0, Math.round(raw)) : 0;
+  }
+  const normalized = String(raw)
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 1776))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632))
+    .replace(/[^0-9]/g, '');
+  if (!normalized) return 0;
+  const parsed = Number(normalized);
+  return Number.isFinite(parsed) ? Math.max(0, Math.round(parsed)) : 0;
 }
 
 export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
@@ -397,8 +411,9 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
       setFormError('وارد کردن عنوان یا شرح پرداخت الزامی است.');
       return;
     }
-    if (previewInstallmentsSum <= 0) {
-      setFormError('مبلغ کل تسهیلات باید بیشتر از صفر باشد.');
+    const cleanTotalAmount = parseNumericAmountInput(formTotalAmount);
+    if (cleanTotalAmount <= 0 || previewInstallmentsSum <= 0) {
+      setFormError('مبلغ کل پرداختی باید یک عدد صحیح بیشتر از صفر باشد.');
       return;
     }
 
@@ -411,7 +426,7 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
       employee: emp,
       type: formType,
       title: formTitle.trim(),
-      totalAmount: formTotalAmount,
+      totalAmount: cleanTotalAmount,
       paymentDate: formPaymentDate.trim() || formatJalaliDateString(selectedYear, selectedMonth, 1),
       installmentsCount: Math.max(1, Math.min(120, Math.floor(formInstallmentsCount || 1))),
       startYear: formStartYear,
@@ -1006,10 +1021,10 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
                         {isEditingThis ? (
                           <div className="flex flex-col items-center gap-1.5 py-1">
                             <input
-                              type="number"
-                              min={inst.deductedAmount + coveredNonPayroll}
+                              type="text"
+                              inputMode="numeric"
                               value={adjustAmount}
-                              onChange={(e) => setAdjustAmount(Math.max(0, Number(e.target.value)))}
+                              onChange={(e) => setAdjustAmount(parseNumericAmountInput(e.target.value))}
                               className="w-32 px-2 py-1 rounded-lg border border-blue-400 bg-white dark:bg-slate-800 text-xs font-bold tabular-nums text-center"
                             />
                             <input
@@ -1178,19 +1193,24 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
 
         {/* مودال ویرایش مشخصات تسهیلات */}
         {showEditModal && (
-          <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setShowEditModal(false)}
+          >
             <form
               onSubmit={handleEditFacilitySubmit}
-              className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4 shadow-xl"
             >
-              <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
-                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+              <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800 gap-2">
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
                   ویرایش اطلاعات تسهیلات (با ثبت تاریخچه)
                 </h3>
                 <button
                   type="button"
+                  aria-label="بستن"
                   onClick={() => setShowEditModal(false)}
-                  className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1258,19 +1278,24 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
 
         {/* مودال تسویه زودتر از موعد */}
         {showEarlySettleModal && (
-          <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setShowEarlySettleModal(false)}
+          >
             <form
               onSubmit={handleConfirmEarlySettlement}
-              className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4 shadow-xl"
             >
-              <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
-                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+              <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800 gap-2">
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
                   ثبت تسویه زودتر از موعد
                 </h3>
                 <button
                   type="button"
+                  aria-label="بستن"
                   onClick={() => setShowEarlySettleModal(false)}
-                  className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1324,19 +1349,24 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
 
         {/* مودال بخشودگی بخشی از بدهی */}
         {showForgivenessModal && (
-          <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setShowForgivenessModal(false)}
+          >
             <form
               onSubmit={handleConfirmForgiveness}
-              className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4 shadow-xl"
             >
-              <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
-                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+              <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800 gap-2">
+                <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
                   ثبت بخشودگی بخشی از بدهی
                 </h3>
                 <button
                   type="button"
+                  aria-label="بستن"
                   onClick={() => setShowForgivenessModal(false)}
-                  className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                  className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1347,14 +1377,13 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
                     مبلغ بخشودگی (تومان) — حداکثر {formatToman(selectedLoan.remainingAmount)}
                   </label>
                   <input
-                    type="number"
-                    min={1}
-                    max={selectedLoan.remainingAmount}
+                    type="text"
+                    inputMode="numeric"
                     required
                     value={forgiveAmount}
                     onChange={(e) =>
                       setForgiveAmount(
-                        Math.min(selectedLoan.remainingAmount, Math.max(0, Number(e.target.value)))
+                        Math.min(selectedLoan.remainingAmount, parseNumericAmountInput(e.target.value))
                       )
                     }
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-extrabold tabular-nums"
@@ -1408,238 +1437,104 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
   // نمای اصلی ماژول «مساعده‌ها و وام‌ها» (مدیریت فهرست + گزارش‌های هفت‌گانه)
   // =========================================================================
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {notice && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 text-xs font-bold flex items-center gap-2">
+        <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 text-xs font-bold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
           <span>{notice}</span>
         </div>
       )}
 
-      {/* هدر ماژول */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
-            <Wallet className="w-5 h-5" />
+      {/* کارت عنوان متمایز و کم‌ارتفاع «مساعده‌ها و وام‌ها» (۳ دکمه در یک ردیف در موبایل و دسکتاپ) */}
+      <div className="bg-[#EEF4FC] dark:bg-slate-800/85 rounded-2xl border border-[#CFDEF2] dark:border-slate-700 px-4 py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+            <Wallet className="w-4 h-4" />
           </div>
-          <div>
-            <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-              مدیریت مساعده‌ها، وام‌ها و برنامه اقساط کارکنان
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              دوره فعال {getMonthName(selectedMonth)} {toPersianDigits(selectedYear)} ·{' '}
-              {toPersianDigits(enrichedLoans.length)} پرونده تسهیلات ثبت‌شده
-            </p>
-          </div>
+          <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white whitespace-nowrap truncate">
+            مساعده‌ها و وام‌ها
+          </h2>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl">
-            <button
-              type="button"
-              onClick={() => setViewMode('manage')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                viewMode === 'manage'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-              }`}
-            >
-              مدیریت تسهیلات
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('reports')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                viewMode === 'reports'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
-              }`}
-            >
-              گزارش‌های تحلیلی
-            </button>
-          </div>
-
+        <div className="grid grid-cols-3 gap-1.5 w-full md:w-auto md:flex md:items-center md:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setViewMode('manage')}
+            className={`inline-flex items-center justify-center h-9 px-2 sm:px-3.5 rounded-xl text-[11px] sm:text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap min-w-0 ${
+              viewMode === 'manage'
+                ? 'bg-white dark:bg-slate-900 text-[#163B6D] dark:text-white border border-[#B9CEEA] dark:border-slate-700 shadow-xs'
+                : 'bg-white/60 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 hover:bg-white border border-transparent'
+            }`}
+          >
+            <span className="truncate">مدیریت تسهیلات</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('reports')}
+            className={`inline-flex items-center justify-center h-9 px-2 sm:px-3.5 rounded-xl text-[11px] sm:text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap min-w-0 ${
+              viewMode === 'reports'
+                ? 'bg-white dark:bg-slate-900 text-[#163B6D] dark:text-white border border-[#B9CEEA] dark:border-slate-700 shadow-xs'
+                : 'bg-white/60 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 hover:bg-white border border-transparent'
+            }`}
+          >
+            <span className="truncate">گزارش‌های تحلیلی</span>
+          </button>
           <button
             type="button"
             onClick={openCreateModal}
             disabled={employees.length === 0}
-            className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[#163B6D] hover:bg-[#102C54] disabled:opacity-50 text-white text-xs font-extrabold cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1 h-9 px-2 sm:px-4 rounded-xl bg-[#163B6D] hover:bg-[#102C54] disabled:opacity-50 text-white text-[11px] sm:text-xs font-extrabold cursor-pointer whitespace-nowrap min-w-0 shadow-xs"
           >
-            <Plus className="w-4 h-4" />
-            <span>ثبت تسهیلات جدید</span>
+            <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+            <span className="truncate">ثبت تسهیلات جدید</span>
           </button>
         </div>
       </div>
 
-      {/* کارت‌های خلاصه آماری */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-        <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-          <div className="text-[11px] text-slate-500">جمع کل تسهیلات پرداخت‌شده</div>
-          <div className="text-base font-extrabold tabular-nums text-slate-900 dark:text-white mt-1">
-            {formatToman(globalStats.totalGranted)} تومان
+      {/* چهار کارت آماری کم‌ارتفاع با رنگ ملایم، عناوین تک‌خطی و اعداد تک‌خطی */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+        <div className="px-3.5 py-2.5 rounded-xl bg-[#EFF5FD] dark:bg-slate-900 border border-[#D2E2F7] dark:border-slate-800">
+          <div className="text-[11px] font-bold text-slate-600 dark:text-slate-400 whitespace-nowrap truncate">
+            جمع تسهیلات پرداخت‌شده
+          </div>
+          <div className="mt-1 flex items-baseline gap-1 whitespace-nowrap">
+            <span className="text-sm sm:text-base font-extrabold tabular-nums text-[#163B6D] dark:text-sky-300">
+              {formatToman(globalStats.totalGranted)}
+            </span>
+            <span className="text-[10px] font-bold text-slate-500">تومان</span>
           </div>
         </div>
-        <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-          <div className="text-[11px] text-slate-500">جمع کسرشده از حقوق</div>
-          <div className="text-base font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400 mt-1">
-            {formatToman(globalStats.totalDeducted)} تومان
+        <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50/75 dark:bg-emerald-950/25 border border-emerald-200/80 dark:border-emerald-900/60">
+          <div className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300 whitespace-nowrap truncate">
+            جمع کسرشده از حقوق
+          </div>
+          <div className="mt-1 flex items-baseline gap-1 whitespace-nowrap">
+            <span className="text-sm sm:text-base font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400">
+              {formatToman(globalStats.totalDeducted)}
+            </span>
+            <span className="text-[10px] font-bold text-emerald-600/80">تومان</span>
           </div>
         </div>
-        <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-          <div className="text-[11px] text-slate-500">مانده کل بدهی پرسنل</div>
-          <div className="text-base font-extrabold tabular-nums text-rose-700 dark:text-rose-400 mt-1">
-            {formatToman(globalStats.totalRemaining)} تومان
+        <div className="px-3.5 py-2.5 rounded-xl bg-rose-50/75 dark:bg-rose-950/25 border border-rose-200/80 dark:border-rose-900/60">
+          <div className="text-[11px] font-bold text-rose-800 dark:text-rose-300 whitespace-nowrap truncate">
+            مانده بدهی پرسنل
+          </div>
+          <div className="mt-1 flex items-baseline gap-1 whitespace-nowrap">
+            <span className="text-sm sm:text-base font-extrabold tabular-nums text-rose-700 dark:text-rose-400">
+              {formatToman(globalStats.totalRemaining)}
+            </span>
+            <span className="text-[10px] font-bold text-rose-600/80">تومان</span>
           </div>
         </div>
-        <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-          <div className="text-[11px] text-slate-500">
-            اقساط سررسیدشده تا {getMonthName(selectedMonth)} {toPersianDigits(selectedYear)}
+        <div className="px-3.5 py-2.5 rounded-xl bg-amber-50/80 dark:bg-amber-950/25 border border-amber-200/80 dark:border-amber-900/60">
+          <div className="text-[11px] font-bold text-amber-800 dark:text-amber-300 whitespace-nowrap truncate">
+            اقساط سررسیدشده
           </div>
-          <div className="text-base font-extrabold tabular-nums text-amber-700 dark:text-amber-400 mt-1">
-            {toPersianDigits(globalStats.dueOrOverdueCount)} قسط باز
-          </div>
-        </div>
-      </div>
-
-      {/* نوار فیلترهای جامع */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-slate-700 dark:text-slate-300">
-          <span className="flex items-center gap-1.5">
-            <SlidersHorizontal className="w-3.5 h-3.5 text-[#163B6D] dark:text-sky-400" />
-            <span>فیلتر بر اساس کارمند، نوع تسهیلات، وضعیت و بازه زمانی</span>
-          </span>
-          {(filterEmployeeId !== 'all' ||
-            filterType !== 'all' ||
-            filterStatus !== 'all' ||
-            fromYear > 0 ||
-            toYear > 0 ||
-            searchQuery.trim()) && (
-            <button
-              type="button"
-              onClick={() => {
-                setFilterEmployeeId('all');
-                setFilterType('all');
-                setFilterStatus('all');
-                setFromYear(0);
-                setToYear(0);
-                setSearchQuery('');
-              }}
-              className="text-[11px] font-bold text-blue-600 hover:underline cursor-pointer"
-            >
-              پاک کردن فیلترها
-            </button>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 text-xs">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="جستجوی عنوان یا نام کارمند..."
-              className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-            />
-          </div>
-
-          <select
-            value={filterEmployeeId}
-            onChange={(e) => setFilterEmployeeId(e.target.value)}
-            className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
-          >
-            <option value="all">همه کارکنان</option>
-            {filterableEmployeeOptions.map((opt) => (
-              <option key={opt.id} value={opt.id}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={filterType}
-            onChange={(e) => setFilterType(e.target.value as 'all' | LoanFacilityType)}
-            className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
-          >
-            <option value="all">همه انواع (وام و مساعده)</option>
-            <option value="loan">فقط وام‌ها</option>
-            <option value="advance">فقط مساعده‌ها</option>
-          </select>
-
-          <select
-            value={filterStatus}
-            onChange={(e) =>
-              setFilterStatus(
-                e.target.value as
-                  | 'all'
-                  | 'active'
-                  | 'settled'
-                  | 'early_settled'
-                  | 'forgiven'
-                  | 'has_overdue'
-              )
-            }
-            className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
-          >
-            <option value="all">همه وضعیت‌ها</option>
-            <option value="active">فعال (دارای مانده)</option>
-            <option value="has_overdue">دارای قسط معوق</option>
-            <option value="settled">تسویه‌شده کامل</option>
-            <option value="early_settled">تسویه زودتر از موعد</option>
-            <option value="forgiven">بخشوده‌شده</option>
-          </select>
-
-          <div className="flex items-center gap-1.5">
-            <select
-              value={fromYear}
-              onChange={(e) => setFromYear(Number(e.target.value))}
-              className="flex-1 min-w-0 px-2 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold"
-            >
-              <option value={0}>از سال...</option>
-              {selectableYears.map((y) => (
-                <option key={y} value={y}>
-                  از {toPersianDigits(y)}
-                </option>
-              ))}
-            </select>
-            {fromYear > 0 && (
-              <select
-                value={fromMonth}
-                onChange={(e) => setFromMonth(Number(e.target.value))}
-                className="w-20 px-1.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold"
-              >
-                {PERSIAN_MONTHS.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            )}
-            <select
-              value={toYear}
-              onChange={(e) => setToYear(Number(e.target.value))}
-              className="flex-1 min-w-0 px-2 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold"
-            >
-              <option value={0}>تا سال...</option>
-              {selectableYears.map((y) => (
-                <option key={y} value={y}>
-                  تا {toPersianDigits(y)}
-                </option>
-              ))}
-            </select>
-            {toYear > 0 && (
-              <select
-                value={toMonth}
-                onChange={(e) => setToMonth(Number(e.target.value))}
-                className="w-20 px-1.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-[11px] font-semibold"
-              >
-                {PERSIAN_MONTHS.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            )}
+          <div className="mt-1 flex items-baseline gap-1 whitespace-nowrap">
+            <span className="text-sm sm:text-base font-extrabold tabular-nums text-amber-700 dark:text-amber-400">
+              {toPersianDigits(globalStats.dueOrOverdueCount)}
+            </span>
+            <span className="text-[10px] font-bold text-amber-700/80">قسط باز</span>
           </div>
         </div>
       </div>
@@ -2046,260 +1941,261 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
         </div>
       )}
 
-      {/* مودال ثبت مساعده یا وام جدید با محاسبه خودکار اقساط و ویرایش دستی */}
+      {/* مودال ثبت مساعده یا وام جدید با چیدمان چندستونه فشرده و رفع کامل خطای مبالغ رُند */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+          onClick={() => setShowCreateModal(false)}
+        >
           <form
             onSubmit={handleCreateSubmit}
-            className="w-full max-w-3xl bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4 shadow-xl my-auto max-h-[92vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-3xl bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3.5 shadow-2xl my-auto max-h-[92vh] overflow-y-auto"
           >
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
-              <div>
-                <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                  ثبت مساعده یا وام جدید
-                </h3>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  با وارد کردن مبلغ کل و تعداد اقساط، برنامه اقساط به صورت خودکار ایجاد و در صورت نیاز به‌صورت دستی قابل تنظیم است.
-                </p>
-              </div>
+            <div className="flex items-center justify-between pb-2.5 border-b border-slate-200 dark:border-slate-800 gap-2">
+              <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+                ثبت مساعده یا وام جدید
+              </h3>
               <button
                 type="button"
+                aria-label="بستن"
                 onClick={() => setShowCreateModal(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             {formError && (
-              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs font-bold flex items-center gap-2">
+              <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs font-bold flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span>{formError}</span>
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
-              <div className="sm:col-span-2 lg:col-span-2">
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  انتخاب کارمند *
-                </label>
-                <select
-                  required
-                  value={formEmpId}
-                  onChange={(e) => setFormEmpId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
-                >
-                  {employees.map((emp) => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.fullName} — کد پرسنلی {toPersianDigits(emp.personnelCode)}
-                      {emp.isActive ? '' : ' (غیرفعال)'}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <div className="space-y-2.5 text-xs">
+              {/* ردیف اول، سه ستون: انتخاب کارمند | نوع پرداخت (فهرست کشویی) | عنوان یا شرح پرداخت */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    انتخاب کارمند *
+                  </label>
+                  <select
+                    required
+                    value={formEmpId}
+                    onChange={(e) => setFormEmpId(e.target.value)}
+                    className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
+                  >
+                    {employees.map((emp) => (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.fullName} ({toPersianDigits(emp.personnelCode)})
+                        {emp.isActive ? '' : ' [غیرفعال]'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  نوع پرداخت *
-                </label>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFormType('loan');
-                      if (formTitle === 'مساعده ماهانه پرسنلی') setFormTitle('وام ضروری پرسنلی');
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    نوع پرداخت *
+                  </label>
+                  <select
+                    value={formType}
+                    onChange={(e) => {
+                      const nextType = e.target.value as LoanFacilityType;
+                      setFormType(nextType);
+                      if (nextType === 'loan' && formTitle === 'مساعده ماهانه پرسنلی') {
+                        setFormTitle('وام ضروری پرسنلی');
+                      } else if (nextType === 'advance') {
+                        if (formTitle === 'وام ضروری پرسنلی') {
+                          setFormTitle('مساعده ماهانه پرسنلی');
+                        }
+                        setFormInstallmentsCount(1);
+                        setCustomAmountsMap({});
+                      }
                     }}
-                    className={`py-2 rounded-xl border text-xs font-extrabold cursor-pointer ${
-                      formType === 'loan'
-                        ? 'bg-[#163B6D] text-white border-[#163B6D]'
-                        : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
-                    }`}
+                    className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
                   >
-                    وام
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFormType('advance');
-                      if (formTitle === 'وام ضروری پرسنلی') setFormTitle('مساعده ماهانه پرسنلی');
-                      setFormInstallmentsCount(1);
-                      setCustomAmountsMap({});
-                    }}
-                    className={`py-2 rounded-xl border text-xs font-extrabold cursor-pointer ${
-                      formType === 'advance'
-                        ? 'bg-[#163B6D] text-white border-[#163B6D]'
-                        : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
-                    }`}
-                  >
-                    مساعده
-                  </button>
+                    <option value="loan">وام</option>
+                    <option value="advance">مساعده</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    عنوان یا شرح پرداخت *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={formTitle}
+                    onChange={(e) => setFormTitle(e.target.value)}
+                    placeholder="مثلاً وام ضروری یا مساعده"
+                    className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
+                  />
                 </div>
               </div>
 
-              <div className="sm:col-span-2">
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  عنوان یا شرح پرداخت *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formTitle}
-                  onChange={(e) => setFormTitle(e.target.value)}
-                  placeholder="مثلاً وام ضروری قرض‌الحسنه یا مساعده مهرماه"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  تاریخ پرداخت (شمسی)
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={formPaymentDate}
-                  onChange={(e) => setFormPaymentDate(e.target.value)}
-                  placeholder="1405/08/15"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold tabular-nums"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  مبلغ کل پرداختی (تومان) *
-                </label>
-                <input
-                  type="number"
-                  min={1000}
-                  step={100000}
-                  required
-                  value={formTotalAmount}
-                  onChange={(e) => {
-                    setFormTotalAmount(Math.max(0, Number(e.target.value)));
-                    setCustomAmountsMap({});
-                  }}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-extrabold tabular-nums"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  تعداد اقساط *
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={120}
-                  required
-                  value={formInstallmentsCount}
-                  onChange={(e) => {
-                    setFormInstallmentsCount(Math.max(1, Math.min(120, Number(e.target.value))));
-                    setCustomAmountsMap({});
-                  }}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-extrabold tabular-nums"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  مبلغ هر قسط (محاسبه خودکار)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  value={autoPerInstallment}
-                  onChange={(e) => {
-                    const perInst = Math.max(0, Number(e.target.value));
-                    setFormTotalAmount(perInst * Math.max(1, formInstallmentsCount));
-                    setCustomAmountsMap({});
-                  }}
-                  className="w-full px-3 py-2 rounded-xl border border-blue-300 dark:border-blue-800 bg-blue-50/50 dark:bg-slate-800 font-extrabold tabular-nums text-[#163B6D] dark:text-sky-300"
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  ماه شروع اولین قسط *
-                </label>
-                <select
-                  value={formStartMonth}
-                  onChange={(e) => setFormStartMonth(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
-                >
-                  {PERSIAN_MONTHS.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  سال شروع اولین قسط *
-                </label>
-                <select
-                  value={formStartYear}
-                  onChange={(e) => setFormStartYear(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold tabular-nums"
-                >
-                  {selectableYears.map((y) => (
-                    <option key={y} value={y}>
-                      {toPersianDigits(y)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2">
+              {/* ردیف دوم، سه ستون: تاریخ پرداخت | مبلغ کل پرداختی | تعداد اقساط */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    تاریخ پرداخت (شمسی)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={formPaymentDate}
+                    onChange={(e) => setFormPaymentDate(e.target.value)}
+                    placeholder="1405/08/15"
+                    className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    مبلغ کل پرداختی (تومان) *
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    required
+                    value={formTotalAmount === 0 ? '' : String(formTotalAmount)}
+                    onChange={(e) => {
+                      const val = parseNumericAmountInput(e.target.value);
+                      setFormTotalAmount(val);
+                      setCustomAmountsMap({});
+                      setFormError(null);
+                    }}
+                    placeholder="مثلاً 20000000"
+                    className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-extrabold tabular-nums"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    تعداد اقساط *
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={120}
+                    step={1}
+                    required
+                    value={formInstallmentsCount}
+                    onChange={(e) => {
+                      setFormInstallmentsCount(Math.max(1, Math.min(120, Number(e.target.value) || 1)));
+                      setCustomAmountsMap({});
+                    }}
+                    className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-extrabold tabular-nums"
+                  />
+                </div>
+              </div>
+
+              {/* ردیف سوم، پنج ستون فشرده: مبلغ هر قسط | ماه شروع | سال شروع | روز سررسید | فاصله اقساط */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                <div className="col-span-2 sm:col-span-1">
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1 truncate">
+                    مبلغ هر قسط
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={autoPerInstallment === 0 ? '' : String(autoPerInstallment)}
+                    onChange={(e) => {
+                      const perInst = parseNumericAmountInput(e.target.value);
+                      setFormTotalAmount(perInst * Math.max(1, formInstallmentsCount));
+                      setCustomAmountsMap({});
+                    }}
+                    className="w-full px-2.5 h-9 rounded-xl border border-blue-300 dark:border-blue-800 bg-blue-50/50 dark:bg-slate-800 font-extrabold tabular-nums text-[#163B6D] dark:text-sky-300"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1 truncate">
+                    ماه شروع اولین قسط *
+                  </label>
+                  <select
+                    value={formStartMonth}
+                    onChange={(e) => setFormStartMonth(Number(e.target.value))}
+                    className="w-full px-2 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
+                  >
+                    {PERSIAN_MONTHS.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1 truncate">
+                    سال شروع اولین قسط *
+                  </label>
+                  <select
+                    value={formStartYear}
+                    onChange={(e) => setFormStartYear(Number(e.target.value))}
+                    className="w-full px-2 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold tabular-nums"
+                  >
+                    {selectableYears.map((y) => (
+                      <option key={y} value={y}>
+                        {toPersianDigits(y)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1 truncate">
                     روز سررسید
                   </label>
                   <input
                     type="number"
                     min={1}
                     max={30}
+                    step={1}
                     value={formStartDay}
                     onChange={(e) =>
-                      setFormStartDay(Math.max(1, Math.min(30, Number(e.target.value))))
+                      setFormStartDay(Math.max(1, Math.min(30, Number(e.target.value) || 1)))
                     }
-                    className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold tabular-nums"
+                    className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold tabular-nums"
                   />
                 </div>
+
                 <div>
-                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    فاصله (ماه)
+                  <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1 truncate">
+                    فاصله اقساط (ماه)
                   </label>
                   <input
                     type="number"
                     min={1}
                     max={12}
+                    step={1}
                     value={formIntervalMonths}
                     onChange={(e) =>
-                      setFormIntervalMonths(Math.max(1, Math.min(12, Number(e.target.value))))
+                      setFormIntervalMonths(Math.max(1, Math.min(12, Number(e.target.value) || 1)))
                     }
-                    className="w-full px-2.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold tabular-nums"
+                    className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold tabular-nums"
                   />
                 </div>
               </div>
 
-              <div className="sm:col-span-2 lg:col-span-3">
-                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  توضیحات
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  توضیحات (اختیاری)
                 </label>
-                <textarea
-                  rows={2}
+                <input
+                  type="text"
                   value={formDescription}
                   onChange={(e) => setFormDescription(e.target.value)}
                   placeholder="توضیحات تکمیلی درباره شرایط بازپرداخت یا شماره سند پرداخت..."
-                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                  className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
                 />
               </div>
             </div>
 
             {/* پیش‌نمایش خودکار برنامه اقساط با قابلیت ویرایش دستی هر قسط */}
-            <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-2.5 bg-slate-50/70 dark:bg-slate-800/40">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 space-y-2 bg-slate-50/70 dark:bg-slate-800/40">
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span className="font-extrabold text-slate-800 dark:text-slate-200">
                   پیش‌نمایش برنامه اقساط ({toPersianDigits(createPreviewInstallments.length)} قسط — قابل ویرایش دستی)
@@ -2309,7 +2205,7 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
                 </span>
               </div>
 
-              <div className="max-h-48 overflow-y-auto">
+              <div className="max-h-40 overflow-y-auto">
                 <table className="w-full text-xs border-collapse">
                   <thead>
                     <tr className="text-[11px] text-slate-500 border-b border-slate-200 dark:border-slate-700">
@@ -2322,22 +2218,22 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
                   <tbody className="divide-y divide-slate-200/70 dark:divide-slate-700/70">
                     {createPreviewInstallments.map((inst, idx) => (
                       <tr key={inst.id}>
-                        <td className="py-1.5 px-2 text-center font-bold tabular-nums">
+                        <td className="py-1 px-2 text-center font-bold tabular-nums">
                           {toPersianDigits(inst.installmentNumber)}
                         </td>
-                        <td className="py-1.5 px-2 text-center tabular-nums">
+                        <td className="py-1 px-2 text-center tabular-nums">
                           {toPersianDigits(inst.dueDate)}
                         </td>
-                        <td className="py-1.5 px-2 text-center text-slate-600 dark:text-slate-300">
+                        <td className="py-1 px-2 text-center text-slate-600 dark:text-slate-300">
                           {getMonthName(inst.dueMonth)} {toPersianDigits(inst.dueYear)}
                         </td>
-                        <td className="py-1.5 px-2 text-center">
+                        <td className="py-1 px-2 text-center">
                           <input
-                            type="number"
-                            min={0}
+                            type="text"
+                            inputMode="numeric"
                             value={inst.scheduledAmount}
                             onChange={(e) => {
-                              const val = Math.max(0, Number(e.target.value));
+                              const val = parseNumericAmountInput(e.target.value);
                               setCustomAmountsMap((prev) => ({ ...prev, [idx]: val }));
                             }}
                             className="w-32 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold tabular-nums text-center"
