@@ -1908,7 +1908,7 @@ export function getDefaultSnapshot(): PayrollDatabaseSnapshot {
     };
   });
   return {
-    version: '1.7.0',
+    version: '1.8.0',
     exportedAt: new Date().toISOString(),
     demoDataCleared: false,
     fiscalYears: INITIAL_FISCAL_YEARS.map((fy) => ({ ...fy })),
@@ -2421,7 +2421,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
   }));
 
   return {
-    version: '1.7.0',
+    version: '1.8.0',
     exportedAt: raw.exportedAt || new Date().toISOString(),
     demoDataCleared: isCleared,
     fiscalYears,
@@ -2523,7 +2523,7 @@ export async function loadDatabaseFromIndexedDB(): Promise<PayrollDatabaseSnapsh
 export async function saveDatabaseToIndexedDB(snapshot: PayrollDatabaseSnapshot): Promise<void> {
   const updated: PayrollDatabaseSnapshot = {
     ...snapshot,
-    version: '1.7.0',
+    version: '1.8.0',
     exportedAt: new Date().toISOString(),
   };
   saveToLocalStorageFallback(updated);

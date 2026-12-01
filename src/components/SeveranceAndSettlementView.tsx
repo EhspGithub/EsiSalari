@@ -171,27 +171,27 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5 p-1 bg-white/80 dark:bg-slate-900 rounded-xl border border-[#C6D7EE] dark:border-slate-700">
+        <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-stretch sm:items-center gap-1.5 p-1 bg-white/80 dark:bg-slate-900 rounded-xl border border-[#C6D7EE] dark:border-slate-700">
           <button
             onClick={() => setActiveTab('daily_base')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+            className={`inline-flex items-center justify-center sm:justify-start gap-1.5 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
               activeTab === 'daily_base'
                 ? 'bg-[#163B6D] text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-300'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-slate-800'
             }`}
           >
-            <Award className="w-3.5 h-3.5" />
+            <Award className="w-3.5 h-3.5 shrink-0" />
             <span>الف) وضعیت پایه سنوات</span>
           </button>
           <button
             onClick={() => setActiveTab('end_of_service')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+            className={`inline-flex items-center justify-center sm:justify-start gap-1.5 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
               activeTab === 'end_of_service'
                 ? 'bg-[#163B6D] text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-300'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-slate-800'
             }`}
           >
-            <Briefcase className="w-3.5 h-3.5" />
+            <Briefcase className="w-3.5 h-3.5 shrink-0" />
             <span>ب) سنوات پایان کار (ماده ۲۴)، عیدی و تسویه‌حساب</span>
           </button>
           <button
@@ -202,13 +202,13 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
                 setActiveTab('loans');
               }
             }}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+            className={`inline-flex items-center justify-center sm:justify-start gap-1.5 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
               activeTab === 'loans'
                 ? 'bg-[#163B6D] text-white shadow-sm'
-                : 'text-slate-600 dark:text-slate-300'
+                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100/70 dark:hover:bg-slate-800'
             }`}
           >
-            <CreditCard className="w-3.5 h-3.5" />
+            <CreditCard className="w-3.5 h-3.5 shrink-0" />
             <span>ج) ماژول مساعده‌ها و وام‌ها</span>
           </button>
         </div>
@@ -222,9 +222,9 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
       )}
 
       {activeTab === 'daily_base' && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-6 space-y-4">
           <div>
-            <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+            <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
               الف) جدول استحقاق و مبالغ «پایه سنوات» کارکنان (خوانده‌شده از قرارداد کاری و قوانین سالانه)
             </h3>
             <p className="text-xs text-slate-500 mt-1">
@@ -290,23 +290,23 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
       )}
 
       {activeTab === 'end_of_service' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
           <form
             onSubmit={handleRegisterSettlement}
-            className="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4"
+            className="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-6 space-y-4"
           >
-            <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-              <Calculator className="w-5 h-5 text-blue-600" />
+            <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+              <Calculator className="w-5 h-5 text-blue-600 shrink-0" />
               <span>محاسبه سنوات پایان کار (ماده ۲۴ قانون کار)، عیدی و تسویه‌حساب نهایی</span>
             </h3>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-bold mb-1">انتخاب کارمند</label>
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-4">
+              <div className="col-span-2 sm:col-span-1">
+                <label className="block text-[11px] sm:text-xs font-bold mb-1">انتخاب کارمند</label>
                 <select
                   value={selectedEmpId}
                   onChange={(e) => setSelectedEmpId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                  className="w-full px-2.5 sm:px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
                 >
                   {employees.map((emp) => (
                     <option key={emp.id} value={emp.id}>
@@ -316,19 +316,19 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
                 </select>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold mb-1">تاریخ پایان همکاری / تسویه</label>
+              <div className="col-span-2 sm:col-span-1">
+                <label className="block text-[11px] sm:text-xs font-bold mb-1">تاریخ پایان همکاری / تسویه</label>
                 <input
                   type="text"
                   value={endDate}
                   onChange={(e) => setEndDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                  className="w-full px-2.5 sm:px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-bold mb-1">
-                  کل روزهای سابقه خدمت (معادل {toPersianDigits(livePreviewSettlement.serviceYearsExact)} سال)
+                <label className="block text-[11px] sm:text-xs font-bold mb-1 leading-snug">
+                  کل روزهای سابقه ({toPersianDigits(livePreviewSettlement.serviceYearsExact)} سال)
                 </label>
                 <input
                   type="number"
@@ -408,8 +408,8 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
           </form>
 
           {/* جزئیات تسویه‌حساب */}
-          <div className="lg:col-span-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
-            <h3 className="text-base font-extrabold text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-800 pb-3">
+          <div className="lg:col-span-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-6 space-y-4">
+            <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-800 pb-3">
               ریز محاسبات مزایای پایان خدمت ({selectedEmployee.fullName})
             </h3>
 
@@ -487,47 +487,49 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
       )}
 
       {activeTab === 'loans' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
-            <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
+          <div className="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-6 space-y-4">
+            <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
               فهرست وام‌ها و اقساط فعال کارکنان
             </h3>
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
-                  <th className="py-2.5 px-3 text-right">کارمند</th>
-                  <th className="py-2.5 px-3 text-right">عنوان وام</th>
-                  <th className="py-2.5 px-3 text-center">مبلغ کل</th>
-                  <th className="py-2.5 px-3 text-center">قسط ماهانه</th>
-                  <th className="py-2.5 px-3 text-center">مانده بدهی</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {loans.map((ln) => {
-                  const emp = employees.find((e) => e.id === ln.employeeId);
-                  return (
-                    <tr key={ln.id}>
-                      <td className="py-2.5 px-3 font-bold">{emp?.fullName || '—'}</td>
-                      <td className="py-2.5 px-3">{ln.title}</td>
-                      <td className="py-2.5 px-3 text-center tabular-nums">
-                        {formatToman(ln.totalAmount)}
-                      </td>
-                      <td className="py-2.5 px-3 text-center font-bold text-rose-600 tabular-nums">
-                        {formatToman(ln.monthlyInstallment)}
-                      </td>
-                      <td className="py-2.5 px-3 text-center font-bold tabular-nums">
-                        {formatToman(ln.remainingAmount)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[520px] text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
+                    <th className="py-2.5 px-3 text-right">کارمند</th>
+                    <th className="py-2.5 px-3 text-right">عنوان وام</th>
+                    <th className="py-2.5 px-3 text-center">مبلغ کل</th>
+                    <th className="py-2.5 px-3 text-center">قسط ماهانه</th>
+                    <th className="py-2.5 px-3 text-center">مانده بدهی</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {loans.map((ln) => {
+                    const emp = employees.find((e) => e.id === ln.employeeId);
+                    return (
+                      <tr key={ln.id}>
+                        <td className="py-2.5 px-3 font-bold">{emp?.fullName || '—'}</td>
+                        <td className="py-2.5 px-3">{ln.title}</td>
+                        <td className="py-2.5 px-3 text-center tabular-nums">
+                          {formatToman(ln.totalAmount)}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-bold text-rose-600 tabular-nums">
+                          {formatToman(ln.monthlyInstallment)}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-bold tabular-nums">
+                          {formatToman(ln.remainingAmount)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
 
           <form
             onSubmit={handleCreateLoan}
-            className="lg:col-span-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4"
+            className="lg:col-span-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-6 space-y-4"
           >
             <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
               <Plus className="w-4 h-4 text-blue-600" />

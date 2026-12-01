@@ -59,6 +59,7 @@ import {
   recomputeLoanMetrics,
   toAbsoluteMonthIndex,
 } from '../utils/loanEngine';
+import { syncAutoCalculationNotes } from '../utils/payslipHelpers';
 import { PayslipA4View } from './PayslipA4View';
 
 export interface SaveAttendanceOptions {
@@ -89,6 +90,13 @@ interface AttendanceAndItemsViewProps {
   allFinalizedPayslips?: FinalizedPayslipRecord[];
   openFormSignal?: number;
   resetListSignal?: number;
+  highlightedTarget?: {
+    employeeId: string;
+    year: number;
+    month: number;
+    signal: number;
+  } | null;
+  onClearHighlight?: () => void;
   onFinalizePayslip?: (payroll: CalculatedPayrollResult) => void;
   onOpenLoansModule?: () => void;
   currentLaw: AnnualLaw;
@@ -197,16 +205,22 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   allFinalizedPayslips = [],
   openFormSignal = 0,
   resetListSignal = 0,
+  highlightedTarget = null,
+  onClearHighlight,
   onFinalizePayslip,
   onOpenLoansModule,
   currentLaw,
 }) => {
   const [viewStep, setViewStep] = useState<'list' | 'form'>(() =>
-    openFormSignal > 0 ? 'form' : 'list'
+    openFormSignal > 0 && !highlightedTarget ? 'form' : 'list'
   );
-  const [listYearFilter, setListYearFilter] = useState<'all' | number>(selectedYear);
+  const [listYearFilter, setListYearFilter] = useState<'all' | number>(
+    highlightedTarget ? highlightedTarget.year : selectedYear
+  );
   const [listWorkshopId, setListWorkshopId] = useState<string>('all');
-  const [listMonthFilter, setListMonthFilter] = useState<'all' | number>(selectedMonth);
+  const [listMonthFilter, setListMonthFilter] = useState<'all' | number>(
+    highlightedTarget ? highlightedTarget.month : selectedMonth
+  );
   const [listSearchQuery, setListSearchQuery] = useState<string>('');
 
   useEffect(() => {
@@ -216,6 +230,15 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   useEffect(() => {
     setListMonthFilter((prev) => (prev === 'all' ? 'all' : selectedMonth));
   }, [selectedMonth]);
+
+  useEffect(() => {
+    if (highlightedTarget) {
+      setListYearFilter(highlightedTarget.year);
+      setListMonthFilter(highlightedTarget.month);
+      setListWorkshopId('all');
+      setListSearchQuery('');
+    }
+  }, [highlightedTarget?.signal]);
 
   useEffect(() => {
     if (openFormSignal > 0) {
@@ -229,6 +252,18 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
       setShowPayslipPreview(false);
     }
   }, [resetListSignal]);
+
+  useEffect(() => {
+    if (viewStep === 'list' && highlightedTarget) {
+      const timer = setTimeout(() => {
+        const el = document.querySelector('[data-payslip-highlighted="true"]');
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 120);
+      return () => clearTimeout(timer);
+    }
+  }, [viewStep, highlightedTarget?.signal]);
 
   const selectedEmployee = useMemo(
     () => employees.find((e) => e.id === selectedEmployeeId) || employees[0],
@@ -362,6 +397,34 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     finalizedRecord,
     editingFinalizedUnlocked,
   ]);
+
+  // انتقال خودکار توضیحات محاسباتی فیش حقوقی به فیلد توضیحات فرم کارکرد (بدون تکرار و بدون بازنویسی یادداشت‌های دستی)
+  const liveAutoExplanationsKey = useMemo(
+    () => (livePayroll?.dynamicExplanations || []).join(' || '),
+    [livePayroll?.dynamicExplanations]
+  );
+
+  useEffect(() => {
+    if (isLocked || !livePayroll) return;
+    const nextAuto = livePayroll.dynamicExplanations || [];
+    if (nextAuto.length === 0) return;
+    setAttDraft((prev) => {
+      if (!prev) return prev;
+      const prevSynced = prev.syncedAutoNotes || [];
+      const synced = syncAutoCalculationNotes(prev.description || '', prevSynced, nextAuto);
+      const sameDesc = synced.description === (prev.description || '');
+      const sameAuto =
+        synced.syncedAutoNotes.length === prevSynced.length &&
+        synced.syncedAutoNotes.every((line, idx) => line === prevSynced[idx]);
+      if (sameDesc && sameAuto) return prev;
+      return {
+        ...prev,
+        description: synced.description,
+        syncedAutoNotes: synced.syncedAutoNotes,
+      };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveAutoExplanationsKey, isLocked, periodKey]);
 
   const updateDraft = (updater: (prev: AttendanceRecord) => AttendanceRecord) => {
     if (isLocked) return;
@@ -913,20 +976,42 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                 {periodRows.map((row) => {
                   const { employee: emp, workshop: ws, year, month, attRec, isFinalized, isDraft } = row;
+                  const isHighlighted = Boolean(
+                    highlightedTarget &&
+                      highlightedTarget.employeeId === emp.id &&
+                      highlightedTarget.year === year &&
+                      highlightedTarget.month === month
+                  );
                   return (
                     <tr
                       key={row.key}
+                      data-payslip-highlighted={isHighlighted ? 'true' : undefined}
                       onClick={() => {
                         onSelectEmployee(emp.id);
                         onSelectYear(year);
                         onSelectMonth(month);
                         setViewStep('form');
                       }}
-                      className="hover:bg-blue-50/50 dark:hover:bg-slate-800/60 cursor-pointer transition-colors"
+                      className={`cursor-pointer transition-colors ${
+                        isHighlighted
+                          ? 'bg-rose-100/90 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-950/70 ring-1 ring-inset ring-rose-300 dark:ring-rose-800'
+                          : 'hover:bg-blue-50/50 dark:hover:bg-slate-800/60'
+                      }`}
                     >
-                      <td className="py-2.5 px-3">
-                        <div className="font-bold text-slate-900 dark:text-white">
-                          {emp.fullName}
+                      <td
+                        className={`py-2.5 px-3 ${
+                          isHighlighted ? 'border-r-4 border-r-rose-500' : ''
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-bold text-slate-900 dark:text-white">
+                            {emp.fullName}
+                          </span>
+                          {isHighlighted && (
+                            <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-extrabold shadow-xs">
+                              فیش انتخاب‌شده
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-slate-500">
                           کد: {toPersianDigits(emp.personnelCode)} · {emp.jobTitle}
@@ -990,7 +1075,11 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                             onSelectMonth(month);
                             setViewStep('form');
                           }}
-                          className="px-3 py-1.5 rounded-lg bg-[#163B6D] hover:bg-[#102C54] text-white font-bold text-[11px] cursor-pointer whitespace-nowrap"
+                          className={`px-3 py-1.5 rounded-lg text-white font-bold text-[11px] cursor-pointer whitespace-nowrap ${
+                            isHighlighted
+                              ? 'bg-rose-600 hover:bg-rose-700'
+                              : 'bg-[#163B6D] hover:bg-[#102C54]'
+                          }`}
                         >
                           ورود به کارکرد
                         </button>
@@ -1013,21 +1102,39 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
           <div className="md:hidden space-y-2.5">
             {periodRows.map((row) => {
               const { employee: emp, workshop: ws, year, month, attRec, isFinalized, isDraft } = row;
+              const isHighlighted = Boolean(
+                highlightedTarget &&
+                  highlightedTarget.employeeId === emp.id &&
+                  highlightedTarget.year === year &&
+                  highlightedTarget.month === month
+              );
               return (
                 <div
                   key={row.key}
+                  data-payslip-highlighted={isHighlighted ? 'true' : undefined}
                   onClick={() => {
                     onSelectEmployee(emp.id);
                     onSelectYear(year);
                     onSelectMonth(month);
                     setViewStep('form');
                   }}
-                  className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-2 text-xs cursor-pointer"
+                  className={`p-3.5 rounded-xl border space-y-2 text-xs cursor-pointer transition-colors ${
+                    isHighlighted
+                      ? 'border-rose-400 border-r-4 border-r-rose-500 bg-rose-100/90 dark:bg-rose-950/50 ring-1 ring-rose-300 dark:ring-rose-800'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40'
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="font-extrabold text-slate-900 dark:text-white truncate">
-                        {emp.fullName}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-extrabold text-slate-900 dark:text-white truncate">
+                          {emp.fullName}
+                        </span>
+                        {isHighlighted && (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-extrabold">
+                            فیش انتخاب‌شده
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-slate-500 truncate">
                         {ws?.name || '—'} · کد: {toPersianDigits(emp.personnelCode)}
@@ -1299,8 +1406,8 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
             </div>
 
             {resolvedContract ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
-                <div className="sm:col-span-2 px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5 flex-wrap">
+              <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+                <div className="col-span-2 px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5 flex-wrap">
                   <span className="text-slate-500">عنوان قرارداد معتبر دوره:</span>
                   <strong className="font-extrabold text-slate-900 dark:text-white">
                     {resolvedContract.title}
@@ -1454,7 +1561,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3 pt-1">
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
@@ -1561,7 +1668,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               </h3>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5">
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                   حضور واقعی (ساعت)
@@ -1973,11 +2080,11 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
             </div>
 
             {reconciledInstallmentSelections.length === 0 ? (
-              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-dashed border-slate-200 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
-                <span>
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-dashed border-slate-200 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-justify leading-relaxed">
                   برای «{selectedEmployee.fullName}» در دوره {getMonthName(selectedMonth)}{' '}
                   {toPersianDigits(selectedYear)} هیچ قسط سررسیدشده یا مساعده قابل کسری وجود ندارد و مبلغی از حقوق کسر نمی‌شود.
-                </span>
+                </p>
               </div>
             ) : (
               <div className="space-y-2.5">
@@ -2118,7 +2225,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                           />
                         </div>
 
-                        <div className="sm:col-span-7 text-[11px] leading-relaxed">
+                        <div className="sm:col-span-7 text-[11px] leading-relaxed text-justify">
                           {!sel.enabled ? (
                             <span className="text-slate-500 dark:text-slate-400">
                               تیک کسر از حقوق غیرفعال است؛ هیچ مبلغی بابت این قسط از حقوق این ماه کسر نمی‌شود و قسط پرداخت‌نشده باقی می‌ماند.
@@ -2160,30 +2267,30 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-              <div className="px-3 py-2 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex items-center justify-between gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-2.5 text-xs">
+              <div className="px-2.5 sm:px-3 py-2 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex items-center justify-between gap-1.5">
                 <span className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200">
                   ۱. کسری کارفرما (معاف):
                 </span>
-                <strong className="text-sm font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                <strong className="text-xs sm:text-sm font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0">
                   {toPersianDigits(deficitBreakdown.employerCausedDeficitHours)} س
                 </strong>
               </div>
 
-              <div className="px-3 py-2 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 flex items-center justify-between gap-2">
+              <div className="px-2.5 sm:px-3 py-2 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 flex items-center justify-between gap-1.5">
                 <span className="text-[11px] font-bold text-amber-900 dark:text-amber-200">
                   ۲. کل کسری کارمند:
                 </span>
-                <strong className="text-sm font-extrabold text-amber-800 dark:text-amber-300 tabular-nums">
+                <strong className="text-xs sm:text-sm font-extrabold text-amber-800 dark:text-amber-300 tabular-nums shrink-0">
                   {toPersianDigits(deficitBreakdown.employeeCausedDeficitHours)} س
                 </strong>
               </div>
 
-              <div className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2">
+              <div className="col-span-2 sm:col-span-1 px-2.5 sm:px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-1.5">
                 <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
                   ۵. کسری تأییدنشده:
                 </span>
-                <strong className="text-sm font-extrabold text-slate-900 dark:text-white tabular-nums">
+                <strong className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white tabular-nums shrink-0">
                   {toPersianDigits(deficitBreakdown.unapprovedDeficitHours)} س
                 </strong>
               </div>
@@ -2305,11 +2412,16 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  توضیحات کارکرد و درج در پاورقی فیش حقوقی
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
+                  <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                    توضیحات کارکرد و درج در پاورقی فیش حقوقی
+                  </label>
+                  <span className="text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
+                    همگام‌سازی خودکار با شرح رویدادهای محاسباتی فیش
+                  </span>
+                </div>
                 <textarea
-                  rows={3}
+                  rows={4}
                   disabled={isLocked}
                   value={attDraft.description}
                   onChange={(e) =>
@@ -2318,9 +2430,12 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                       description: e.target.value,
                     }))
                   }
-                  placeholder="توضیحات دلخواه برای نمایش در بخش توضیحات فیش حقوقی..."
+                  placeholder="توضیحات محاسباتی دوره به‌صورت خودکار منتقل می‌شود و قابل ویرایش و تکمیل است..."
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold leading-relaxed resize-y disabled:opacity-60"
                 />
+                <p className="text-[10px] text-slate-500 mt-1 leading-relaxed">
+                  شرح محاسبات فیش به‌صورت خودکار در این کادر درج و در محاسبات مجدد بدون تکرار به‌روزرسانی می‌شود؛ یادداشت‌های دستی و اصلاحات شما حفظ می‌گردند.
+                </p>
               </div>
             </div>
           </section>

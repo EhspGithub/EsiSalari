@@ -769,45 +769,45 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
           </h2>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto">
           <button
             type="button"
             onClick={openCreateItemModal}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] sm:text-xs font-bold shadow-sm transition-colors cursor-pointer whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" />
-            <span>افزودن آیتم حقوقی جدید</span>
+            <Plus className="w-4 h-4 shrink-0" />
+            <span className="truncate">افزودن آیتم حقوقی</span>
           </button>
 
           <button
             type="button"
             onClick={() => setShowMatrixView((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+            className={`inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl border text-[11px] sm:text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ${
               showMatrixView
                 ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-400 text-blue-800 dark:text-blue-200'
-                : 'border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
+                : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800'
             }`}
           >
-            <Users className="w-4 h-4" />
-            <span>جدول تطبیق فردی کارکنان</span>
+            <Users className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">جدول تطبیق فردی</span>
           </button>
 
           <button
             type="button"
             onClick={() => setShowAuditLog((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold cursor-pointer"
+            className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap"
           >
-            <History className="w-4 h-4 text-slate-500" />
-            <span>تاریخچه تغییرات ({toPersianDigits(auditLogs.length)})</span>
+            <History className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            <span className="truncate">تاریخچه ({toPersianDigits(auditLogs.length)})</span>
           </button>
 
           <button
             type="button"
             onClick={handleResetRecommendedPolicy}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold cursor-pointer"
+            className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white border border-rose-700 shadow-xs text-[11px] sm:text-xs font-bold cursor-pointer transition-colors whitespace-nowrap"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>بازنشانی ضرایب</span>
+            <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">بازنشانی ضرایب</span>
           </button>
         </div>
       </div>
@@ -819,44 +819,44 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
         </div>
       )}
 
-      {/* نوار انتخاب دامنه مخاطب (همه / کارکنان مشخص) + دامنه زمانی (ماه / کل سال / بازه) */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* ستون ۱: دامنه مخاطب */}
-          <div className="lg:col-span-6 space-y-3">
-            <div className="text-xs font-extrabold text-slate-800 dark:text-slate-200 flex items-center gap-2">
-              <Users className="w-4 h-4 text-blue-600" />
+      {/* نوار فشرده انتخاب دامنه مخاطب (همه / کارکنان مشخص) + دامنه زمانی (ماه / کل سال / بازه) */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3.5">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          {/* ستون ۱: دامنه مخاطب (فشرده و یک‌ردیفه) */}
+          <div className="lg:col-span-5 space-y-2.5">
+            <div className="text-xs font-extrabold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+              <Users className="w-4 h-4 text-blue-600 shrink-0" />
               <span>۱. دامنه اعمال روی کارکنان:</span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={() => setAudienceMode('all')}
-                className={`px-4 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                className={`h-9 px-2.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold border transition-colors cursor-pointer truncate ${
                   audienceMode === 'all'
-                    ? 'bg-[#163B6D] text-white border-[#163B6D]'
-                    : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                    ? 'bg-[#163B6D] text-white border-[#163B6D] shadow-xs'
+                    : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
                 }`}
               >
-                همه کارکنان ({toPersianDigits(employees.length)} نفر)
+                همه کارکنان ({toPersianDigits(employees.length)})
               </button>
               <button
                 type="button"
                 onClick={() => setAudienceMode('specific')}
                 disabled={employees.length === 0}
-                className={`px-4 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer disabled:opacity-50 ${
+                className={`h-9 px-2.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold border transition-colors cursor-pointer disabled:opacity-50 truncate ${
                   audienceMode === 'specific'
-                    ? 'bg-[#163B6D] text-white border-[#163B6D]'
-                    : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                    ? 'bg-[#163B6D] text-white border-[#163B6D] shadow-xs'
+                    : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
                 }`}
               >
-                انتخاب کارکنان مشخص ({toPersianDigits(selectedEmpIds.length)} انتخاب‌شده)
+                انتخاب کارکنان مشخص ({toPersianDigits(selectedEmpIds.length)})
               </button>
             </div>
 
             {audienceMode === 'specific' && (
-              <div className="p-3.5 rounded-xl bg-blue-50/50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900 space-y-2.5">
+              <div className="p-3 rounded-xl bg-blue-50/50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900 space-y-2">
                 {employees.length === 0 ? (
                   <p className="text-xs text-slate-500">
                     هنوز کارمندی ثبت نشده است. ابتدا در بخش «پرسنل و کارگاه» کارمند تعریف کنید.
@@ -864,17 +864,17 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                 ) : (
                   <>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="relative flex-1 min-w-[180px]">
-                        <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                      <div className="relative flex-1 min-w-[150px]">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
                         <input
                           type="text"
                           value={empSearch}
                           onChange={(e) => setEmpSearch(e.target.value)}
                           placeholder="جستجوی نام یا کد پرسنلی..."
-                          className="w-full pr-8 pl-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                          className="w-full pr-8 pl-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
                         />
                       </div>
-                      <div className="flex items-center gap-2 text-[11px] font-bold">
+                      <div className="flex items-center gap-2 text-[11px] font-bold shrink-0">
                         <button
                           type="button"
                           onClick={() => setSelectedEmpIds(employees.map((e) => e.id))}
@@ -926,75 +926,67 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
             )}
           </div>
 
-          {/* ستون ۲: دامنه زمانی اعمال */}
-          <div className="lg:col-span-6 space-y-3">
-            <div className="text-xs font-extrabold text-slate-800 dark:text-slate-200 flex items-center gap-2">
-              <Calendar className="w-4 h-4 text-emerald-600" />
-              <span>۲. دامنه زمانی اعمال تغییرات:</span>
+          {/* ستون ۲: دامنه زمانی اعمال (فیلترها در یک ردیف منظم کنار سال مالی) */}
+          <div className="lg:col-span-7 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-extrabold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                <Calendar className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>۲. دامنه زمانی اعمال تغییرات:</span>
+              </div>
+              <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-0.5 rounded-lg border border-emerald-200/80 dark:border-emerald-800">
+                بازه فعال: {getTimeScopeLabel()}
+              </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {[
-                { id: 'month' as const, label: 'ماه مشخص' },
-                { id: 'year' as const, label: 'تمام ماه‌های سال مالی' },
-                { id: 'range' as const, label: 'بازه زمانی مشخص' },
-              ].map((sc) => (
-                <button
-                  key={sc.id}
-                  type="button"
-                  onClick={() => setTimeScope(sc.id)}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-                    timeScope === sc.id
-                      ? 'bg-emerald-600 text-white border-emerald-600'
-                      : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
-                  }`}
-                >
-                  {sc.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-3 text-xs">
-              <div className="flex items-center gap-1.5">
-                <span className="font-bold text-slate-600 dark:text-slate-400">سال مالی:</span>
-                <select
-                  value={scopeYear}
-                  onChange={(e) => setScopeYear(Number(e.target.value))}
-                  className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-bold"
-                >
-                  {sortedFiscalYears.map((yr) => (
-                    <option key={yr} value={yr}>
-                      {toPersianDigits(yr)}
-                    </option>
-                  ))}
-                </select>
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-2 items-center">
+              <div className="xl:col-span-6 grid grid-cols-3 gap-1.5">
+                {[
+                  { id: 'month' as const, label: 'ماه مشخص' },
+                  { id: 'year' as const, label: 'کل سال مالی' },
+                  { id: 'range' as const, label: 'بازه ماه‌ها' },
+                ].map((sc) => (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    onClick={() => setTimeScope(sc.id)}
+                    className={`h-9 px-2 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer truncate ${
+                      timeScope === sc.id
+                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                        : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    {sc.label}
+                  </button>
+                ))}
               </div>
 
-              {timeScope === 'month' && (
-                <div className="flex items-center gap-1.5">
-                  <span className="font-bold text-slate-600 dark:text-slate-400">ماه:</span>
+              <div className="xl:col-span-6 grid grid-cols-2 sm:flex sm:flex-wrap lg:flex-nowrap items-center gap-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-bold text-slate-600 dark:text-slate-400 text-[11px] shrink-0">
+                    سال:
+                  </span>
                   <select
-                    value={scopeMonth}
-                    onChange={(e) => setScopeMonth(Number(e.target.value))}
-                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-bold"
+                    value={scopeYear}
+                    onChange={(e) => setScopeYear(Number(e.target.value))}
+                    className="w-full sm:w-auto min-w-0 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold"
                   >
-                    {PERSIAN_MONTHS.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
+                    {sortedFiscalYears.map((yr) => (
+                      <option key={yr} value={yr}>
+                        {toPersianDigits(yr)}
                       </option>
                     ))}
                   </select>
                 </div>
-              )}
 
-              {timeScope === 'range' && (
-                <>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-bold text-slate-600 dark:text-slate-400">از ماه:</span>
+                {timeScope === 'month' && (
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-bold text-slate-600 dark:text-slate-400 text-[11px] shrink-0">
+                      ماه:
+                    </span>
                     <select
-                      value={scopeFromMonth}
-                      onChange={(e) => setScopeFromMonth(Number(e.target.value))}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-bold"
+                      value={scopeMonth}
+                      onChange={(e) => setScopeMonth(Number(e.target.value))}
+                      className="w-full sm:w-auto min-w-0 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold"
                     >
                       {PERSIAN_MONTHS.map((m) => (
                         <option key={m.id} value={m.id}>
@@ -1003,25 +995,50 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                       ))}
                     </select>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-bold text-slate-600 dark:text-slate-400">تا ماه:</span>
-                    <select
-                      value={scopeToMonth}
-                      onChange={(e) => setScopeToMonth(Number(e.target.value))}
-                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-bold"
-                    >
-                      {PERSIAN_MONTHS.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </>
-              )}
+                )}
 
-              <div className="mr-auto text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                بازه فعال: {getTimeScopeLabel()}
+                {timeScope === 'range' && (
+                  <>
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="font-bold text-slate-600 dark:text-slate-400 text-[11px] shrink-0">
+                        از:
+                      </span>
+                      <select
+                        value={scopeFromMonth}
+                        onChange={(e) => setScopeFromMonth(Number(e.target.value))}
+                        className="w-full sm:w-auto min-w-0 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold"
+                      >
+                        {PERSIAN_MONTHS.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex items-center gap-1 min-w-0 col-span-2 sm:col-span-1">
+                      <span className="font-bold text-slate-600 dark:text-slate-400 text-[11px] shrink-0">
+                        تا:
+                      </span>
+                      <select
+                        value={scopeToMonth}
+                        onChange={(e) => setScopeToMonth(Number(e.target.value))}
+                        className="w-full sm:w-auto min-w-0 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold"
+                      >
+                        {PERSIAN_MONTHS.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </>
+                )}
+
+                {timeScope === 'year' && (
+                  <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+                    تمام ۱۲ ماه سال مالی
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1029,13 +1046,13 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
 
         {/* نوار وضعیت خلاصه دامنه جاری */}
         <div
-          className={`px-4 py-2.5 rounded-xl border text-xs font-bold flex flex-wrap items-center justify-between gap-2 ${
+          className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold flex flex-wrap items-center justify-between gap-2 ${
             audienceMode === 'specific'
               ? 'bg-blue-50 dark:bg-blue-950/30 border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-200'
               : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
           }`}
         >
-          <span>
+          <span className="leading-relaxed">
             {audienceMode === 'specific'
               ? `حالت تنظیم اختصاصی: تغییرات جدول زیر صرفاً روی ${toPersianDigits(
                   selectedEmpIds.length
@@ -1043,7 +1060,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
               : `حالت تنظیم عمومی: تغییرات جدول زیر روی سیاست پایه «همه کارکنان» اعمال می‌شود (با حفظ فیش‌های قطعی‌شده قبلی).`}
           </span>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 shrink-0">
             {(
               [
                 { id: 'all', label: `همه (${toPersianDigits(salaryItemConfigs.length)})` },

@@ -38,11 +38,11 @@
   background: rgba(100, 116, 139, 0.6);
 }
 
-/* Official Payslip Print Formatting */
+/* Official Payslip Print Formatting (Desktop A4 layout enforced even when printing from mobile) */
 @media print {
   @page {
     size: A4 landscape;
-    margin: 8mm;
+    margin: 7mm;
   }
   html,
   body,
@@ -65,10 +65,67 @@
     position: fixed;
     left: 0;
     top: 0;
-    width: 100%;
+    width: 100% !important;
+    max-width: none !important;
     box-shadow: none !important;
     border: 1px solid #cbd5e1 !important;
     margin: 0 !important;
+    overflow: visible !important;
+  }
+  #printable-payslip-area .payslip-print-scroll {
+    overflow: visible !important;
+  }
+  #printable-payslip-area .payslip-print-header {
+    display: grid !important;
+    grid-template-columns: repeat(12, minmax(0, 1fr)) !important;
+  }
+  #printable-payslip-area .payslip-print-header > div {
+    grid-column: span 4 / span 4 !important;
+  }
+  #printable-payslip-area .payslip-print-personal {
+    display: grid !important;
+    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  }
+  #printable-payslip-area .payslip-print-personal-span2 {
+    grid-column: span 2 / span 2 !important;
+  }
+  #printable-payslip-area .payslip-print-contract {
+    display: grid !important;
+    grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+  }
+  #printable-payslip-area .payslip-print-contract-span2 {
+    grid-column: span 2 / span 2 !important;
+  }
+  #printable-payslip-area .payslip-print-tables-row {
+    display: grid !important;
+    grid-template-columns: repeat(12, minmax(0, 1fr)) !important;
+  }
+  #printable-payslip-area .payslip-print-col7 {
+    grid-column: span 7 / span 7 !important;
+  }
+  #printable-payslip-area .payslip-print-col5 {
+    grid-column: span 5 / span 5 !important;
+  }
+  #printable-payslip-area .payslip-print-bottom-row {
+    display: grid !important;
+    grid-template-columns: repeat(12, minmax(0, 1fr)) !important;
+  }
+  #printable-payslip-area .payslip-print-col8 {
+    grid-column: span 8 / span 8 !important;
+  }
+  #printable-payslip-area .payslip-print-col4 {
+    grid-column: span 4 / span 4 !important;
+  }
+  #printable-payslip-area .payslip-print-work-grid {
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
+  #printable-payslip-area .payslip-print-work-span3 {
+    grid-column: span 3 / span 3 !important;
+  }
+  #printable-payslip-area .payslip-print-signatures {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
   }
   .no-print {
     display: none !important;

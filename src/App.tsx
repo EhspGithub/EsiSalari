@@ -102,6 +102,12 @@ export default function App() {
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [attendanceOpenFormSignal, setAttendanceOpenFormSignal] = useState(0);
   const [attendanceResetListSignal, setAttendanceResetListSignal] = useState(0);
+  const [highlightedAttendanceTarget, setHighlightedAttendanceTarget] = useState<{
+    employeeId: string;
+    year: number;
+    month: number;
+    signal: number;
+  } | null>(null);
   const [darkMode, setDarkMode] = useState(false);
 
   const [selectedWorkshopId, setSelectedWorkshopId] = useState('ws-parsian-1');
@@ -572,8 +578,40 @@ export default function App() {
     setSelectedEmployeeId(empId);
     setSelectedYear(year);
     setSelectedMonth(month);
+    setHighlightedAttendanceTarget({
+      employeeId: empId,
+      year,
+      month,
+      signal: Date.now(),
+    });
+    setAttendanceResetListSignal((s) => s + 1);
+    setActiveTab('attendance');
+  };
+
+  const handleOpenAttendanceFormFromPayslip = (empId: string, year: number, month: number) => {
+    setSelectedEmployeeId(empId);
+    setSelectedYear(year);
+    setSelectedMonth(month);
+    setHighlightedAttendanceTarget({
+      employeeId: empId,
+      year,
+      month,
+      signal: Date.now(),
+    });
     setAttendanceOpenFormSignal((s) => s + 1);
     setActiveTab('attendance');
+  };
+
+  const handleSavePayslipDraft = (payroll: CalculatedPayrollResult) => {
+    handleSaveAttendance(
+      {
+        ...payroll.attendance,
+        status: 'draft',
+        isSubmitted: false,
+        isSeedData: false,
+      },
+      { mode: 'draft' }
+    );
   };
 
   const handleUpdatePayslipIssueDate = (
@@ -1004,9 +1042,9 @@ export default function App() {
         {!sidebarCollapsed && (
           <div className="px-4 py-3 border-t border-white/10 text-[11px] text-slate-300 space-y-0.5">
             <div className="font-bold text-slate-100">سامانه حقوق و دستمزد نسیم</div>
-            <div className="text-[11px] text-sky-300/90 font-medium">نسخه وب v1.7.0</div>
+            <div className="text-[11px] text-sky-300/90 font-medium">نسخه وب v1.8.0</div>
             <div className="text-[10px] text-slate-400/90 pt-0.5">
-              طراحی توسط دکتر (مهندس حسن‌پور)
+              طراحی توسط دکتر (مهندس) حسن‌پور
             </div>
           </div>
         )}
@@ -1273,6 +1311,8 @@ export default function App() {
               allFinalizedPayslips={db.finalizedPayslips}
               openFormSignal={attendanceOpenFormSignal}
               resetListSignal={attendanceResetListSignal}
+              highlightedTarget={highlightedAttendanceTarget}
+              onClearHighlight={() => setHighlightedAttendanceTarget(null)}
               onFinalizePayslip={handleFinalizePayslip}
               onOpenLoansModule={() => setActiveTab('loans')}
               currentLaw={currentLaw}
@@ -1352,7 +1392,9 @@ export default function App() {
               selectedEmployeeId={selectedEmployeeId}
               onSelectEmployee={setSelectedEmployeeId}
               onFinalizePayslip={handleFinalizePayslip}
+              onSaveDraftPayslip={handleSavePayslipDraft}
               onEditAttendance={handleEditFromPayslip}
+              onRegisterAttendanceForPeriod={handleOpenAttendanceFormFromPayslip}
               onUpdateIssueDate={handleUpdatePayslipIssueDate}
               attendanceRecords={db.attendanceRecords}
             />

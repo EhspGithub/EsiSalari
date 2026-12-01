@@ -12,6 +12,12 @@ import {
   Info,
   RotateCcw,
   Save,
+  Printer,
+  FileDown,
+  FileCode2,
+  Image as ImageIcon,
+  FileEdit,
+  Loader2,
 } from 'lucide-react';
 import {
   AttendanceRecord,
@@ -31,6 +37,13 @@ import {
   getShiftRotationLabel,
   splitPersianFullName,
 } from '../utils/payrollEngine';
+import { buildUnifiedPayslipNotes } from '../utils/payslipHelpers';
+import {
+  downloadPayslipHtml,
+  downloadPayslipPdf,
+  downloadPayslipPng,
+  printPayslipDesktopLayout,
+} from '../utils/payslipExport';
 
 interface PayslipA4ViewProps {
   payroll?: CalculatedPayrollResult;
@@ -44,7 +57,9 @@ interface PayslipA4ViewProps {
   selectedEmployeeId?: string;
   onSelectEmployee?: (empId: string) => void;
   onFinalizePayslip?: (payroll: CalculatedPayrollResult) => void;
+  onSaveDraftPayslip?: (payroll: CalculatedPayrollResult) => void;
   onEditAttendance?: (employeeId: string, year: number, month: number) => void;
+  onRegisterAttendanceForPeriod?: (employeeId: string, year: number, month: number) => void;
   onUpdateIssueDate?: (
     employeeId: string,
     year: number,
@@ -67,14 +82,19 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   selectedEmployeeId,
   onSelectEmployee,
   onFinalizePayslip,
+  onSaveDraftPayslip,
   onEditAttendance,
+  onRegisterAttendanceForPeriod,
   onUpdateIssueDate,
   attendanceRecords = [],
   compactPreview = false,
 }) => {
   const [workshopFilter, setWorkshopFilter] = useState<string>('all');
   const [issueDateDraft, setIssueDateDraft] = useState<string>('');
-  const [issueDateSavedNotice, setIssueDateSavedNotice] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
+  const [busyExport, setBusyExport] = useState<'print' | 'pdf' | 'html' | 'image' | null>(null);
 
   useEffect(() => {
     if (payroll) {
@@ -196,14 +216,18 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
       : []),
   ];
 
+  const showToast = (text: string, type: 'success' | 'error' = 'success') => {
+    setActionNotice({ type, text });
+    setTimeout(() => setActionNotice(null), 4500);
+  };
+
   const handleSaveCustomIssueDate = () => {
     if (!onUpdateIssueDate) return;
     const trimmed =
       issueDateDraft.trim() ||
       getDefaultEndOfMonthJalaliDate(attendance.year, attendance.month);
     onUpdateIssueDate(employee.id, attendance.year, attendance.month, trimmed);
-    setIssueDateSavedNotice(`تاریخ صدور فیش (${toPersianDigits(trimmed)}) ذخیره شد.`);
-    setTimeout(() => setIssueDateSavedNotice(null), 4000);
+    showToast(`تاریخ صدور فیش (${toPersianDigits(trimmed)}) ذخیره شد.`);
   };
 
   const handleResetIssueDateToMonthEnd = () => {
@@ -211,12 +235,71 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
     setIssueDateDraft(defaultEnd);
     if (onUpdateIssueDate) {
       onUpdateIssueDate(employee.id, attendance.year, attendance.month, defaultEnd);
-      setIssueDateSavedNotice(
-        `تاریخ صدور فیش به روز پایانی ماه (${toPersianDigits(defaultEnd)}) بازنشانی شد.`
-      );
-      setTimeout(() => setIssueDateSavedNotice(null), 4000);
+      showToast(`تاریخ صدور فیش به روز پایانی ماه (${toPersianDigits(defaultEnd)}) بازنشانی شد.`);
     }
   };
+
+  const handleSaveDraftClick = () => {
+    if (!onSaveDraftPayslip || payroll.isFinalized) return;
+    onSaveDraftPayslip(payroll);
+    showToast(
+      `پیش‌نویس فیش حقوقی «${employee.fullName}» برای ${getMonthName(attendance.month)} ${toPersianDigits(attendance.year)} ذخیره شد.`
+    );
+  };
+
+  const handleDirectPrint = async () => {
+    setBusyExport('print');
+    try {
+      await printPayslipDesktopLayout(payroll, hasExplicitAttendance);
+    } catch {
+      window.print();
+    } finally {
+      setBusyExport(null);
+    }
+  };
+
+  const handleExportPdf = async () => {
+    setBusyExport('pdf');
+    try {
+      await downloadPayslipPdf(payroll, hasExplicitAttendance);
+      showToast('فایل PDF فیش حقوقی با ساختار کامل دسکتاپ تولید و دانلود شد.');
+    } catch {
+      showToast('خطا در تولید فایل PDF؛ پنجره چاپ/ذخیره PDF باز شد.', 'error');
+      await printPayslipDesktopLayout(payroll, hasExplicitAttendance);
+    } finally {
+      setBusyExport(null);
+    }
+  };
+
+  const handleExportHtml = () => {
+    setBusyExport('html');
+    try {
+      downloadPayslipHtml(payroll, hasExplicitAttendance);
+      showToast('فایل HTML مستقل و آفلاین فیش حقوقی با موفقیت دانلود شد.');
+    } catch {
+      showToast('خطا در تولید خروجی HTML فیش حقوقی.', 'error');
+    } finally {
+      setBusyExport(null);
+    }
+  };
+
+  const handleExportPng = async () => {
+    setBusyExport('image');
+    try {
+      await downloadPayslipPng(payroll, hasExplicitAttendance);
+      showToast('تصویر باکیفیت فیش حقوقی (PNG) با ساختار کامل دسکتاپ دانلود شد.');
+    } catch {
+      showToast('خطا در تولید تصویر فیش حقوقی.', 'error');
+    } finally {
+      setBusyExport(null);
+    }
+  };
+
+  const unifiedNotes = buildUnifiedPayslipNotes(
+    payroll.dynamicExplanations,
+    attendance.description,
+    attendance.syncedAutoNotes
+  );
 
   const renderEmployerSignatureBlock = () => (
     <div className="inline-flex flex-col items-center justify-end gap-1.5 min-h-[76px] p-2">
@@ -276,10 +359,10 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                 <FileText className="w-4 h-4" />
               </div>
               <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
-                فیش حقوقی — انتخاب دوره و فهرست پرسنل
+                فیش حقوقی
               </h2>
             </div>
-            <span className="hidden sm:inline-block text-[11px] font-bold text-[#163B6D] dark:text-sky-300 bg-white/80 dark:bg-slate-900/70 px-2.5 py-1 rounded-lg border border-[#C6D7EE] dark:border-slate-700 whitespace-nowrap">
+            <span className="text-[11px] font-bold text-[#163B6D] dark:text-sky-300 bg-white/80 dark:bg-slate-900/70 px-2.5 py-1 rounded-lg border border-[#C6D7EE] dark:border-slate-700 whitespace-nowrap">
               {getMonthName(selectedMonth ?? attendance.month)} {toPersianDigits(selectedYear ?? attendance.year)}
             </span>
           </div>
@@ -351,9 +434,9 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
               </div>
             </div>
 
-            {/* جدول فهرست پرسنل جهت انتخاب و مشاهده فیش حقوقی */}
+            {/* جدول فهرست پرسنل با ۷ ستون دقیق: نام و نام خانوادگی، کارگاه، سمت شغلی، سال، ماه، وضعیت فیش در این دوره، عملیات */}
             {filteredPayrolls.length > 0 && (
-              <div className="pt-2">
+              <div className="pt-1.5">
                 <div className="hidden md:block overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
                   <table className="w-full text-xs border-collapse">
                     <thead>
@@ -361,9 +444,10 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                         <th className="py-2.5 px-3 text-right">نام و نام خانوادگی</th>
                         <th className="py-2.5 px-3 text-right">کارگاه</th>
                         <th className="py-2.5 px-3 text-right">سمت شغلی</th>
+                        <th className="py-2.5 px-3 text-center">سال</th>
+                        <th className="py-2.5 px-3 text-center">ماه</th>
                         <th className="py-2.5 px-3 text-center">وضعیت فیش در این دوره</th>
-                        <th className="py-2.5 px-3 text-center">خالص پرداختی (تومان)</th>
-                        <th className="py-2.5 px-3 text-center">نمایش فیش</th>
+                        <th className="py-2.5 px-3 text-center">عملیات</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -381,7 +465,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                               );
                         return (
                           <tr
-                            key={p.employee.id}
+                            key={`${p.employee.id}-${p.attendance.year}-${p.attendance.month}`}
                             onClick={() => onSelectEmployee?.(p.employee.id)}
                             className={`cursor-pointer transition-colors ${
                               isSelected
@@ -403,6 +487,12 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                             <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">
                               {p.employee.jobTitle}
                             </td>
+                            <td className="py-2.5 px-3 text-center font-extrabold tabular-nums text-[#163B6D] dark:text-sky-300">
+                              {toPersianDigits(p.attendance.year)}
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-bold text-slate-800 dark:text-slate-200">
+                              {getMonthName(p.attendance.month)}
+                            </td>
                             <td className="py-2.5 px-3 text-center">
                               {p.isFinalized ? (
                                 <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 text-[11px] font-bold">
@@ -418,15 +508,12 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                                 </span>
                               )}
                             </td>
-                            <td className="py-2.5 px-3 text-center tabular-nums font-extrabold text-[#163B6D] dark:text-sky-300">
-                              {formatToman(p.netPayable)}
-                            </td>
                             <td className="py-2.5 px-3 text-center">
                               <span
-                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                                className={`inline-block px-2.5 py-1 rounded-lg text-[11px] font-bold ${
                                   isSelected
                                     ? 'bg-[#163B6D] text-white'
-                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
                                 }`}
                               >
                                 {isSelected ? 'در حال نمایش' : 'مشاهده فیش'}
@@ -443,34 +530,57 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                 <div className="md:hidden grid grid-cols-1 gap-2">
                   {filteredPayrolls.map((p) => {
                     const isSelected = (selectedEmployeeId || employee.id) === p.employee.id;
+                    const hasSavedAtt =
+                      attendanceRecords.length === 0
+                        ? true
+                        : attendanceRecords.some(
+                            (a) =>
+                              a.employeeId === p.employee.id &&
+                              a.year === p.attendance.year &&
+                              a.month === p.attendance.month
+                          );
                     return (
                       <button
-                        key={p.employee.id}
+                        key={`${p.employee.id}-${p.attendance.year}-${p.attendance.month}`}
                         type="button"
                         onClick={() => onSelectEmployee?.(p.employee.id)}
-                        className={`p-3 rounded-xl border text-right flex items-center justify-between gap-2 cursor-pointer ${
+                        className={`p-3 rounded-xl border text-right flex items-center justify-between gap-2 cursor-pointer transition-colors ${
                           isSelected
-                            ? 'border-[#163B6D] bg-blue-50/70 dark:bg-blue-950/40'
-                            : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40'
+                            ? 'border-[#163B6D] bg-blue-50/80 dark:bg-blue-950/40 ring-1 ring-[#163B6D]/30'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40'
                         }`}
                       >
-                        <div>
-                          <div className="text-xs font-extrabold text-slate-900 dark:text-white">
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
                             {p.employee.fullName}
                           </div>
-                          <div className="text-[11px] text-slate-500">
-                            {p.workshop.name} · خالص: {formatToman(p.netPayable)} تومان
+                          <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                            {p.workshop.name} · {p.employee.jobTitle}
+                          </div>
+                          <div className="text-[10.5px] text-[#163B6D] dark:text-sky-300 font-bold tabular-nums mt-0.5">
+                            {getMonthName(p.attendance.month)} {toPersianDigits(p.attendance.year)}
                           </div>
                         </div>
-                        <span
-                          className={`px-2 py-1 rounded-lg text-[10px] font-bold ${
-                            p.isFinalized
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {p.isFinalized ? 'نهایی' : 'موقت'}
-                        </span>
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                              p.isFinalized
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : hasSavedAtt
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {p.isFinalized ? 'ثبت نهایی' : hasSavedAtt ? 'ثبت موقت' : 'پیش‌نویس'}
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold ${
+                              isSelected ? 'text-[#163B6D] dark:text-sky-300' : 'text-slate-400'
+                            }`}
+                          >
+                            {isSelected ? 'در حال نمایش' : 'مشاهده فیش'}
+                          </span>
+                        </div>
                       </button>
                     );
                   })}
@@ -479,103 +589,194 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
             )}
           </div>
 
-          {/* نوار ابزار فیش انتخاب‌شده: بدون دکمه‌های چاپ مستقیم، PDF، تصویر و HTML؛ صرفاً ویرایش، ثبت نهایی و ویرایش تاریخ صدور فیش */}
-          <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="text-xs font-extrabold text-slate-800 dark:text-slate-200">
-                فیش انتخاب‌شده: {employee.fullName} ({getMonthName(attendance.month)}{' '}
-                {toPersianDigits(attendance.year)})
-              </span>
-              {payroll.isFinalized ? (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>فیش نهایی</span>
+          {/* نوار ابزار کامل فیش انتخاب‌شده: اطلاعات وضعیت، تاریخ صدور، خروجی‌های واقعی (چاپ، PDF، HTML، تصویر)، ذخیره پیش‌نویس، ویرایش کارکرد و ثبت نهایی */}
+          <div className="bg-white dark:bg-slate-900 p-3.5 sm:p-4 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
+            {/* ردیف ۱: مشخصات فیش انتخاب‌شده و دکمه‌های خروجی واقعی */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <span className="text-xs font-extrabold text-slate-800 dark:text-slate-200 truncate">
+                  فیش انتخاب‌شده: {employee.fullName} ({getMonthName(attendance.month)}{' '}
+                  {toPersianDigits(attendance.year)})
                 </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-[11px] font-bold">
-                  <span>{hasExplicitAttendance ? 'ثبت موقت' : 'پیش‌نویس پایه'}</span>
-                </span>
-              )}
+                {payroll.isFinalized ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>فیش نهایی</span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-[11px] font-bold">
+                    <span>{hasExplicitAttendance ? 'ثبت موقت' : 'پیش‌نویس پایه'}</span>
+                  </span>
+                )}
+              </div>
+
+              {/* ۴ دکمه خروجی واقعی: چاپ مستقیم، PDF، HTML، تصویر */}
+              <div className="grid grid-cols-4 sm:flex sm:flex-wrap items-center gap-1.5 w-full sm:w-auto">
+                <button
+                  type="button"
+                  disabled={busyExport !== null}
+                  onClick={handleDirectPrint}
+                  className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl bg-[#163B6D] hover:bg-[#102C54] disabled:opacity-60 text-white text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                >
+                  {busyExport === 'print' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <Printer className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span className="truncate">چاپ</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busyExport !== null}
+                  onClick={handleExportPdf}
+                  className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                >
+                  {busyExport === 'pdf' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <FileDown className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>PDF</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busyExport !== null}
+                  onClick={handleExportHtml}
+                  className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                >
+                  {busyExport === 'html' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <FileCode2 className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>HTML</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busyExport !== null}
+                  onClick={handleExportPng}
+                  className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                >
+                  {busyExport === 'image' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span className="truncate">تصویر</span>
+                </button>
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {/* کنترل ویرایش تاریخ صدور فیش */}
+            {/* ردیف ۲: تاریخ صدور فیش + ذخیره پیش‌نویس + ویرایش کارکرد و فیش + ثبت نهایی فیش */}
+            <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-2.5">
               {onUpdateIssueDate && (
-                <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
-                  <Calendar className="w-3.5 h-3.5 text-[#163B6D] dark:text-sky-400 shrink-0" />
-                  <span className="font-bold text-slate-600 dark:text-slate-300 text-[11px]">
-                    تاریخ صدور فیش:
-                  </span>
-                  <input
-                    type="text"
-                    value={issueDateDraft}
-                    onChange={(e) => setIssueDateDraft(e.target.value)}
-                    placeholder={getDefaultEndOfMonthJalaliDate(attendance.year, attendance.month)}
-                    dir="ltr"
-                    className="w-24 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-center text-xs font-bold tabular-nums"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleSaveCustomIssueDate}
-                    title="ذخیره تاریخ صدور فیش"
-                    className="px-2 py-1 rounded-lg bg-[#163B6D] hover:bg-[#102C54] text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Save className="w-3 h-3" />
-                    <span>ذخیره تاریخ</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleResetIssueDateToMonthEnd}
-                    title="بازگردانی به آخرین روز ماه"
-                    className="p-1 rounded-lg text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                  </button>
+                <div className="flex items-center justify-between sm:justify-start gap-1.5 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Calendar className="w-3.5 h-3.5 text-[#163B6D] dark:text-sky-400 shrink-0" />
+                    <span className="font-bold text-slate-600 dark:text-slate-300 text-[11px] whitespace-nowrap">
+                      تاریخ صدور:
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={issueDateDraft}
+                      onChange={(e) => setIssueDateDraft(e.target.value)}
+                      placeholder={getDefaultEndOfMonthJalaliDate(attendance.year, attendance.month)}
+                      dir="ltr"
+                      className="w-24 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-center text-xs font-bold tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveCustomIssueDate}
+                      title="ذخیره تاریخ صدور فیش"
+                      className="px-2.5 py-1 rounded-lg bg-[#163B6D] hover:bg-[#102C54] text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                    >
+                      <Save className="w-3 h-3" />
+                      <span>ذخیره</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleResetIssueDateToMonthEnd}
+                      title="بازگردانی به آخرین روز ماه"
+                      className="p-1 rounded-lg text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               )}
 
-              {onEditAttendance && (
-                <button
-                  type="button"
-                  onClick={() => onEditAttendance(employee.id, attendance.year, attendance.month)}
-                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-xl border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-amber-900 dark:text-amber-200 text-xs font-bold transition-colors cursor-pointer"
-                >
-                  <Edit3 className="w-3.5 h-3.5" />
-                  <span>ویرایش کارکرد و فیش</span>
-                </button>
-              )}
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+                {!payroll.isFinalized && onSaveDraftPayslip && (
+                  <button
+                    type="button"
+                    onClick={handleSaveDraftClick}
+                    className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl border border-sky-500 bg-sky-50 dark:bg-sky-950/40 hover:bg-sky-100 text-sky-800 dark:text-sky-200 text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    <FileEdit className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">ذخیره پیش‌نویس</span>
+                  </button>
+                )}
 
-              {!payroll.isFinalized && onFinalizePayslip && (
-                <button
-                  type="button"
-                  onClick={() => onFinalizePayslip(payroll)}
-                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
-                >
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>ثبت نهایی فیش</span>
-                </button>
-              )}
+                {onEditAttendance && (
+                  <button
+                    type="button"
+                    onClick={() => onEditAttendance(employee.id, attendance.year, attendance.month)}
+                    className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-amber-900 dark:text-amber-200 text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">ویرایش کارکرد و فیش</span>
+                  </button>
+                )}
+
+                {!payroll.isFinalized && onFinalizePayslip && (
+                  <button
+                    type="button"
+                    onClick={() => onFinalizePayslip(payroll)}
+                    className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                    <span>ثبت نهایی فیش</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
-          {issueDateSavedNotice && (
-            <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs font-bold flex items-center gap-2">
+          {actionNotice && (
+            <div
+              className={`p-3 rounded-xl border text-xs font-bold flex items-center gap-2 ${
+                actionNotice.type === 'error'
+                  ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+                  : 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+              }`}
+            >
               <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{issueDateSavedNotice}</span>
+              <span>{actionNotice.text}</span>
             </div>
           )}
 
           {!hasExplicitAttendance && !payroll.isFinalized && (
-            <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-bold flex items-center justify-between gap-3">
-              <span>
+            <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-bold flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <span className="leading-relaxed">
                 برای «{employee.fullName}» در دوره {getMonthName(attendance.month)}{' '}
                 {toPersianDigits(attendance.year)} هنوز کارکرد ثبت‌شده‌ای وجود ندارد؛ فیش زیر بر اساس پیش‌نویس استاندارد قرارداد محاسبه شده است.
               </span>
-              {onEditAttendance && (
+              {(onRegisterAttendanceForPeriod || onEditAttendance) && (
                 <button
                   type="button"
-                  onClick={() => onEditAttendance(employee.id, attendance.year, attendance.month)}
-                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                  onClick={() =>
+                    (onRegisterAttendanceForPeriod || onEditAttendance)?.(
+                      employee.id,
+                      attendance.year,
+                      attendance.month
+                    )
+                  }
+                  className="px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold shrink-0 cursor-pointer text-center"
                 >
                   ثبت کارکرد این دوره
                 </button>
@@ -591,9 +792,9 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
         className="bg-white text-slate-900 rounded-2xl border-2 border-slate-300 shadow-sm overflow-hidden relative"
         dir="rtl"
       >
-        <div className={`${compactPreview ? 'p-4 sm:p-5' : 'p-5 sm:p-7'} space-y-4`}>
-          {/* بخش ۱: سربرگ فیش (راست: شماره فیش، تاریخ صدور و وضعیت فیش | وسط: نام و عنوان کارگاه | چپ: لوگوی کارگاه) */}
-          <div className="grid grid-cols-12 items-center pb-4 border-b-2 border-slate-300 gap-4">
+        <div className={`${compactPreview ? 'p-4 sm:p-5' : 'p-4 sm:p-7'} space-y-4`}>
+          {/* سربرگ فیش (راست: شماره فیش، تاریخ صدور و وضعیت فیش | وسط: نام و عنوان کارگاه | چپ: لوگوی کارگاه) */}
+          <div className="payslip-print-header grid grid-cols-12 items-center pb-4 border-b-2 border-slate-300 gap-4">
             {/* سمت راست: شماره فیش، تاریخ صدور فیش و وضعیت فیش */}
             <div className="col-span-12 sm:col-span-4 text-xs space-y-1.5 text-slate-800">
               <div className="flex items-center gap-2">
@@ -666,7 +867,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
             <div className="text-xs font-extrabold text-[#102C54] mb-2.5 pb-1.5 border-b border-slate-200">
               مشخصات فردی و سازمانی پرسنل
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-xs">
+            <div className="payslip-print-personal grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-xs">
               <div>
                 <span className="text-slate-500 block text-[11px]">نام:</span>
                 <strong className="font-extrabold text-slate-900">{splitName.firstName}</strong>
@@ -705,7 +906,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                 <span className="text-slate-500 block text-[11px]">نوع استخدام:</span>
                 <strong className="font-bold text-slate-900">{employmentLabel}</strong>
               </div>
-              <div className="col-span-2 sm:col-span-1 lg:col-span-2">
+              <div className="payslip-print-personal-span2 col-span-2 sm:col-span-1 lg:col-span-2">
                 <span className="text-slate-500 block text-[11px]">ماه و سال مربوط به فیش:</span>
                 <strong className="font-extrabold text-[#163B6D]">
                   {getMonthName(attendance.month)} {toPersianDigits(attendance.year)}
@@ -725,8 +926,8 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                 نرخ ساعت عادی مبنا: {formatToman(payroll.normalHourlyRate)} تومان
               </span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 text-xs">
-              <div className="col-span-2 sm:col-span-2 lg:col-span-2">
+            <div className="payslip-print-contract grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 text-xs">
+              <div className="payslip-print-contract-span2 col-span-2 sm:col-span-2 lg:col-span-2">
                 <span className="text-slate-600 block text-[11px]">عنوان و کد قرارداد:</span>
                 <strong className="font-extrabold text-[#102C54]">
                   {contract ? `${contract.title} (${contract.code})` : 'قرارداد استاندارد قانون کار'}
@@ -766,180 +967,185 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
             </div>
           </div>
 
-          {/* بخش ۴ و بخش ۵: جدول حقوق و مزایا (همراه با ضرایب و نحوه محاسبه تمام ردیف‌ها) و جدول کسورات */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-            {/* بخش ۴: جدول حقوق و مزایا */}
-            <div className="lg:col-span-7 border border-slate-300 rounded-xl overflow-hidden">
-              <div className="bg-[#133863] text-white text-center py-2 font-bold text-sm">
+          {/* بخش ۳ و بخش ۴: جدول حقوق و مزایا (تک‌خطی و فشرده) و جدول کسورات */}
+          <div className="payslip-print-tables-row grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            {/* جدول حقوق و مزایا */}
+            <div className="payslip-print-col7 lg:col-span-7 border border-slate-300 rounded-xl overflow-hidden">
+              <div className="bg-[#133863] text-white text-center py-2 font-bold text-xs sm:text-sm">
                 جدول حقوق و مزایا (مبنا، ضرایب اعمال‌شده و مبلغ نهایی)
               </div>
-              <table className="w-full text-xs border-collapse">
-                <thead>
-                  <tr className="bg-[#E6EEF8] text-slate-800 border-b border-slate-300">
-                    <th className="py-2 px-2 text-center border-l border-slate-300 w-10">ردیف</th>
-                    <th className="py-2 px-3 text-right border-l border-slate-300">شرح آیتم حقوقی</th>
-                    <th className="py-2 px-3 text-right border-l border-slate-300">
-                      مبلغ مبنا و ضریب / نحوه محاسبه
-                    </th>
-                    <th className="py-2 px-3 text-center">مبلغ نهایی (تومان)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {payroll.earnings.map((item, idx) => (
-                    <tr key={item.code + idx} className="hover:bg-slate-50">
-                      <td className="py-2 px-2 text-center border-l border-slate-300 tabular-nums font-medium">
-                        {toPersianDigits(idx + 1)}
+              <div className="overflow-x-auto payslip-print-scroll">
+                <table className="w-full text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-[#E6EEF8] text-slate-800 border-b border-slate-300">
+                      <th className="py-2 px-1.5 text-center border-l border-slate-300 w-9">ردیف</th>
+                      <th className="py-2 px-2.5 text-right border-l border-slate-300 w-[24%]">
+                        شرح آیتم حقوقی
+                      </th>
+                      <th className="py-2 px-2.5 text-right border-l border-slate-300 w-[49%]">
+                        مبلغ مبنا و ضریب / نحوه محاسبه
+                      </th>
+                      <th className="py-2 px-2 text-center w-[18%]">مبلغ نهایی (تومان)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {payroll.earnings.map((item, idx) => (
+                      <tr key={item.code + idx} className="hover:bg-slate-50">
+                        <td className="py-1.5 px-1.5 text-center border-l border-slate-300 tabular-nums font-medium">
+                          {toPersianDigits(idx + 1)}
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right border-l border-slate-300 font-bold text-slate-900">
+                          {item.title}
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right border-l border-slate-300 text-[11px] tabular-nums">
+                          <span className="text-indigo-700 font-semibold leading-snug lg:whitespace-nowrap">
+                            مبنا: <strong className="font-extrabold">{formatToman(item.baseAmount)}</strong> ت ·{' '}
+                            {item.coefficientLabel || 'ضریب: ۱۰۰٪'}
+                          </span>
+                        </td>
+                        <td className="py-1.5 px-2 text-center tabular-nums font-extrabold text-slate-900 whitespace-nowrap">
+                          {formatToman(item.amount)}
+                        </td>
+                      </tr>
+                    ))}
+                    <tr className="bg-[#D5E3F5] font-extrabold text-slate-900 border-t border-slate-300">
+                      <td className="py-2 px-1.5 border-l border-slate-300"></td>
+                      <td colSpan={2} className="py-2 px-2.5 text-center border-l border-slate-300">
+                        جمع کل حقوق و مزایا (ناخالص)
                       </td>
-                      <td className="py-2 px-3 text-right border-l border-slate-300 font-bold text-slate-900">
-                        {item.title}
-                      </td>
-                      <td className="py-2 px-3 text-right border-l border-slate-300 text-[11px] text-slate-700 tabular-nums">
-                        <div>
-                          <span className="text-slate-500">مبنا: </span>
-                          <strong className="font-bold">{formatToman(item.baseAmount)}</strong> تومان
-                        </div>
-                        <div className="text-[#163B6D] font-semibold mt-0.5">
-                          {item.coefficientLabel || 'ضریب: ۱۰۰٪'}
-                        </div>
-                      </td>
-                      <td className="py-2 px-3 text-center tabular-nums font-extrabold text-slate-900">
-                        {formatToman(item.amount)}
+                      <td className="py-2 px-2 text-center tabular-nums whitespace-nowrap">
+                        {formatToman(payroll.grossSalary)}
                       </td>
                     </tr>
-                  ))}
-                  <tr className="bg-[#D5E3F5] font-extrabold text-slate-900 border-t border-slate-300">
-                    <td className="py-2.5 px-2 border-l border-slate-300"></td>
-                    <td colSpan={2} className="py-2.5 px-3 text-center border-l border-slate-300">
-                      جمع کل حقوق و مزایا (ناخالص)
-                    </td>
-                    <td className="py-2.5 px-3 text-center tabular-nums">
-                      {formatToman(payroll.grossSalary)}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+                  </tbody>
+                </table>
+              </div>
             </div>
 
-            {/* بخش ۵: جدول کسورات */}
-            <div className="lg:col-span-5 border border-slate-300 rounded-xl overflow-hidden">
-              <div className="bg-[#133863] text-white text-center py-2 font-bold text-sm">
+            {/* جدول کسورات */}
+            <div className="payslip-print-col5 lg:col-span-5 border border-slate-300 rounded-xl overflow-hidden">
+              <div className="bg-[#133863] text-white text-center py-2 font-bold text-xs sm:text-sm">
                 جدول کسورات قانونی و قراردادی
               </div>
-              <table className="w-full text-xs border-collapse">
-                <thead>
-                  <tr className="bg-[#E6EEF8] text-slate-800 border-b border-slate-300">
-                    <th className="py-2 px-2 text-center border-l border-slate-300 w-10">ردیف</th>
-                    <th className="py-2 px-3 text-right border-l border-slate-300">شرح کسور</th>
-                    <th className="py-2 px-3 text-center">مبلغ (تومان)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {payroll.deductions.map((ded, idx) => (
-                    <tr key={ded.code + idx} className="hover:bg-slate-50">
-                      <td className="py-2 px-2 text-center border-l border-slate-300 tabular-nums font-medium">
-                        {toPersianDigits(idx + 1)}
+              <div className="overflow-x-auto payslip-print-scroll">
+                <table className="w-full text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-[#E6EEF8] text-slate-800 border-b border-slate-300">
+                      <th className="py-2 px-1.5 text-center border-l border-slate-300 w-9">ردیف</th>
+                      <th className="py-2 px-2.5 text-right border-l border-slate-300">شرح کسور</th>
+                      <th className="py-2 px-2.5 text-center w-[28%]">مبلغ (تومان)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {payroll.deductions.map((ded, idx) => (
+                      <tr key={ded.code + idx} className="hover:bg-slate-50">
+                        <td className="py-1.5 px-1.5 text-center border-l border-slate-300 tabular-nums font-medium">
+                          {toPersianDigits(idx + 1)}
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right border-l border-slate-300 font-semibold text-slate-800">
+                          {ded.title}
+                        </td>
+                        <td className="py-1.5 px-2.5 text-center tabular-nums font-bold text-rose-700 whitespace-nowrap">
+                          {formatToman(ded.amount)}
+                        </td>
+                      </tr>
+                    ))}
+                    {payroll.deductions.length === 0 && (
+                      <tr>
+                        <td colSpan={3} className="py-4 text-center text-slate-400">
+                          کسوری برای این دوره ثبت نشده است
+                        </td>
+                      </tr>
+                    )}
+                    <tr className="bg-[#D5E3F5] font-extrabold text-slate-900 border-t border-slate-300">
+                      <td className="py-2 px-1.5 border-l border-slate-300"></td>
+                      <td className="py-2 px-2.5 text-center border-l border-slate-300">
+                        جمع کل کسورات
                       </td>
-                      <td className="py-2 px-3 text-right border-l border-slate-300 font-semibold text-slate-800">
-                        {ded.title}
-                      </td>
-                      <td className="py-2 px-3 text-center tabular-nums font-bold text-rose-700">
-                        {formatToman(ded.amount)}
+                      <td className="py-2 px-2.5 text-center tabular-nums text-rose-800 whitespace-nowrap">
+                        {formatToman(payroll.totalDeductions)}
                       </td>
                     </tr>
-                  ))}
-                  {payroll.deductions.length === 0 && (
-                    <tr>
-                      <td colSpan={3} className="py-4 text-center text-slate-400">
-                        کسوری برای این دوره ثبت نشده است
-                      </td>
-                    </tr>
-                  )}
-                  <tr className="bg-[#D5E3F5] font-extrabold text-slate-900 border-t border-slate-300">
-                    <td className="py-2.5 px-2 border-l border-slate-300"></td>
-                    <td className="py-2.5 px-3 text-center border-l border-slate-300">
-                      جمع کل کسورات
-                    </td>
-                    <td className="py-2.5 px-3 text-center tabular-nums text-rose-800">
-                      {formatToman(payroll.totalDeductions)}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
 
-          {/* بخش ۶: جدول مستقل «مساعده‌ها و وام‌ها» (همواره در فیش وجود دارد) */}
+          {/* بخش ۵: جدول مستقل «مساعده‌ها و وام‌ها» (تمام‌عرض برای حفظ کامل خوانایی تمام ۶ ستون) */}
           <div className="border border-slate-300 rounded-xl overflow-hidden">
-            <div className="bg-[#163B6D] text-white px-4 py-2 font-bold text-xs sm:text-sm flex items-center justify-between">
+            <div className="bg-[#163B6D] text-white px-4 py-2 font-bold text-xs sm:text-sm flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Wallet className="w-4 h-4" />
                 <span>جدول مستقل مساعده‌ها و وام‌ها</span>
               </div>
-              <span className="text-[11px] font-normal text-sky-200">
+              <span className="text-[11px] font-normal text-sky-200 tabular-nums">
                 جمع کسرشده در این دوره: {formatToman(facilityAndAdvanceDeductionsTotal)} تومان
               </span>
             </div>
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="bg-[#E6EEF8] text-slate-800 border-b border-slate-300">
-                  <th className="py-2 px-2.5 text-center border-l border-slate-300 w-10">ردیف</th>
-                  <th className="py-2 px-3 text-center border-l border-slate-300">
-                    نوع کسر (مساعده یا قسط وام)
-                  </th>
-                  <th className="py-2 px-3 text-right border-l border-slate-300">شرح</th>
-                  <th className="py-2 px-3 text-center border-l border-slate-300">
-                    مبلغ بدهی یا قسط (تومان)
-                  </th>
-                  <th className="py-2 px-3 text-center border-l border-slate-300">
-                    مبلغ کسرشده از حقوق در این دوره (تومان)
-                  </th>
-                  <th className="py-2 px-3 text-center">مانده بدهی پس از کسر (تومان)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {facilityRows.length > 0 ? (
-                  facilityRows.map((row, idx) => (
-                    <tr key={row.id + idx} className="hover:bg-slate-50">
-                      <td className="py-2 px-2.5 text-center border-l border-slate-300 tabular-nums">
-                        {toPersianDigits(idx + 1)}
-                      </td>
-                      <td className="py-2 px-3 text-center border-l border-slate-300 font-bold text-[#163B6D]">
-                        {row.typeLabel}
-                      </td>
-                      <td className="py-2 px-3 text-right border-l border-slate-300 font-semibold text-slate-800">
-                        {row.title}
-                      </td>
-                      <td className="py-2 px-3 text-center border-l border-slate-300 tabular-nums font-semibold">
-                        {formatToman(row.scheduledAmount)}
-                      </td>
-                      <td className="py-2 px-3 text-center border-l border-slate-300 tabular-nums font-extrabold text-rose-700">
-                        {formatToman(row.deductedAmount)}
-                      </td>
-                      <td className="py-2 px-3 text-center tabular-nums font-bold text-slate-900">
-                        {formatToman(row.remainingBalance)}
+            <div className="overflow-x-auto payslip-print-scroll">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="bg-[#E6EEF8] text-slate-800 border-b border-slate-300">
+                    <th className="py-2 px-2.5 text-center border-l border-slate-300 w-10">ردیف</th>
+                    <th className="py-2 px-3 text-center border-l border-slate-300">
+                      نوع کسر (مساعده یا قسط وام)
+                    </th>
+                    <th className="py-2 px-3 text-right border-l border-slate-300">شرح</th>
+                    <th className="py-2 px-3 text-center border-l border-slate-300">
+                      مبلغ بدهی یا قسط (تومان)
+                    </th>
+                    <th className="py-2 px-3 text-center border-l border-slate-300">
+                      مبلغ کسرشده از حقوق در این دوره (تومان)
+                    </th>
+                    <th className="py-2 px-3 text-center">مانده بدهی پس از کسر (تومان)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {facilityRows.length > 0 ? (
+                    facilityRows.map((row, idx) => (
+                      <tr key={row.id + idx} className="hover:bg-slate-50">
+                        <td className="py-2 px-2.5 text-center border-l border-slate-300 tabular-nums">
+                          {toPersianDigits(idx + 1)}
+                        </td>
+                        <td className="py-2 px-3 text-center border-l border-slate-300 font-bold text-[#163B6D]">
+                          {row.typeLabel}
+                        </td>
+                        <td className="py-2 px-3 text-right border-l border-slate-300 font-semibold text-slate-800">
+                          {row.title}
+                        </td>
+                        <td className="py-2 px-3 text-center border-l border-slate-300 tabular-nums font-semibold">
+                          {formatToman(row.scheduledAmount)}
+                        </td>
+                        <td className="py-2 px-3 text-center border-l border-slate-300 tabular-nums font-extrabold text-rose-700">
+                          {formatToman(row.deductedAmount)}
+                        </td>
+                        <td className="py-2 px-3 text-center tabular-nums font-bold text-slate-900">
+                          {formatToman(row.remainingBalance)}
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={6} className="py-3.5 text-center text-slate-500 font-semibold">
+                        موردی برای این دوره ثبت نشده است
                       </td>
                     </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={6} className="py-3.5 text-center text-slate-500 font-semibold">
-                      موردی برای این دوره ثبت نشده است
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
 
-          {/* بخش ۷ و بخش ۸: جدول مستقل «گزارش کارکرد ماهانه» و جدول «خلاصه پرداخت» */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-            {/* بخش ۷: جدول مستقل گزارش کارکرد ماهانه (۱۴ شاخص واقعی کارکرد) */}
-            <div className="lg:col-span-8 border border-slate-300 rounded-xl overflow-hidden">
+          {/* بخش ۶ و بخش ۷: جدول مستقل «گزارش کارکرد ماهانه» و جدول «خلاصه پرداخت» */}
+          <div className="payslip-print-bottom-row grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            {/* جدول مستقل گزارش کارکرد ماهانه (۱۴ شاخص واقعی کارکرد) */}
+            <div className="payslip-print-col8 lg:col-span-8 border border-slate-300 rounded-xl overflow-hidden">
               <div className="bg-[#133863] text-white px-4 py-2 font-bold text-xs sm:text-sm flex items-center gap-2">
                 <Clock className="w-4 h-4" />
                 <span>جدول مستقل گزارش کارکرد ماهانه</span>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 gap-px bg-slate-200 text-xs">
+              <div className="payslip-print-work-grid grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 gap-px bg-slate-200 text-xs">
                 <div className="bg-white p-2.5">
                   <span className="text-slate-500 block text-[11px]">۱. روزهای دوره محاسبه:</span>
                   <strong className="font-extrabold tabular-nums text-slate-900">
@@ -1049,7 +1255,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                     {toPersianDigits(attendance.nightWorkHours)} ساعت
                   </strong>
                 </div>
-                <div className="bg-white p-2.5 col-span-2 sm:col-span-3">
+                <div className="payslip-print-work-span3 bg-white p-2.5 col-span-2 sm:col-span-3">
                   <span className="text-slate-500 block text-[11px]">۱۴. مأموریت (روز و ساعت):</span>
                   <strong className="font-bold tabular-nums text-slate-900">
                     {toPersianDigits(attendance.missionDays)} روز /{' '}
@@ -1059,8 +1265,8 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
               </div>
             </div>
 
-            {/* بخش ۸: خلاصه پرداخت */}
-            <div className="lg:col-span-4 border border-slate-300 rounded-xl overflow-hidden">
+            {/* جدول خلاصه پرداخت */}
+            <div className="payslip-print-col4 lg:col-span-4 border border-slate-300 rounded-xl overflow-hidden">
               <div className="bg-[#133863] text-white text-center py-2 font-bold text-xs sm:text-sm">
                 خلاصه پرداخت
               </div>
@@ -1117,7 +1323,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
             </div>
           </div>
 
-          {/* بخش ۹: توضیحات هوشمند و پویا در پایین فیش + جایگاه مستقل مهر و امضای کارفرما و کارگر */}
+          {/* بخش ۸: کادر توضیحات فیش (هماهنگ و بدون تکرار با فرم کارکرد) + امضاها */}
           <div className="pt-3 border-t-2 border-slate-300 space-y-4 text-xs text-slate-800">
             <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-2">
               <div className="font-extrabold text-[#102C54] flex items-center gap-1.5">
@@ -1125,19 +1331,23 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                 <span>توضیحات فیش و شرح رویدادهای محاسباتی دوره:</span>
               </div>
               <ul className="list-disc list-inside space-y-1 text-[11px] sm:text-xs text-slate-700 leading-relaxed">
-                {(payroll.dynamicExplanations || []).map((line, i) => (
-                  <li key={i}>{line}</li>
+                {unifiedNotes.autoAndSyncedLines.map((line, i) => (
+                  <li key={`auto-${i}`}>{line}</li>
                 ))}
-                {attendance.description && (
-                  <li className="font-semibold text-slate-900">
-                    یادداشت تکمیلی دوره: {attendance.description}
+                {unifiedNotes.manualExtraLines.map((line, i) => (
+                  <li key={`manual-${i}`} className="font-semibold text-slate-900">
+                    {line}
                   </li>
-                )}
+                ))}
+                {unifiedNotes.autoAndSyncedLines.length === 0 &&
+                  unifiedNotes.manualExtraLines.length === 0 && (
+                    <li>محاسبات مطابق قوانین جاری و قرارداد معتبر انجام شده است.</li>
+                  )}
               </ul>
             </div>
 
             {/* جدول ۳ ستونی جایگاه مستقل مهر و امضای کارفرما (پیش‌فرض راست) و امضای کارگر (پیش‌فرض چپ) */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 items-end">
+            <div className="payslip-print-signatures grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 items-end">
               {(['right', 'center', 'left'] as PayslipStampAlignment[]).map((slot) => {
                 const showEmployerHere = employerAlignment === slot;
                 const showWorkerHere = workerAlignment === slot;

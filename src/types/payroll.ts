@@ -410,6 +410,8 @@ export interface AttendanceRecord {
   /** انتخاب‌های تأییدشده کارفرما برای کسر اقساط وام و مساعده در این دوره حقوقی */
   loanInstallmentDeductions?: AttendanceInstallmentDeduction[];
   description: string;
+  /** خطوط توضیحات محاسباتی خودکار که قبلاً به فیلد توضیحات کارکرد منتقل شده‌اند (جهت جلوگیری از تکرار و حفظ یادداشت‌های دستی) */
+  syncedAutoNotes?: string[];
   isSeedData?: boolean;
 }
 

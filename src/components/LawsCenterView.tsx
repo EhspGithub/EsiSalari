@@ -170,32 +170,37 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
             </h2>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {/* انتخاب پویا سال مالی */}
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-white/80 dark:bg-slate-900 rounded-xl border border-[#C6D7EE] dark:border-slate-700">
-              {availableYears.map((yr) => (
-                <button
-                  key={yr}
-                  onClick={() => onSelectYear(yr)}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                    selectedYear === yr
-                      ? 'bg-[#163B6D] text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
-                  }`}
-                >
-                  سال {toPersianDigits(yr)}
-                </button>
-              ))}
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+            {/* انتخاب پویا سال مالی به‌صورت Dropdown */}
+            <div className="inline-flex items-center gap-2 px-2.5 h-9 bg-white dark:bg-slate-900 rounded-xl border border-[#C6D7EE] dark:border-slate-700 w-full sm:w-auto">
+              <label
+                htmlFor="laws-fiscal-year-select"
+                className="text-[11px] font-extrabold text-slate-600 dark:text-slate-300 whitespace-nowrap"
+              >
+                سال مالی:
+              </label>
+              <select
+                id="laws-fiscal-year-select"
+                value={selectedYear}
+                onChange={(e) => onSelectYear(Number(e.target.value))}
+                className="flex-1 sm:flex-none bg-transparent text-xs font-extrabold text-[#163B6D] dark:text-sky-300 focus:outline-none cursor-pointer pr-1"
+              >
+                {availableYears.map((yr) => (
+                  <option key={yr} value={yr} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
+                    سال مالی {toPersianDigits(yr)}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {annualLaws[selectedYear - 1] && (
               <button
                 type="button"
                 onClick={handleCopyFromPreviousYear}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer whitespace-nowrap flex-1 sm:flex-none"
               >
-                <Copy className="w-4 h-4 text-blue-600" />
-                <span>کپی تنظیمات از سال {toPersianDigits(selectedYear - 1)}</span>
+                <Copy className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                <span>کپی از سال {toPersianDigits(selectedYear - 1)}</span>
               </button>
             )}
 
@@ -203,9 +208,9 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
               type="button"
               onClick={handleCheckOnlineUpdates}
               disabled={isCheckingOnline}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold shadow-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-2 h-9 px-3.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold shadow-sm transition-colors cursor-pointer whitespace-nowrap w-full sm:w-auto"
             >
-              <RefreshCw className={`w-4 h-4 ${isCheckingOnline ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isCheckingOnline ? 'animate-spin' : ''}`} />
               <span>
                 {isCheckingOnline
                   ? 'در حال استخراج بخشنامه از منابع رسمی...'
@@ -368,188 +373,188 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
       {/* فرم کامل ویرایش دستی اطلاعات قانونی سال انتخاب‌شده */}
       <form
         onSubmit={handleManualSave}
-        className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-6"
+        className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-6 space-y-5"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-slate-200 dark:border-slate-800">
-          <div>
-            <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3.5 border-b border-slate-200 dark:border-slate-800">
+          <div className="min-w-0">
+            <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
               مقادیر قانونی و بخشنامه سال {toPersianDigits(selectedYear)} (ورود و ویرایش دستی)
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-relaxed">
               منبع ثبت‌شده: {formLaw.sourceReference} | شماره بخشنامه: {formLaw.circularNumber} | آخرین به‌روزرسانی: {formLaw.updatedAt}
             </p>
           </div>
           <button
             type="submit"
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+            className="inline-flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold shadow-sm transition-colors cursor-pointer w-full sm:w-auto"
           >
-            <Save className="w-4 h-4" />
+            <Save className="w-4 h-4 shrink-0" />
             <span>ذخیره قوانین سال {toPersianDigits(selectedYear)}</span>
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+          <div className="min-w-0">
+            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
               حداقل دستمزد روزانه (تومان)
             </label>
             <input
               type="number"
               value={formLaw.minDailyWage}
               onChange={(e) => handleFieldChange('minDailyWage', Number(e.target.value))}
-              className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold tabular-nums"
+              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+          <div className="min-w-0">
+            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
               حقوق پایه ماهانه ۳۰ روزه (تومان)
             </label>
             <input
               type="number"
               value={formLaw.minMonthlyWage}
               onChange={(e) => handleFieldChange('minMonthlyWage', Number(e.target.value))}
-              className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold tabular-nums"
+              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+          <div className="min-w-0">
+            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
               حق مسکن ماهانه (تومان)
             </label>
             <input
               type="number"
               value={formLaw.housingAllowance}
               onChange={(e) => handleFieldChange('housingAllowance', Number(e.target.value))}
-              className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold tabular-nums"
+              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+          <div className="min-w-0">
+            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
               بن خواروبار ماهانه (تومان)
             </label>
             <input
               type="number"
               value={formLaw.groceryAllowance}
               onChange={(e) => handleFieldChange('groceryAllowance', Number(e.target.value))}
-              className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold tabular-nums"
+              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+          <div className="min-w-0">
+            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
               حق تأهل ماهانه (تومان)
             </label>
             <input
               type="number"
               value={formLaw.marriageAllowance}
               onChange={(e) => handleFieldChange('marriageAllowance', Number(e.target.value))}
-              className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold tabular-nums"
+              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              حق اولاد به ازای هر فرزند (تومان)
+          <div className="min-w-0">
+            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
+              حق اولاد هر فرزند (تومان)
             </label>
             <input
               type="number"
               value={formLaw.childAllowancePerChild}
               onChange={(e) => handleFieldChange('childAllowancePerChild', Number(e.target.value))}
-              className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold tabular-nums"
+              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+          <div className="min-w-0">
+            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
               پایه سنوات ماهانه (تومان)
             </label>
             <input
               type="number"
               value={formLaw.monthlySeveranceBase}
               onChange={(e) => handleFieldChange('monthlySeveranceBase', Number(e.target.value))}
-              className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold tabular-nums"
+              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              سقف معافیت مالیاتی ماهانه (تومان)
+          <div className="min-w-0">
+            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
+              سقف معافیت مالیاتی (تومان)
             </label>
             <input
               type="number"
               value={formLaw.taxExemptionMonthlyCeiling}
               onChange={(e) => handleFieldChange('taxExemptionMonthlyCeiling', Number(e.target.value))}
-              className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold tabular-nums"
+              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              فوق‌العاده اضافه‌کاری (درصد)
+          <div className="min-w-0">
+            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
+              فوق‌العاده اضافه‌کاری (٪)
             </label>
             <input
               type="number"
               step="0.1"
               value={formLaw.overtimeRatePercent}
               onChange={(e) => handleFieldChange('overtimeRatePercent', Number(e.target.value))}
-              className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold tabular-nums"
+              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              فوق‌العاده جمعه‌کاری ماده ۶۲ (درصد)
+          <div className="min-w-0">
+            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
+              فوق‌العاده جمعه‌کاری (٪)
             </label>
             <input
               type="number"
               step="0.1"
               value={formLaw.fridayWorkRatePercent}
               onChange={(e) => handleFieldChange('fridayWorkRatePercent', Number(e.target.value))}
-              className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold tabular-nums"
+              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              نرخ بیمه سهم کارگر / کارفرما / بیکاری (٪)
+          <div className="min-w-0">
+            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
+              بیمه کارگر / کارفرما / بیکاری (٪)
             </label>
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-3 gap-1">
               <input
                 type="number"
                 value={formLaw.workerInsuranceRate}
                 onChange={(e) => handleFieldChange('workerInsuranceRate', Number(e.target.value))}
                 title="سهم کارگر (۷٪)"
-                className="px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-center tabular-nums"
+                className="w-full min-w-0 px-1.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-center tabular-nums"
               />
               <input
                 type="number"
                 value={formLaw.employerInsuranceRate}
                 onChange={(e) => handleFieldChange('employerInsuranceRate', Number(e.target.value))}
                 title="سهم کارفرما (۲۰٪)"
-                className="px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-center tabular-nums"
+                className="w-full min-w-0 px-1.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-center tabular-nums"
               />
               <input
                 type="number"
                 value={formLaw.unemploymentInsuranceRate}
                 onChange={(e) => handleFieldChange('unemploymentInsuranceRate', Number(e.target.value))}
                 title="بیمه بیکاری (۳٪)"
-                className="px-2 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-center tabular-nums"
+                className="w-full min-w-0 px-1.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-center tabular-nums"
               />
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-              ساعت کار استاندارد روزانه (۴۴ ساعت هفتگی)
+          <div className="min-w-0">
+            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
+              ساعت کار استاندارد روزانه
             </label>
             <input
               type="number"
               step="0.01"
               value={formLaw.standardDailyHours}
               onChange={(e) => handleFieldChange('standardDailyHours', Number(e.target.value))}
-              className="w-full px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-bold tabular-nums"
+              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
             />
           </div>
         </div>
