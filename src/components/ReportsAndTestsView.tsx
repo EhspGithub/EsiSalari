@@ -232,6 +232,8 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
       'بیمه سهم کارفرما (۲۰٪)',
       'بیمه بیکاری (۳٪)',
       'مالیات حقوق',
+      'کسر قسط وام (تومان)',
+      'کسر مساعده (تومان)',
       'جمع کسورات',
       'خالص پرداختی (تومان)',
       'وضعیت فیش',
@@ -254,6 +256,8 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
       p.employerInsurance,
       p.unemploymentInsurance,
       p.incomeTax,
+      p.loanDeduction,
+      p.advanceDeduction,
       p.totalDeductions,
       p.netPayable,
       p.isFinalized ? 'نهایی' : p.attendance.status === 'draft' ? 'موقت' : 'پیشنویس',
@@ -278,7 +282,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `ParsianPayroll-Backup-${selectedYear}-${selectedMonth}.json`;
+    a.download = `NasimPayroll-Backup-${selectedYear}-${selectedMonth}.json`;
     a.click();
     URL.revokeObjectURL(url);
     notify('فایل پشتیبان استاندارد با موفقیت دانلود شد.');
@@ -370,6 +374,10 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
     0
   );
   const totalTax = filteredPayrolls.reduce((s, p) => s + p.incomeTax, 0);
+  const totalLoansAndAdvances = filteredPayrolls.reduce(
+    (s, p) => s + p.loanDeduction + p.advanceDeduction,
+    0
+  );
   const totalNet = filteredPayrolls.reduce((s, p) => s + p.netPayable, 0);
 
   const selectableLawYears = useMemo(() => {
@@ -488,63 +496,75 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                     <th className="py-3 px-3 text-center">بیمه کارگر (۷٪)</th>
                     <th className="py-3 px-3 text-center">بیمه کارفرما + بیکاری</th>
                     <th className="py-3 px-3 text-center">مالیات</th>
+                    <th className="py-3 px-3 text-center">وام و مساعده</th>
                     <th className="py-3 px-3 text-center">جمع کسورات</th>
                     <th className="py-3 px-3 text-center">خالص پرداختی</th>
                     <th className="py-3 px-3 text-center">وضعیت</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {filteredPayrolls.map((p) => (
-                    <tr key={p.employee.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                      <td className="py-3 px-3">
-                        <div className="font-bold text-slate-900 dark:text-white">
-                          {p.employee.fullName}
-                        </div>
-                        <div className="text-[10px] text-slate-500">
-                          {p.workshop.name} · {p.contract?.code || '—'}
-                        </div>
-                      </td>
-                      <td className="py-3 px-3 text-center tabular-nums">
-                        <div className="font-semibold">
-                          {toPersianDigits(p.effectivePaidDays)} روز ({toPersianDigits(p.weeklyWorkHours)} ساعت)
-                        </div>
-                        <div className="text-[10px] text-slate-500">
-                          نهایی: {toPersianDigits((p.finalCoefficient * 100).toFixed(1))}٪
-                        </div>
-                      </td>
-                      <td className="py-3 px-3 text-center tabular-nums font-bold">
-                        {formatToman(p.grossSalary)}
-                      </td>
-                      <td className="py-3 px-3 text-center tabular-nums text-rose-600 font-semibold">
-                        {formatToman(p.workerInsurance)}
-                      </td>
-                      <td className="py-3 px-3 text-center tabular-nums text-slate-600 dark:text-slate-400">
-                        {formatToman(p.employerInsurance + p.unemploymentInsurance)}
-                      </td>
-                      <td className="py-3 px-3 text-center tabular-nums text-rose-600 font-semibold">
-                        {formatToman(p.incomeTax)}
-                      </td>
-                      <td className="py-3 px-3 text-center tabular-nums text-rose-700 font-bold">
-                        {formatToman(p.totalDeductions)}
-                      </td>
-                      <td className="py-3 px-3 text-center tabular-nums font-extrabold text-emerald-700 dark:text-emerald-400">
-                        {formatToman(p.netPayable)}
-                      </td>
-                      <td className="py-3 px-3 text-center">
-                        {p.isFinalized ? (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                            <Lock className="w-3 h-3" /> نهایی
-                          </span>
-                        ) : p.attendance.status === 'draft' ? (
-                          <span className="text-[11px] font-bold text-sky-700 dark:text-sky-400">
-                            ثبت موقت
-                          </span>
-                        ) : (
-                          <span className="text-[11px] text-slate-500">پیشنویس</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                  {filteredPayrolls.map((p) => {
+                    const facilityTotal = p.loanDeduction + p.advanceDeduction;
+                    return (
+                      <tr key={p.employee.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                        <td className="py-3 px-3">
+                          <div className="font-bold text-slate-900 dark:text-white">
+                            {p.employee.fullName}
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            {p.workshop.name} · {p.contract?.code || '—'}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 text-center tabular-nums">
+                          <div className="font-semibold">
+                            {toPersianDigits(p.effectivePaidDays)} روز ({toPersianDigits(p.weeklyWorkHours)} ساعت)
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            نهایی: {toPersianDigits((p.finalCoefficient * 100).toFixed(1))}٪
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 text-center tabular-nums font-bold">
+                          {formatToman(p.grossSalary)}
+                        </td>
+                        <td className="py-3 px-3 text-center tabular-nums text-rose-600 font-semibold">
+                          {formatToman(p.workerInsurance)}
+                        </td>
+                        <td className="py-3 px-3 text-center tabular-nums text-slate-600 dark:text-slate-400">
+                          {formatToman(p.employerInsurance + p.unemploymentInsurance)}
+                        </td>
+                        <td className="py-3 px-3 text-center tabular-nums text-rose-600 font-semibold">
+                          {formatToman(p.incomeTax)}
+                        </td>
+                        <td className="py-3 px-3 text-center tabular-nums text-rose-600 font-semibold">
+                          <div>{facilityTotal > 0 ? formatToman(facilityTotal) : '۰'}</div>
+                          {p.loanDeduction > 0 && p.advanceDeduction > 0 && (
+                            <div className="text-[10px] text-slate-500 font-normal">
+                              وام: {formatToman(p.loanDeduction)} · مساعده: {formatToman(p.advanceDeduction)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-center tabular-nums text-rose-700 font-bold">
+                          {formatToman(p.totalDeductions)}
+                        </td>
+                        <td className="py-3 px-3 text-center tabular-nums font-extrabold text-emerald-700 dark:text-emerald-400">
+                          {formatToman(p.netPayable)}
+                        </td>
+                        <td className="py-3 px-3 text-center">
+                          {p.isFinalized ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                              <Lock className="w-3 h-3" /> نهایی
+                            </span>
+                          ) : p.attendance.status === 'draft' ? (
+                            <span className="text-[11px] font-bold text-sky-700 dark:text-sky-400">
+                              ثبت موقت
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-500">پیشنویس</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                   <tr className="bg-slate-100 dark:bg-slate-800 font-extrabold text-slate-900 dark:text-white border-t-2 border-slate-300">
                     <td className="py-3 px-3">جمع کل فیلتر فعلی</td>
                     <td className="py-3 px-3 text-center">—</td>
@@ -557,6 +577,9 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                     </td>
                     <td className="py-3 px-3 text-center tabular-nums text-rose-600">
                       {formatToman(totalTax)}
+                    </td>
+                    <td className="py-3 px-3 text-center tabular-nums text-rose-600">
+                      {formatToman(totalLoansAndAdvances)}
                     </td>
                     <td className="py-3 px-3 text-center tabular-nums">
                       {formatToman(totalGross - totalNet)}

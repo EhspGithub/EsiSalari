@@ -15,6 +15,7 @@ import {
   EndOfServiceSettlement,
 } from '../types/payroll';
 import { calculateEndOfServiceSettlement } from '../utils/payrollEngine';
+import { createLoanFacility, formatJalaliDateString } from '../utils/loanEngine';
 import { formatToman, numberToPersianWords, toPersianDigits } from '../utils/numberToPersianWords';
 
 interface SeveranceAndSettlementViewProps {
@@ -25,6 +26,7 @@ interface SeveranceAndSettlementViewProps {
   onAddSettlement: (s: EndOfServiceSettlement) => void;
   loans: EmployeeLoan[];
   onAddLoan: (loan: EmployeeLoan) => void;
+  onOpenLoansModule?: () => void;
 }
 
 export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProps> = ({
@@ -35,6 +37,7 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
   onAddSettlement,
   loans,
   onAddLoan,
+  onOpenLoansModule,
 }) => {
   const [activeTab, setActiveTab] = useState<'daily_base' | 'end_of_service' | 'loans'>('daily_base');
   const [selectedEmpId, setSelectedEmpId] = useState(employees[0]?.id || 'emp-1023');
@@ -120,27 +123,23 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
 
   const handleCreateLoan = (e: React.FormEvent) => {
     e.preventDefault();
-    const targetEmpId = employees.some((emp) => emp.id === loanEmpId)
-      ? loanEmpId
-      : selectedEmployee.id;
-    const monthlyInstallment = Math.round(loanTotal / Math.max(1, loanCount));
-    const newLoan: EmployeeLoan = {
-      id: `loan-${Date.now()}`,
-      employeeId: targetEmpId,
+    const targetEmp =
+      employees.find((emp) => emp.id === loanEmpId) || selectedEmployee;
+    const newLoan = createLoanFacility({
+      employee: targetEmp,
+      type: 'loan',
       title: loanTitle,
       totalAmount: loanTotal,
-      installmentsCount: loanCount,
-      monthlyInstallment,
-      paidInstallments: 0,
-      remainingAmount: loanTotal,
+      paymentDate: formatJalaliDateString(currentLaw.year, 8, 1),
+      installmentsCount: Math.max(1, loanCount),
       startYear: currentLaw.year,
       startMonth: 8,
-      isActive: true,
+      intervalMonths: 1,
       isSeedData: false,
-    };
+    });
     onAddLoan(newLoan);
     setNotice(
-      `وام جدید با قسط ماهانه ${formatToman(monthlyInstallment)} تومان ثبت شد و به‌طور خودکار در فیش حقوقی کسر می‌گردد.`
+      `وام جدید با قسط ماهانه ${formatToman(newLoan.monthlyInstallment)} تومان و برنامه ${toPersianDigits(newLoan.installmentsCount)} قسط ثبت شد؛ هنگام ثبت کارکرد ماهانه با تأیید کارفرما قابل کسر از حقوق است.`
     );
     setTimeout(() => setNotice(null), 5000);
   };
@@ -178,7 +177,13 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
             <span>ب) سنوات پایان کار (ماده ۲۴)، عیدی و تسویه‌حساب</span>
           </button>
           <button
-            onClick={() => setActiveTab('loans')}
+            onClick={() => {
+              if (onOpenLoansModule) {
+                onOpenLoansModule();
+              } else {
+                setActiveTab('loans');
+              }
+            }}
             className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
               activeTab === 'loans'
                 ? 'bg-[#163B6D] text-white shadow-sm'
@@ -186,7 +191,7 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
             }`}
           >
             <CreditCard className="w-4 h-4" />
-            <span>ج) مدیریت وام، اقساط و مساعده</span>
+            <span>ج) ماژول مساعده‌ها و وام‌ها</span>
           </button>
         </div>
 

@@ -10,7 +10,7 @@ const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
 const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-const version = pkg.version || '1.4.0';
+const version = pkg.version || '1.5.0';
 
 console.log(`Building self-contained offline standalone HTML for v${version}...`);
 
@@ -114,7 +114,7 @@ if (leftoverAssetRefs && leftoverAssetRefs.length > 0) {
 // 8. Re-extract inline <script> from final written HTML and verify syntax end-to-end
 const outDir = path.join(rootDir, 'release-builds');
 fs.mkdirSync(outDir, { recursive: true });
-const outFileName = `ParsianPayroll-Standalone-v${version}.html`;
+const outFileName = `NasimPayroll-Standalone-v${version}.html`;
 const outFilePath = path.join(outDir, outFileName);
 fs.writeFileSync(outFilePath, html, 'utf8');
 

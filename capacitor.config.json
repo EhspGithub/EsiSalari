@@ -1,6 +1,6 @@
 {
-  "appId": "ir.parsian.payroll",
-  "appName": "سامانه جامع حقوق و دستمزد پارسیان",
+  "appId": "ir.nasim.payroll",
+  "appName": "سامانه جامع حقوق و دستمزد نسیم",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"

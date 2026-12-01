@@ -17,9 +17,11 @@ import {
   Calculator,
   Info,
   FileEdit,
+  Wallet,
 } from 'lucide-react';
 import {
   AnnualLaw,
+  AttendanceInstallmentDeduction,
   AttendanceRecord,
   AttendanceRevisionEntry,
   CalculatedPayrollResult,
@@ -50,6 +52,12 @@ import {
   PERSIAN_MONTHS,
   toPersianDigits,
 } from '../utils/numberToPersianWords';
+import {
+  buildAttendanceInstallmentSelections,
+  getFacilityTypeLabel,
+  recomputeLoanMetrics,
+  toAbsoluteMonthIndex,
+} from '../utils/loanEngine';
 import { PayslipA4View } from './PayslipA4View';
 
 export interface SaveAttendanceOptions {
@@ -77,6 +85,7 @@ interface AttendanceAndItemsViewProps {
   loans: EmployeeLoan[];
   finalizedRecord?: FinalizedPayslipRecord;
   onFinalizePayslip?: (payroll: CalculatedPayrollResult) => void;
+  onOpenLoansModule?: () => void;
   currentLaw: AnnualLaw;
 }
 
@@ -180,6 +189,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   loans,
   finalizedRecord,
   onFinalizePayslip,
+  onOpenLoansModule,
   currentLaw,
 }) => {
   const selectedEmployee = useMemo(
@@ -268,14 +278,34 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
         (savedAttendance.status === 'final' || savedAttendance.isSubmitted))
   );
 
+  // همگام‌سازی خودکار اقساط سررسیدشده و معوق قابل کسر برای کارمند در ماه و سال جاری
+  const reconciledInstallmentSelections = useMemo<AttendanceInstallmentDeduction[]>(() => {
+    if (!selectedEmployee) return [];
+    return buildAttendanceInstallmentSelections({
+      loans,
+      employeeId: selectedEmployee.id,
+      year: selectedYear,
+      month: selectedMonth,
+      existingSelections: attDraft?.loanInstallmentDeductions,
+    });
+  }, [loans, selectedEmployee, selectedYear, selectedMonth, attDraft?.loanInstallmentDeductions]);
+
+  const effectiveAttDraft = useMemo<AttendanceRecord | undefined>(() => {
+    if (!attDraft) return undefined;
+    return {
+      ...attDraft,
+      loanInstallmentDeductions: reconciledInstallmentSelections,
+    };
+  }, [attDraft, reconciledInstallmentSelections]);
+
   // محاسبه زنده روی پیش‌نویس؛ در حالت ویرایش کنترل‌شده روی دوره نهایی‌شده، محاسبه مجدد زنده انجام می‌شود
   const livePayroll = useMemo(() => {
-    if (!selectedEmployee || !employeeWorkshop || !attDraft) return undefined;
+    if (!selectedEmployee || !employeeWorkshop || !effectiveAttDraft) return undefined;
     return calculateMonthlyPayroll({
       employee: selectedEmployee,
       workshop: employeeWorkshop,
       contract: resolvedContract,
-      attendance: attDraft,
+      attendance: effectiveAttDraft,
       law: currentLaw,
       itemConfigs: salaryItemConfigs,
       salaryItemOverrides,
@@ -286,7 +316,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     selectedEmployee,
     employeeWorkshop,
     resolvedContract,
-    attDraft,
+    effectiveAttDraft,
     currentLaw,
     salaryItemConfigs,
     salaryItemOverrides,
@@ -300,6 +330,66 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     setAttDraft((prev) => (prev ? updater(prev) : prev));
     setHasUnsavedChanges(true);
     setValidationError(null);
+  };
+
+  const handleToggleInstallmentDeduction = (
+    loanId: string,
+    installmentId: string,
+    checked: boolean
+  ) => {
+    updateDraft((prev) => {
+      const currentList = buildAttendanceInstallmentSelections({
+        loans,
+        employeeId: prev.employeeId,
+        year: prev.year,
+        month: prev.month,
+        existingSelections: prev.loanInstallmentDeductions,
+      });
+      const nextList = currentList.map((item) => {
+        if (item.loanId !== loanId || item.installmentId !== installmentId) return item;
+        return {
+          ...item,
+          enabled: checked,
+          deductionAmount: item.availableBalanceBeforeDeduction,
+        };
+      });
+      return {
+        ...prev,
+        loanInstallmentDeductions: nextList,
+      };
+    });
+  };
+
+  const handleChangeInstallmentDeductionAmount = (
+    loanId: string,
+    installmentId: string,
+    rawAmount: number
+  ) => {
+    updateDraft((prev) => {
+      const currentList = buildAttendanceInstallmentSelections({
+        loans,
+        employeeId: prev.employeeId,
+        year: prev.year,
+        month: prev.month,
+        existingSelections: prev.loanInstallmentDeductions,
+      });
+      const nextList = currentList.map((item) => {
+        if (item.loanId !== loanId || item.installmentId !== installmentId) return item;
+        const safeNum = Number.isFinite(rawAmount) ? rawAmount : 0;
+        const clamped = Math.min(
+          item.availableBalanceBeforeDeduction,
+          Math.max(0, Math.round(safeNum))
+        );
+        return {
+          ...item,
+          deductionAmount: clamped,
+        };
+      });
+      return {
+        ...prev,
+        loanInstallmentDeductions: nextList,
+      };
+    });
   };
 
   const handlePeriodCalendarChange = (
@@ -428,6 +518,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
       unpaidLeaveDays: Number(((attDraft.unpaidLeaveHours || 0) / Math.max(contractDailyHours, 1)).toFixed(2)),
       absenceDays: Number(((attDraft.absenceHours || 0) / Math.max(contractDailyHours, 1)).toFixed(2)),
       shiftWorkPercent: getShiftRotationPercent(resolvedContract.shiftRotationType),
+      loanInstallmentDeductions: reconciledInstallmentSelections,
       status: mode,
       isSubmitted: mode === 'final',
       submittedAt: nowIso,
@@ -1356,6 +1447,210 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
             )}
           </section>
 
+          {/* بخش اقساط و مساعده‌های قابل کسر از حقوق (متصل به ماژول مساعده‌ها و وام‌ها با تأیید کارفرما) */}
+          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <Wallet className="w-4 h-4 text-[#163B6D] dark:text-sky-400 shrink-0" />
+                <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
+                  اقساط و مساعده‌های قابل کسر از حقوق
+                </h3>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {reconciledInstallmentSelections.length > 0 && (
+                  <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">
+                    جمع تأییدشده این ماه:{' '}
+                    <strong className="text-rose-700 dark:text-rose-400">
+                      {formatToman(
+                        reconciledInstallmentSelections
+                          .filter((s) => s.enabled)
+                          .reduce((acc, s) => acc + s.deductionAmount, 0)
+                      )}{' '}
+                      تومان
+                    </strong>
+                  </span>
+                )}
+                {onOpenLoansModule && (
+                  <button
+                    type="button"
+                    onClick={onOpenLoansModule}
+                    className="text-[11px] font-bold text-[#163B6D] dark:text-sky-400 hover:underline cursor-pointer"
+                  >
+                    مدیریت مساعده‌ها و وام‌ها
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {reconciledInstallmentSelections.length === 0 ? (
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-dashed border-slate-200 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  برای «{selectedEmployee.fullName}» در دوره {getMonthName(selectedMonth)}{' '}
+                  {toPersianDigits(selectedYear)} هیچ قسط سررسیدشده یا مساعده قابل کسری وجود ندارد و مبلغی از حقوق کسر نمی‌شود.
+                </span>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {reconciledInstallmentSelections.map((sel) => {
+                  const matchedLoan = loans.find((l) => l.id === sel.loanId);
+                  const normalizedLoan = matchedLoan
+                    ? recomputeLoanMetrics(matchedLoan, {
+                        year: selectedYear,
+                        month: selectedMonth,
+                      })
+                    : undefined;
+                  const matchedInst = normalizedLoan?.installments?.find(
+                    (i) => i.id === sel.installmentId
+                  );
+                  const isOverdue =
+                    matchedInst !== undefined &&
+                    toAbsoluteMonthIndex(matchedInst.dueYear, matchedInst.dueMonth) <
+                      toAbsoluteMonthIndex(selectedYear, selectedMonth);
+                  const remainingAfterThisMonth = sel.enabled
+                    ? Math.max(0, sel.availableBalanceBeforeDeduction - sel.deductionAmount)
+                    : sel.availableBalanceBeforeDeduction;
+
+                  return (
+                    <div
+                      key={`${sel.loanId}-${sel.installmentId}`}
+                      className={`p-3 rounded-xl border transition-colors space-y-2.5 ${
+                        sel.enabled
+                          ? 'bg-blue-50/50 dark:bg-blue-950/25 border-blue-300 dark:border-blue-800'
+                          : 'bg-slate-50/80 dark:bg-slate-800/50 border-slate-200 dark:border-slate-700'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-extrabold text-slate-900 dark:text-white">
+                              {sel.loanTitle}
+                            </span>
+                            <span className="text-[11px] font-bold text-[#163B6D] dark:text-sky-300">
+                              ({getFacilityTypeLabel(sel.facilityType)})
+                            </span>
+                            <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">
+                              قسط {toPersianDigits(sel.installmentNumber)}
+                              {normalizedLoan
+                                ? ` از ${toPersianDigits(normalizedLoan.installmentsCount)}`
+                                : ''}
+                            </span>
+                            {isOverdue && (
+                              <span className="text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                                · مانده معوق ماه قبل
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
+                            <span>سررسید: {toPersianDigits(sel.dueDate)}</span>
+                            <span>
+                              مبلغ قسط تعیین‌شده:{' '}
+                              <strong className="text-slate-800 dark:text-slate-200">
+                                {formatToman(sel.scheduledAmount)} تومان
+                              </strong>
+                            </span>
+                            <span>
+                              مانده قابل کسر قسط:{' '}
+                              <strong className="text-slate-900 dark:text-white">
+                                {formatToman(sel.availableBalanceBeforeDeduction)} تومان
+                              </strong>
+                            </span>
+                            {normalizedLoan && (
+                              <span>
+                                مانده کل بدهی:{' '}
+                                <strong className="text-rose-700 dark:text-rose-300">
+                                  {formatToman(normalizedLoan.remainingAmount)} تومان
+                                </strong>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <label className="inline-flex items-center gap-2 text-xs font-extrabold text-slate-900 dark:text-white cursor-pointer shrink-0 select-none">
+                          <input
+                            type="checkbox"
+                            disabled={isLocked}
+                            checked={sel.enabled}
+                            onChange={(e) =>
+                              handleToggleInstallmentDeduction(
+                                sel.loanId,
+                                sel.installmentId,
+                                e.target.checked
+                              )
+                            }
+                            className="w-4 h-4 accent-[#163B6D] cursor-pointer disabled:opacity-50"
+                          />
+                          <span>این ماه از حقوق کسر شود</span>
+                        </label>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center pt-1.5 border-t border-slate-200/70 dark:border-slate-700/70">
+                        <div className="sm:col-span-5">
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                              مبلغ کسر از حقوق (تومان)
+                            </label>
+                            {sel.enabled &&
+                              !isLocked &&
+                              sel.deductionAmount !== sel.availableBalanceBeforeDeduction && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleChangeInstallmentDeductionAmount(
+                                      sel.loanId,
+                                      sel.installmentId,
+                                      sel.availableBalanceBeforeDeduction
+                                    )
+                                  }
+                                  className="text-[10px] font-bold text-[#163B6D] dark:text-sky-400 hover:underline cursor-pointer"
+                                >
+                                  کسر کل مانده قسط
+                                </button>
+                              )}
+                          </div>
+                          <input
+                            type="number"
+                            min={0}
+                            max={sel.availableBalanceBeforeDeduction}
+                            step={50000}
+                            disabled={isLocked || !sel.enabled}
+                            value={sel.enabled ? sel.deductionAmount : 0}
+                            onChange={(e) =>
+                              handleChangeInstallmentDeductionAmount(
+                                sel.loanId,
+                                sel.installmentId,
+                                Number(e.target.value)
+                              )
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-extrabold tabular-nums text-slate-900 dark:text-white disabled:bg-slate-100 dark:disabled:bg-slate-800/60 disabled:opacity-60"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-7 text-[11px] leading-relaxed">
+                          {!sel.enabled ? (
+                            <span className="text-slate-500 dark:text-slate-400">
+                              تیک کسر از حقوق غیرفعال است؛ هیچ مبلغی بابت این قسط از حقوق این ماه کسر نمی‌شود و قسط پرداخت‌نشده باقی می‌ماند.
+                            </span>
+                          ) : remainingAfterThisMonth > 0 ? (
+                            <span className="text-amber-800 dark:text-amber-300 font-semibold tabular-nums">
+                              کسر جزئی: پس از کسر {formatToman(sel.deductionAmount)} تومان، مانده{' '}
+                              <strong>{formatToman(remainingAfterThisMonth)} تومان</strong> از این قسط به‌عنوان بدهی پرداخت‌نشده حفظ و در ماه‌های بعدی پیگیری می‌شود.
+                            </span>
+                          ) : (
+                            <span className="text-emerald-700 dark:text-emerald-300 font-semibold tabular-nums">
+                              کل مانده قابل کسر این قسط ({formatToman(sel.deductionAmount)} تومان) به‌عنوان ردیف مستقل «
+                              {sel.facilityType === 'advance' ? 'کسر مساعده' : 'قسط وام'}» از خالص پرداختی کسر می‌شود (بدون اثر بر بیمه و مالیات).
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
           {/* بخش د: تفکیک علل کسری کار (فشرده و هم‌تراز با بخش‌های الف، ب و ج) */}
           <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
@@ -1725,18 +2020,24 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               <span>مالیات حقوق:</span>
               <span className="tabular-nums">{formatToman(livePayroll.incomeTax)} تومان</span>
             </div>
-            {livePayroll.advanceDeduction > 0 && (
+            {attDraft.advancePayment > 0 && (
               <div className="flex justify-between text-rose-600">
-                <span>مساعده:</span>
-                <span className="tabular-nums">{formatToman(livePayroll.advanceDeduction)} تومان</span>
+                <span>مساعده ماه:</span>
+                <span className="tabular-nums">{formatToman(attDraft.advancePayment)} تومان</span>
               </div>
             )}
-            {livePayroll.loanDeduction > 0 && (
-              <div className="flex justify-between text-rose-600">
-                <span>قسط وام:</span>
-                <span className="tabular-nums">{formatToman(livePayroll.loanDeduction)} تومان</span>
+            {(livePayroll.facilityDeductions || []).map((fac) => (
+              <div
+                key={`${fac.loanId}-${fac.installmentId}`}
+                className="flex justify-between gap-2 text-rose-600 font-semibold"
+              >
+                <span className="truncate">
+                  {fac.facilityType === 'advance' ? 'کسر مساعده' : 'قسط وام'} — {fac.loanTitle} (قسط{' '}
+                  {toPersianDigits(fac.installmentNumber)}):
+                </span>
+                <span className="tabular-nums shrink-0">{formatToman(fac.amount)} تومان</span>
               </div>
-            )}
+            ))}
             <div className="flex justify-between text-slate-500 text-[11px]">
               <span>بیمه کارفرما و بیکاری (۲۳٪):</span>
               <span className="tabular-nums">

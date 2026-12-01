@@ -1,6 +1,6 @@
-appId: ir.parsian.payroll.desktop
-productName: ParsianPayroll
-copyright: Copyright © 2026 Parsian Tech Development Co.
+appId: ir.nasim.payroll.desktop
+productName: NasimPayroll
+copyright: Copyright © 2026 Nasim Payroll System.
 directories:
   output: release-builds
   buildResources: public
@@ -14,15 +14,15 @@ win:
     - target: nsis
       arch:
         - x64
-  artifactName: ParsianPayroll-Setup-v${version}.exe
+  artifactName: NasimPayroll-Setup-v${version}.exe
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: سامانه جامع حقوق و دستمزد پارسیان
+  shortcutName: سامانه جامع حقوق و دستمزد نسیم
 mac:
   target:
     - dmg
     - zip
-  artifactName: ParsianPayroll-macOS-v${version}.${ext}
+  artifactName: NasimPayroll-macOS-v${version}.${ext}

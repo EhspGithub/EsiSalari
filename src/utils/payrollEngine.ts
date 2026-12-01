@@ -1,6 +1,7 @@
 import {
   AnnualLaw,
   AttendanceRecord,
+  CalculatedFacilityDeductionItem,
   CalculatedPayrollResult,
   Employee,
   EmployeeLoan,
@@ -16,6 +17,14 @@ import {
   Workshop,
 } from '../types/payroll';
 import { formatToman, numberToPersianWords, toPersianDigits } from './numberToPersianWords';
+import {
+  applyEarlySettlementToLoan,
+  applyForgivenessToLoan,
+  applyPayrollFinalizationToLoans,
+  buildAttendanceInstallmentSelections,
+  createLoanFacility,
+  getAvailableBalanceForPeriod,
+} from './loanEngine';
 
 const BUILTIN_SALARY_ITEM_CODES = new Set([
   'base_salary',
@@ -1071,14 +1080,41 @@ export function calculateMonthlyPayroll(params: {
     ? 2850000
     : calculateProgressiveTax(taxableSalary, law, employee.taxExemptionStatus);
 
-  // اقساط وام فعال کارمند
-  const activeLoans = loans.filter(
-    (l) => l.employeeId === employee.id && l.isActive && l.remainingAmount > 0
-  );
-  const loanDeduction = activeLoans.reduce(
-    (sum, l) => sum + Math.min(l.monthlyInstallment, l.remainingAmount),
-    0
-  );
+  // اقساط وام و مساعده تأییدشده توسط کارفرما در کارکرد ماهانه (کاملاً مستقل از حقوق پایه، مزایا، بیمه و مالیات)
+  // جلوگیری قطعی از کسر تکراری یک قسط در یک دوره با کلید یکتای loanId::installmentId
+  const seenInstallmentKeys = new Set<string>();
+  const facilityDeductions: CalculatedFacilityDeductionItem[] = [];
+  for (const sel of attendance.loanInstallmentDeductions || []) {
+    if (!sel.enabled) continue;
+    const dedupKey = `${sel.loanId}::${sel.installmentId}`;
+    if (seenInstallmentKeys.has(dedupKey)) continue;
+    seenInstallmentKeys.add(dedupKey);
+
+    const matchedLoan = loans.find((l) => l.id === sel.loanId && l.employeeId === employee.id);
+    const matchedInst = matchedLoan?.installments?.find((i) => i.id === sel.installmentId);
+    const maxAllowed = matchedInst
+      ? getAvailableBalanceForPeriod(matchedInst, attendance.year, attendance.month)
+      : sel.availableBalanceBeforeDeduction ?? sel.scheduledAmount;
+
+    const finalAmt = Math.min(Math.max(0, maxAllowed), Math.max(0, Math.round(sel.deductionAmount || 0)));
+    if (finalAmt <= 0) continue;
+
+    facilityDeductions.push({
+      loanId: sel.loanId,
+      installmentId: sel.installmentId,
+      installmentNumber: sel.installmentNumber,
+      facilityType: matchedLoan?.type || sel.facilityType || 'loan',
+      loanTitle: matchedLoan?.title || sel.loanTitle,
+      amount: finalAmt,
+    });
+  }
+
+  const loanDeduction = facilityDeductions
+    .filter((f) => f.facilityType === 'loan')
+    .reduce((sum, f) => sum + f.amount, 0);
+  const scheduledAdvanceDeduction = facilityDeductions
+    .filter((f) => f.facilityType === 'advance')
+    .reduce((sum, f) => sum + f.amount, 0);
 
   // کسری کار قابل کسر (تأییدشده و منتسب به کارمند - بدون کسر مجدد در دو بخش و بدون کسر کسری ناشی از کارفرما)
   const usesDetailedDeficit =
@@ -1097,7 +1133,8 @@ export function calculateMonthlyPayroll(params: {
   const undertimeAndAbsenceDeduction = workDeficitDeduction;
   const payableBaseSalary = Math.max(0, contractBaseSalary - workDeficitDeduction);
 
-  const advanceDeduction = attendance.advancePayment || 0;
+  const manualAdvancePayment = attendance.advancePayment || 0;
+  const advanceDeduction = manualAdvancePayment + scheduledAdvanceDeduction;
   const otherDeductions = attendance.otherDeductions || 0;
 
   const deductions: PayslipDeductionItem[] = [];
@@ -1121,21 +1158,24 @@ export function calculateMonthlyPayroll(params: {
     });
   }
 
-  if (advanceDeduction > 0) {
+  if (manualAdvancePayment > 0) {
     deductions.push({
       row: dedRow++,
       code: 'advance',
       title: 'مساعده',
-      amount: advanceDeduction,
+      amount: manualAdvancePayment,
     });
   }
 
-  if (loanDeduction > 0) {
+  // درج هر قسط وام یا مساعده تأییدشده به عنوان یک ردیف مستقل و شفاف در بخش کسورات فیش حقوقی
+  for (const fac of facilityDeductions) {
+    const isAdvance = fac.facilityType === 'advance';
+    const prefix = isAdvance ? 'کسر مساعده' : 'قسط وام';
     deductions.push({
       row: dedRow++,
-      code: 'loan_installment',
-      title: 'قسط وام پرسنلی',
-      amount: loanDeduction,
+      code: `${isAdvance ? 'advance_installment' : 'loan_installment'}_${fac.loanId}_${fac.installmentId}`,
+      title: `${prefix} — ${fac.loanTitle} (قسط ${toPersianDigits(fac.installmentNumber)})`,
+      amount: fac.amount,
     });
   }
 
@@ -1225,6 +1265,7 @@ export function calculateMonthlyPayroll(params: {
     incomeTax,
     loanDeduction,
     advanceDeduction,
+    facilityDeductions,
     undertimeAndAbsenceDeduction,
     totalDeductions,
     netPayable,
@@ -2384,6 +2425,225 @@ export function runAllTwentyTestScenarios(
       marriedRes26.grossSalary > singleRes26.grossSalary,
     expectedSummary: 'اضافه‌کاری مثبت، حق تأهل برای مجرد=۰ و برای متأهل>۰، حق اولاد>۰',
     actualSummary: `اضافه‌کاری: ${formatToman(overtime26)} | حق تأهل مجرد: ${formatToman(marriageSingle26)} | متأهل: ${formatToman(marriageMarried26)} | اولاد: ${formatToman(childMarried26)}`,
+  });
+
+  // ۲۷: سناریوی مرجع وام ۲۰ میلیونی (۵ قسط ۴ میلیونی) — کسر جزئی ۳ میلیون در ماه اول بدون تأثیر بر بیمه و مالیات
+  const testLoan20M = createLoanFacility({
+    id: 'test-loan-20m',
+    employee: sampleEmployee,
+    type: 'loan',
+    title: 'وام ضروری ۲۰ میلیونی',
+    totalAmount: 20000000,
+    paymentDate: '1405/08/15',
+    installmentsCount: 5,
+    startYear: 1405,
+    startMonth: 9, // آذر ۱۴۰۵ (ماه آینده)
+    intervalMonths: 1,
+  });
+
+  const baseNoLoanSlip = calculateMonthlyPayroll({
+    employee: sampleEmployee,
+    workshop,
+    contract: fullTimeContract,
+    attendance: makeAtt({ year: 1405, month: 9 }),
+    law,
+    itemConfigs: finalEmployerPolicyConfigs,
+    loans: [testLoan20M],
+  });
+
+  const month1Selections = buildAttendanceInstallmentSelections({
+    loans: [testLoan20M],
+    employeeId: sampleEmployee.id,
+    year: 1405,
+    month: 9,
+  });
+  const month1DefaultAmount = month1Selections[0]?.deductionAmount || 0;
+  // فعال‌سازی تیک کسر و تغییر مبلغ از ۴ میلیون به ۳ میلیون تومان
+  const month1ApprovedSelections = month1Selections.map((s) => ({
+    ...s,
+    enabled: true,
+    deductionAmount: 3000000,
+  }));
+
+  const month1Slip = calculateMonthlyPayroll({
+    employee: sampleEmployee,
+    workshop,
+    contract: fullTimeContract,
+    attendance: makeAtt({
+      year: 1405,
+      month: 9,
+      loanInstallmentDeductions: month1ApprovedSelections,
+    }),
+    law,
+    itemConfigs: finalEmployerPolicyConfigs,
+    loans: [testLoan20M],
+  });
+
+  const loansAfterMonth1 = applyPayrollFinalizationToLoans([testLoan20M], {
+    employeeId: sampleEmployee.id,
+    year: 1405,
+    month: 9,
+    payslipId: `${sampleEmployee.id}-1405-9`,
+    approvedDeductions: (month1Slip.facilityDeductions || []).map((f) => ({
+      loanId: f.loanId,
+      installmentId: f.installmentId,
+      amount: f.amount,
+    })),
+  });
+
+  const loanAfterM1 = loansAfterMonth1[0];
+  const inst1AfterM1 = loanAfterM1.installments?.[0];
+  const loanLineInSlip = month1Slip.deductions.find((d) => d.title.startsWith('قسط وام'));
+
+  results.push({
+    id: 27,
+    title: '۲۷. سناریوی مرجع وام ۲۰ میلیونی (۵×۴ میلیون) — کسر ۳ میلیون در ماه اول و حفظ ۱ میلیون مانده',
+    passed:
+      month1DefaultAmount === 4000000 &&
+      Boolean(loanLineInSlip) &&
+      loanLineInSlip?.amount === 3000000 &&
+      month1Slip.grossSalary === baseNoLoanSlip.grossSalary &&
+      month1Slip.workerInsurance === baseNoLoanSlip.workerInsurance &&
+      month1Slip.incomeTax === baseNoLoanSlip.incomeTax &&
+      month1Slip.netPayable === baseNoLoanSlip.netPayable - 3000000 &&
+      inst1AfterM1?.deductedAmount === 3000000 &&
+      inst1AfterM1?.remainingAmount === 1000000 &&
+      inst1AfterM1?.status === 'partial' &&
+      loanAfterM1.remainingAmount === 17000000,
+    expectedSummary:
+      'پیش‌فرض ۴ م؛ کسر ۳ م بدون تغییر بیمه/مالیات؛ مانده قسط۱=۱ م (پرداخت جزئی)؛ مانده کل=۱۷ م',
+    actualSummary: `پیش‌فرض: ${formatToman(month1DefaultAmount)} | ردیف فیش: ${formatToman(loanLineInSlip?.amount || 0)} | مانده قسط۱: ${formatToman(inst1AfterM1?.remainingAmount || 0)} (${inst1AfterM1?.status}) | مانده کل: ${formatToman(loanAfterM1.remainingAmount)}`,
+  });
+
+  // ۲۸: ماه دوم — پیگیری هم‌زمان مانده ۱ میلیونی قسط اول و قسط دوم ۴ میلیونی
+  const month2Selections = buildAttendanceInstallmentSelections({
+    loans: loansAfterMonth1,
+    employeeId: sampleEmployee.id,
+    year: 1405,
+    month: 10, // دی ۱۴۰۵
+  });
+  const m2HasInst1Remainder = month2Selections.some(
+    (s) => s.installmentNumber === 1 && s.availableBalanceBeforeDeduction === 1000000
+  );
+  const m2HasInst2Full = month2Selections.some(
+    (s) => s.installmentNumber === 2 && s.availableBalanceBeforeDeduction === 4000000
+  );
+  const loansAfterMonth2 = applyPayrollFinalizationToLoans(loansAfterMonth1, {
+    employeeId: sampleEmployee.id,
+    year: 1405,
+    month: 10,
+    payslipId: `${sampleEmployee.id}-1405-10`,
+    approvedDeductions: month2Selections.map((s) => ({
+      loanId: s.loanId,
+      installmentId: s.installmentId,
+      amount: s.availableBalanceBeforeDeduction,
+    })),
+  });
+  const loanAfterM2 = loansAfterMonth2[0];
+  results.push({
+    id: 28,
+    title: '۲۸. ماه بعد (دی ۱۴۰۵): نمایش مانده ۱ میلیونی قسط اول + قسط دوم ۴ میلیونی و تسویه هر دو',
+    passed:
+      m2HasInst1Remainder &&
+      m2HasInst2Full &&
+      loanAfterM2.installments?.[0].status === 'settled' &&
+      loanAfterM2.installments?.[1].status === 'settled' &&
+      loanAfterM2.totalDeductedAmount === 8000000 &&
+      loanAfterM2.remainingAmount === 12000000,
+    expectedSummary: 'نمایش قسط۱ (مانده ۱ م) و قسط۲ (۴ م)؛ پس از کسر: هر دو تسویه‌شده و مانده کل=۱۲ م',
+    actualSummary: `تعداد اقساط قابل کسر ماه۲: ${toPersianDigits(month2Selections.length)} | جمع کسرشده: ${formatToman(loanAfterM2.totalDeductedAmount || 0)} | مانده کل: ${formatToman(loanAfterM2.remainingAmount)}`,
+  });
+
+  // ۲۹: جلوگیری قطعی از کسر تکراری و ویرایش کنترل‌شده فیش نهایی (اصلاح از ۳ م به ۳.۵ م و حفظ هر دو سابقه)
+  const loansAfterDuplicateFinalize = applyPayrollFinalizationToLoans(loansAfterMonth1, {
+    employeeId: sampleEmployee.id,
+    year: 1405,
+    month: 9,
+    payslipId: `${sampleEmployee.id}-1405-9`,
+    approvedDeductions: [
+      {
+        loanId: testLoan20M.id,
+        installmentId: testLoan20M.installments![0].id,
+        amount: 3000000,
+      },
+    ],
+  });
+  const loansAfterControlledEdit = applyPayrollFinalizationToLoans(loansAfterDuplicateFinalize, {
+    employeeId: sampleEmployee.id,
+    year: 1405,
+    month: 9,
+    payslipId: `${sampleEmployee.id}-1405-9`,
+    isRevision: true,
+    revisionReason: 'افزایش کسر قسط به درخواست کارمند',
+    approvedDeductions: [
+      {
+        loanId: testLoan20M.id,
+        installmentId: testLoan20M.installments![0].id,
+        amount: 3500000,
+      },
+    ],
+  });
+  const inst1Edited = loansAfterControlledEdit[0].installments?.[0];
+  results.push({
+    id: 29,
+    title: '۲۹. جلوگیری از کسر تکراری و اصلاح فیش نهایی (حفظ سابقه ۳ م و ۳.۵ م بدون کسر ۶.۵ م)',
+    passed:
+      loansAfterDuplicateFinalize[0].remainingAmount === 17000000 &&
+      inst1Edited?.deductedAmount === 3500000 &&
+      inst1Edited?.remainingAmount === 500000 &&
+      (inst1Edited?.deductionHistory.length || 0) === 2 &&
+      loansAfterControlledEdit[0].remainingAmount === 16500000,
+    expectedSummary: 'ثبت تکراری=۰ تغییر؛ اصلاح ۳ م ← ۳.۵ م: کسرشده=۳.۵ م، مانده قسط=۵۰۰ هز، ۲ سابقه محفوظ',
+    actualSummary: `کسرشده پس از اصلاح: ${formatToman(inst1Edited?.deductedAmount || 0)} | مانده قسط: ${formatToman(inst1Edited?.remainingAmount || 0)} | تعداد سوابق: ${toPersianDigits(inst1Edited?.deductionHistory.length || 0)}`,
+  });
+
+  // ۳۰: غیرفعال بودن تیک «این ماه از حقوق کسر شود» — عدم کسر از حقوق و باقی‌ماندن قسط
+  const uncheckedSlip = calculateMonthlyPayroll({
+    employee: sampleEmployee,
+    workshop,
+    contract: fullTimeContract,
+    attendance: makeAtt({
+      year: 1405,
+      month: 9,
+      loanInstallmentDeductions: month1Selections.map((s) => ({ ...s, enabled: false })),
+    }),
+    law,
+    itemConfigs: finalEmployerPolicyConfigs,
+    loans: [testLoan20M],
+  });
+  results.push({
+    id: 30,
+    title: '۳۰. غیرفعال بودن تیک کسر از حقوق — عدم کسر مبلغ از فیش و حفظ قسط پرداخت‌نشده',
+    passed:
+      uncheckedSlip.loanDeduction === 0 &&
+      uncheckedSlip.netPayable === baseNoLoanSlip.netPayable &&
+      !uncheckedSlip.deductions.some((d) => d.title.startsWith('قسط وام')),
+    expectedSummary: 'کسر وام=۰ و خالص پرداختی دقیقاً برابر حالت بدون وام',
+    actualSummary: `کسر وام: ${formatToman(uncheckedSlip.loanDeduction)} | خالص: ${formatToman(uncheckedSlip.netPayable)}`,
+  });
+
+  // ۳۱: بخشودگی بخشی از بدهی و تسویه زودتر از موعد (بستن کامل اقساط باقی‌مانده)
+  const loanAfterForgiveness = applyForgivenessToLoan(loanAfterM1, {
+    date: '1405/09/25',
+    amount: 2000000,
+    reason: 'بخشودگی تشویقی مدیریت',
+  });
+  const loanAfterEarlySettle = applyEarlySettlementToLoan(loanAfterForgiveness, {
+    date: '1405/09/28',
+    reason: 'تسویه نقدی کامل پیش از موعد',
+  });
+  results.push({
+    id: 31,
+    title: '۳۱. ثبت بخشودگی بخشی از بدهی (۲ میلیون) و تسویه زودتر از موعد (بستن اقساط باقی‌مانده)',
+    passed:
+      loanAfterForgiveness.totalForgivenAmount === 2000000 &&
+      loanAfterForgiveness.remainingAmount === 15000000 &&
+      loanAfterEarlySettle.status === 'early_settled' &&
+      loanAfterEarlySettle.remainingAmount === 0 &&
+      loanAfterEarlySettle.earlySettlement?.amount === 15000000 &&
+      (loanAfterEarlySettle.installments || []).every((i) => i.status === 'settled'),
+    expectedSummary: 'پس از بخشودگی ۲ م: مانده ۱۵ م؛ پس از تسویه زودهنگام: مانده ۰ و همه اقساط تسویه‌شده',
+    actualSummary: `مانده پس از بخشودگی: ${formatToman(loanAfterForgiveness.remainingAmount)} | وضعیت نهایی: ${loanAfterEarlySettle.status} | مانده نهایی: ${formatToman(loanAfterEarlySettle.remainingAmount)}`,
   });
 
   return results;

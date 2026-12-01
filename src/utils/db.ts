@@ -16,6 +16,7 @@ import {
 } from '../types/payroll';
 import { formatToman, toPersianDigits } from './numberToPersianWords';
 import { getShiftRotationLabel } from './payrollEngine';
+import { normalizeLegacyLoanRecord } from './loanEngine';
 
 export interface PayrollDatabaseSnapshot {
   version: string;
@@ -1613,23 +1614,24 @@ const KNOWN_SEED_LOAN_IDS = new Set(['loan-1', 'loan-2']);
 const KNOWN_SEED_SETTLEMENT_IDS = new Set(['settle-emp-1028']);
 
 export function getDefaultSnapshot(): PayrollDatabaseSnapshot {
+  const defaultEmployees = INITIAL_EMPLOYEES.map((e) => ({
+    ...e,
+    contractHistory: e.contractHistory.map((h) => ({ ...h })),
+  }));
   return {
-    version: '1.4.0',
+    version: '1.5.0',
     exportedAt: new Date().toISOString(),
     demoDataCleared: false,
     fiscalYears: INITIAL_FISCAL_YEARS.map((fy) => ({ ...fy })),
     workshops: INITIAL_WORKSHOPS.map((w) => ({ ...w })),
     contracts: INITIAL_CONTRACTS.map((c) => ({ ...c })),
-    employees: INITIAL_EMPLOYEES.map((e) => ({
-      ...e,
-      contractHistory: e.contractHistory.map((h) => ({ ...h })),
-    })),
+    employees: defaultEmployees,
     annualLaws: JSON.parse(JSON.stringify(INITIAL_LAWS)),
     salaryItemConfigs: INITIAL_SALARY_ITEM_CONFIGS.map((c) => ({ ...c })),
     salaryItemOverrides: [],
     salarySettingsAuditLogs: [],
     attendanceRecords: INITIAL_ATTENDANCE.map((a) => ({ ...a })),
-    loans: INITIAL_LOANS.map((l) => ({ ...l })),
+    loans: INITIAL_LOANS.map((l) => normalizeLegacyLoanRecord({ ...l }, defaultEmployees)),
     settlements: INITIAL_SETTLEMENTS.map((s) => ({ ...s })),
     finalizedPayslips: [],
   };
@@ -2061,10 +2063,15 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
   }));
 
   const rawLoans = Array.isArray(raw.loans) ? raw.loans : defaults.loans;
-  const loans: EmployeeLoan[] = rawLoans.map((l) => ({
-    ...l,
-    isSeedData: typeof l.isSeedData === 'boolean' ? l.isSeedData : KNOWN_SEED_LOAN_IDS.has(l.id),
-  }));
+  const loans: EmployeeLoan[] = rawLoans.map((l) =>
+    normalizeLegacyLoanRecord(
+      {
+        ...l,
+        isSeedData: typeof l.isSeedData === 'boolean' ? l.isSeedData : KNOWN_SEED_LOAN_IDS.has(l.id),
+      },
+      migratedEmployees
+    )
+  );
 
   const rawSettlements = Array.isArray(raw.settlements) ? raw.settlements : defaults.settlements;
   const settlements: EndOfServiceSettlement[] = rawSettlements.map((s) => ({
@@ -2074,7 +2081,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
   }));
 
   return {
-    version: '1.4.0',
+    version: '1.5.0',
     exportedAt: raw.exportedAt || new Date().toISOString(),
     demoDataCleared: isCleared,
     fiscalYears,
@@ -2176,7 +2183,7 @@ export async function loadDatabaseFromIndexedDB(): Promise<PayrollDatabaseSnapsh
 export async function saveDatabaseToIndexedDB(snapshot: PayrollDatabaseSnapshot): Promise<void> {
   const updated: PayrollDatabaseSnapshot = {
     ...snapshot,
-    version: '1.4.0',
+    version: '1.5.0',
     exportedAt: new Date().toISOString(),
   };
   saveToLocalStorageFallback(updated);

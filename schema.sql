@@ -1,7 +1,7 @@
 -- ============================================================================
--- سامانه جامع حقوق و دستمزد پارسیان (Parsian Comprehensive Payroll System v1.4.0)
+-- سامانه جامع حقوق و دستمزد نسیم (Nasim Comprehensive Payroll System v1.5.0)
 -- ساختار استاندارد پایگاه داده رابطه‌ای SQLite ویژه نسخه‌های نصبی ویندوز و موبایل
--- شامل لوگوی کارگاه، تنظیمات مهر و امضای فیش، گردش ثبت موقت/نهایی، یکپارچه‌سازی قرارداد و تفکیک علل کسری کار
+-- شامل ماژول مستقل مساعده‌ها و وام‌ها با دفتر کل ضدکسر-تکراری، بخشودگی و تسویه زودتر از موعد، لوگوی کارگاه و تنظیمات مهر و امضا
 -- ============================================================================
 
 PRAGMA foreign_keys = ON;
@@ -268,6 +268,7 @@ CREATE TABLE IF NOT EXISTS attendance_records (
     agreed_bonus INTEGER DEFAULT 0,
     other_benefits INTEGER DEFAULT 0,
     advance_payment INTEGER DEFAULT 0,
+    loan_installment_deductions_json TEXT,
     other_deductions INTEGER DEFAULT 0,
     description TEXT,
     is_seed_data INTEGER DEFAULT 0,
@@ -275,21 +276,98 @@ CREATE TABLE IF NOT EXISTS attendance_records (
     FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE RESTRICT
 );
 
--- ۸. جدول وام‌ها و مساعده‌ها (Loans & Installments)
+-- ۸. جدول مساعده‌ها و وام‌ها (Loans & Advances - با حفظ اسنپ‌شات پرسنل حتی پس از حذف/غیرفعال‌سازی کارمند)
 CREATE TABLE IF NOT EXISTS employee_loans (
     id TEXT PRIMARY KEY,
     employee_id TEXT NOT NULL,
+    employee_name_snapshot TEXT,
+    employee_personnel_code_snapshot TEXT,
+    facility_type TEXT CHECK(facility_type IN ('loan', 'advance')) DEFAULT 'loan',
     title TEXT NOT NULL,
     total_amount INTEGER NOT NULL,
+    payment_date TEXT,
     installments_count INTEGER NOT NULL,
     monthly_installment INTEGER NOT NULL,
+    interval_months INTEGER DEFAULT 1,
     paid_installments INTEGER DEFAULT 0,
+    total_deducted_amount INTEGER DEFAULT 0,
+    total_forgiven_amount INTEGER DEFAULT 0,
+    total_early_settled_amount INTEGER DEFAULT 0,
     remaining_amount INTEGER NOT NULL,
     start_year INTEGER NOT NULL,
     start_month INTEGER NOT NULL,
+    first_installment_date TEXT,
+    facility_status TEXT CHECK(facility_status IN ('active', 'settled', 'early_settled', 'forgiven')) DEFAULT 'active',
+    early_settlement_json TEXT,
+    description TEXT,
     is_active INTEGER DEFAULT 1,
     is_seed_data INTEGER DEFAULT 0,
-    FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE RESTRICT
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ۸-ب. جدول اقساط هر مساعده یا وام (Loan Installment Schedule)
+CREATE TABLE IF NOT EXISTS loan_installments (
+    id TEXT PRIMARY KEY,
+    loan_id TEXT NOT NULL,
+    installment_number INTEGER NOT NULL,
+    due_year INTEGER NOT NULL,
+    due_month INTEGER NOT NULL,
+    due_date TEXT NOT NULL,
+    scheduled_amount INTEGER NOT NULL,
+    deducted_amount INTEGER DEFAULT 0,
+    forgiven_amount INTEGER DEFAULT 0,
+    early_settled_amount INTEGER DEFAULT 0,
+    remaining_amount INTEGER NOT NULL,
+    status TEXT CHECK(status IN ('unpaid', 'pending_deduction', 'settled', 'partial', 'overdue')) DEFAULT 'unpaid',
+    is_manually_adjusted INTEGER DEFAULT 0,
+    UNIQUE(loan_id, installment_number),
+    FOREIGN KEY (loan_id) REFERENCES employee_loans(id) ON DELETE CASCADE
+);
+
+-- ۸-ج. دفتر کل کسورات اقساط در دوره‌های حقوقی (Idempotent Per-Period Deduction Ledger)
+CREATE TABLE IF NOT EXISTS installment_deduction_ledger (
+    id TEXT PRIMARY KEY,
+    loan_id TEXT NOT NULL,
+    installment_id TEXT NOT NULL,
+    period_key TEXT NOT NULL,
+    year INTEGER NOT NULL,
+    month INTEGER NOT NULL,
+    payslip_id TEXT NOT NULL,
+    previous_amount INTEGER DEFAULT 0,
+    amount INTEGER NOT NULL,
+    delta INTEGER NOT NULL,
+    mode TEXT CHECK(mode IN ('final', 'revision', 'reversal')) NOT NULL,
+    recorded_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    recorded_by TEXT NOT NULL,
+    note TEXT,
+    FOREIGN KEY (loan_id) REFERENCES employee_loans(id) ON DELETE CASCADE,
+    FOREIGN KEY (installment_id) REFERENCES loan_installments(id) ON DELETE CASCADE
+);
+
+-- ۸-د. جدول بخشودگی‌های ثبت‌شده روی تسهیلات (Loan Forgiveness Records)
+CREATE TABLE IF NOT EXISTS loan_forgiveness_records (
+    id TEXT PRIMARY KEY,
+    loan_id TEXT NOT NULL,
+    forgiveness_date TEXT NOT NULL,
+    amount INTEGER NOT NULL,
+    reason TEXT NOT NULL,
+    recorded_by TEXT NOT NULL,
+    recorded_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (loan_id) REFERENCES employee_loans(id) ON DELETE CASCADE
+);
+
+-- ۸-هـ. جدول تاریخچه تغییرات تسهیلات (Loan Audit History)
+CREATE TABLE IF NOT EXISTS loan_history_entries (
+    id TEXT PRIMARY KEY,
+    loan_id TEXT NOT NULL,
+    timestamp TEXT DEFAULT CURRENT_TIMESTAMP,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    amount_delta INTEGER,
+    reason TEXT,
+    FOREIGN KEY (loan_id) REFERENCES employee_loans(id) ON DELETE CASCADE
 );
 
 -- ۹. جدول فیش‌های حقوقی قطعی و تغییرناپذیر (Finalized Immutable Payslips)

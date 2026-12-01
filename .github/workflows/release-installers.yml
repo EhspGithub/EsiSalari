@@ -32,7 +32,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: release-standalone-html
-          path: release-builds/ParsianPayroll-Standalone-v*.html
+          path: release-builds/NasimPayroll-Standalone-v*.html
 
   build-windows-exe:
     name: Build Windows Installer (.exe)
@@ -104,13 +104,13 @@ jobs:
         run: |
           VERSION=$(node -p "require('./package.json').version")
           mkdir -p release-builds
-          cp android/app/build/outputs/apk/debug/app-debug.apk "release-builds/ParsianPayroll-Android-v${VERSION}.apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "release-builds/NasimPayroll-Android-v${VERSION}.apk"
 
       - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: release-android-apk
-          path: release-builds/ParsianPayroll-Android-v*.apk
+          path: release-builds/NasimPayroll-Android-v*.apk
 
   build-ios-bundle:
     name: Build iOS App Bundle (iPhone & iPad)
@@ -136,13 +136,13 @@ jobs:
         run: |
           VERSION=$(node -p "require('./package.json').version")
           mkdir -p release-builds
-          zip -r "release-builds/ParsianPayroll-iOS-v${VERSION}.zip" ios dist capacitor.config.json
+          zip -r "release-builds/NasimPayroll-iOS-v${VERSION}.zip" ios dist capacitor.config.json
 
       - name: Upload iOS Artifact
         uses: actions/upload-artifact@v4
         with:
           name: release-ios-package
-          path: release-builds/ParsianPayroll-iOS-v*.zip
+          path: release-builds/NasimPayroll-iOS-v*.zip
 
   publish-github-release:
     name: Publish GitHub Release with All Installers
@@ -174,7 +174,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: "سامانه جامع حقوق و دستمزد پارسیان — نسخه ${{ steps.meta.outputs.tag }}"
+          name: "سامانه جامع حقوق و دستمزد نسیم — نسخه ${{ steps.meta.outputs.tag }}"
           draft: false
           prerelease: false
           generate_release_notes: true

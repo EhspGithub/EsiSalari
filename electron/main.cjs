@@ -7,7 +7,7 @@ function createWindow() {
     height: 920,
     minWidth: 1024,
     minHeight: 720,
-    title: 'سامانه جامع حقوق و دستمزد پارسیان',
+    title: 'سامانه جامع حقوق و دستمزد نسیم',
     autoHideMenuBar: true,
     webPreferences: {
       nodeIntegration: false,

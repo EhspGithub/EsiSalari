@@ -22,6 +22,7 @@ import {
   Menu,
   X,
   FileSignature,
+  Wallet,
 } from 'lucide-react';
 import {
   AnnualLaw,
@@ -56,10 +57,12 @@ import {
   resolveContractForPeriod,
 } from './utils/payrollEngine';
 import { formatToman, getMonthName, toPersianDigits } from './utils/numberToPersianWords';
+import { applyPayrollFinalizationToLoans } from './utils/loanEngine';
 import { PayslipA4View } from './components/PayslipA4View';
 import { LawsCenterView } from './components/LawsCenterView';
 import { WorkshopsAndPersonnelView } from './components/WorkshopsAndPersonnelView';
 import { AttendanceAndItemsView, SaveAttendanceOptions } from './components/AttendanceAndItemsView';
+import { LoansAndAdvancesView } from './components/LoansAndAdvancesView';
 import { SalaryItemsSettingsView } from './components/SalaryItemsSettingsView';
 import { SeveranceAndSettlementView } from './components/SeveranceAndSettlementView';
 import { ReportsAndTestsView } from './components/ReportsAndTestsView';
@@ -70,6 +73,7 @@ type NavTabId =
   | 'personnel'
   | 'contracts'
   | 'attendance'
+  | 'loans'
   | 'salary_items'
   | 'laws_insurance_tax'
   | 'severance'
@@ -622,11 +626,30 @@ export default function App() {
             )
           : prev.employees;
 
+      // ثبت قطعی و ضدکسر-تکراری اقساط وام و مساعده تأییدشده هنگام ثبت نهایی یا ویرایش فیش نهایی
+      const nextLoans =
+        options.mode === 'final'
+          ? applyPayrollFinalizationToLoans(prev.loans, {
+              employeeId: att.employeeId,
+              year: att.year,
+              month: att.month,
+              payslipId: finalizedId,
+              approvedDeductions: (options.payrollSnapshot?.facilityDeductions || []).map((f) => ({
+                loanId: f.loanId,
+                installmentId: f.installmentId,
+                amount: f.amount,
+              })),
+              isRevision: Boolean(options.isFinalizedEdit),
+              revisionReason: att.manualAdjustmentReason,
+            })
+          : prev.loans;
+
       return {
         ...prev,
         attendanceRecords: nextList,
         finalizedPayslips: nextFinalizedPayslips,
         employees: nextEmployees,
+        loans: nextLoans,
       };
     });
   };
@@ -715,9 +738,50 @@ export default function App() {
     setDb((prev) => {
       const exists = prev.finalizedPayslips.some((fp) => fp.id === finalizedId);
       if (exists) return prev;
+
+      const nextLoans = applyPayrollFinalizationToLoans(prev.loans, {
+        employeeId: payroll.employee.id,
+        year: payroll.attendance.year,
+        month: payroll.attendance.month,
+        payslipId: finalizedId,
+        approvedDeductions: (payroll.facilityDeductions || []).map((f) => ({
+          loanId: f.loanId,
+          installmentId: f.installmentId,
+          amount: f.amount,
+        })),
+        isRevision: false,
+      });
+
+      const hasAtt = prev.attendanceRecords.some(
+        (a) =>
+          a.employeeId === payroll.employee.id &&
+          a.year === payroll.attendance.year &&
+          a.month === payroll.attendance.month
+      );
+      const nextAttendanceRecords = hasAtt
+        ? prev.attendanceRecords.map((a) =>
+            a.employeeId === payroll.employee.id &&
+            a.year === payroll.attendance.year &&
+            a.month === payroll.attendance.month
+              ? { ...a, status: 'final' as const, isSubmitted: true, submittedAt: nowIso }
+              : a
+          )
+        : [
+            ...prev.attendanceRecords,
+            {
+              ...payroll.attendance,
+              status: 'final' as const,
+              isSubmitted: true,
+              submittedAt: nowIso,
+              isSeedData: false,
+            },
+          ];
+
       return {
         ...prev,
         finalizedPayslips: [record, ...prev.finalizedPayslips],
+        attendanceRecords: nextAttendanceRecords,
+        loans: nextLoans,
         employees: prev.employees.map((e) =>
           e.id === payroll.employee.id ? { ...e, hasPayrollHistory: true } : e
         ),
@@ -739,6 +803,15 @@ export default function App() {
     }));
   };
 
+  const handleUpdateLoan = (updatedLoan: EmployeeLoan) => {
+    setDb((prev) => ({
+      ...prev,
+      loans: prev.loans.map((l) =>
+        l.id === updatedLoan.id ? { ...updatedLoan, isSeedData: false } : l
+      ),
+    }));
+  };
+
   // آمار واقعی برای نمای موبایل (در صورت باز شدن تب خانه در موبایل)
   const displayTotalPersonnel = db.employees.length;
   const displayActivePersonnel = db.employees.filter((e) => e.isActive).length;
@@ -747,7 +820,7 @@ export default function App() {
     .reduce((s, p) => s + p.grossSalary, 0);
   const displayIssuedPayslipsCount = db.finalizedPayslips.length;
 
-  // ۹ گزینه دقیق منوی سایدبار مطابق ساختار نهایی نسخه v1.4.0 (بدون تب تست‌ها در UI)
+  // ۱۰ گزینه دقیق منوی سایدبار مطابق ساختار نهایی نسخه v1.5.0 (افزودن ماژول مستقل مساعده‌ها و وام‌ها)
   const navItems: Array<{
     id: NavTabId;
     label: string;
@@ -756,6 +829,7 @@ export default function App() {
     { id: 'personnel', label: 'پرسنل و کارگاه', icon: Users },
     { id: 'contracts', label: 'مدیریت قراردادها', icon: FileSignature },
     { id: 'attendance', label: 'کارکرد و مأموریت', icon: Clock },
+    { id: 'loans', label: 'مساعده‌ها و وام‌ها', icon: Wallet },
     { id: 'salary_items', label: 'تنظیمات حقوق', icon: Sliders },
     { id: 'laws_insurance_tax', label: 'بیمه، مالیات و قوانین', icon: Scale },
     { id: 'severance', label: 'سنوات و تسویه‌حساب', icon: Award },
@@ -782,11 +856,11 @@ export default function App() {
             </div>
             {!sidebarCollapsed && (
               <div className="leading-tight">
-                <div className="font-extrabold text-sm text-white whitespace-nowrap">
-                  سامانه جامع
+                <div className="font-extrabold text-[13px] text-white whitespace-nowrap">
+                  سامانه جامع حقوق و دستمزد
                 </div>
                 <div className="font-extrabold text-sm text-sky-300 whitespace-nowrap">
-                  حقوق و دستمزد
+                  نسیم
                 </div>
               </div>
             )}
@@ -830,8 +904,8 @@ export default function App() {
 
         {!sidebarCollapsed && (
           <div className="p-4 border-t border-white/10 text-[11px] text-slate-400 space-y-1">
-            <div className="font-bold text-slate-200">سامانه جامع حقوق و دستمزد</div>
-            <div>نسخه تجاری v1.4.0</div>
+            <div className="font-bold text-slate-200">سامانه جامع حقوق و دستمزد نسیم</div>
+            <div>نسخه تجاری v1.5.0</div>
           </div>
         )}
       </aside>
@@ -843,7 +917,7 @@ export default function App() {
             <div className="flex items-center justify-between pb-4 border-b border-white/10">
               <div className="flex items-center gap-2.5">
                 <Scale className="w-6 h-6 text-sky-300" />
-                <span className="font-extrabold text-sm">سامانه حقوق و دستمزد</span>
+                <span className="font-extrabold text-xs">سامانه جامع حقوق و دستمزد نسیم</span>
               </div>
               <button
                 onClick={() => setMobileDrawerOpen(false)}
@@ -1142,7 +1216,27 @@ export default function App() {
                   `${currentPayroll?.employee.id || selectedEmployeeId}-${selectedYear}-${selectedMonth}`
               )}
               onFinalizePayslip={handleFinalizePayslip}
+              onOpenLoansModule={() => setActiveTab('loans')}
               currentLaw={currentLaw}
+            />
+          )}
+
+          {activeTab === 'loans' && (
+            <LoansAndAdvancesView
+              employees={db.employees}
+              loans={db.loans}
+              attendanceRecords={db.attendanceRecords}
+              fiscalYears={db.fiscalYears}
+              selectedYear={selectedYear}
+              selectedMonth={selectedMonth}
+              onAddLoan={handleAddLoan}
+              onUpdateLoan={handleUpdateLoan}
+              onJumpToAttendance={(empId, year, month) => {
+                setSelectedEmployeeId(empId);
+                setSelectedYear(year);
+                setSelectedMonth(month);
+                setActiveTab('attendance');
+              }}
             />
           )}
 
@@ -1182,6 +1276,7 @@ export default function App() {
               onAddSettlement={handleAddSettlement}
               loans={db.loans}
               onAddLoan={handleAddLoan}
+              onOpenLoansModule={() => setActiveTab('loans')}
             />
           )}
 

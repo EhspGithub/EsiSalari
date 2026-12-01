@@ -370,23 +370,136 @@ export interface AttendanceRecord {
   revisionHistory?: AttendanceRevisionEntry[];
   agreedBonus: number; // پاداش ماهانه (تومان)
   otherBenefits: number; // سایر مزایای توافقی
-  advancePayment: number; // مساعده دریافتی در ماه
+  advancePayment: number; // مساعده دریافتی در ماه (ثبت سریع دستی)
   otherDeductions: number; // سایر کسورات
+  /** انتخاب‌های تأییدشده کارفرما برای کسر اقساط وام و مساعده در این دوره حقوقی */
+  loanInstallmentDeductions?: AttendanceInstallmentDeduction[];
   description: string;
   isSeedData?: boolean;
+}
+
+export type LoanFacilityType = 'loan' | 'advance';
+
+export type InstallmentStatus =
+  | 'unpaid' // پرداخت‌نشده
+  | 'pending_deduction' // در انتظار کسر از حقوق
+  | 'settled' // تسویه‌شده
+  | 'partial' // پرداخت جزئی
+  | 'overdue'; // معوق
+
+export type LoanFacilityStatus = 'active' | 'settled' | 'early_settled' | 'forgiven';
+
+export interface InstallmentDeductionLedgerEntry {
+  id: string;
+  periodKey: string; // `${year}-${String(month).padStart(2, '0')}`
+  year: number;
+  month: number;
+  payslipId: string; // `${employeeId}-${year}-${month}`
+  previousAmount: number;
+  amount: number; // مبلغ مؤثر کسرشده در این دوره پس از ثبت/اصلاح (تومان)
+  delta: number; // تفاوت نسبت به مبلغ قبلی همین دوره
+  mode: 'final' | 'revision' | 'reversal';
+  recordedAt: string;
+  recordedBy: string;
+  note?: string;
+}
+
+export interface LoanInstallment {
+  id: string;
+  installmentNumber: number; // ۱ تا N
+  dueYear: number;
+  dueMonth: number; // ۱ تا ۱۲
+  dueDate: string; // تاریخ شمسی سررسید مثلاً 1405/09/01
+  scheduledAmount: number; // مبلغ قسط تعیین‌شده (قابل ویرایش دستی)
+  deductedAmount: number; // جمع خالص مبالغ کسرشده قطعی از حقوق
+  forgivenAmount: number; // مبلغ بخشوده‌شده از این قسط
+  earlySettledAmount: number; // مبلغ تسویه زودتر از موعد
+  remainingAmount: number; // مانده قابل پرداخت قسط
+  status: InstallmentStatus;
+  isManuallyAdjusted?: boolean;
+  deductionHistory: InstallmentDeductionLedgerEntry[];
+}
+
+export interface LoanForgivenessRecord {
+  id: string;
+  date: string; // تاریخ شمسی
+  amount: number;
+  reason: string;
+  recordedBy: string;
+  recordedAt: string;
+}
+
+export interface LoanEarlySettlementRecord {
+  date: string; // تاریخ شمسی
+  amount: number;
+  reason: string;
+  recordedBy: string;
+  recordedAt: string;
+}
+
+export interface LoanHistoryEntry {
+  id: string;
+  timestamp: string;
+  actor: string;
+  action:
+    | 'created'
+    | 'edited'
+    | 'installment_adjusted'
+    | 'payroll_deducted'
+    | 'payroll_revised'
+    | 'early_settlement'
+    | 'forgiveness';
+  summary: string;
+  amountDelta?: number;
+  reason?: string;
+}
+
+export interface AttendanceInstallmentDeduction {
+  loanId: string;
+  installmentId: string;
+  installmentNumber: number;
+  facilityType: LoanFacilityType;
+  loanTitle: string;
+  dueDate: string;
+  scheduledAmount: number;
+  availableBalanceBeforeDeduction: number;
+  enabled: boolean; // تیک «این ماه از حقوق کسر شود»
+  deductionAmount: number; // مبلغ تأییدشده برای کسر از حقوق این ماه
 }
 
 export interface EmployeeLoan {
   id: string;
   employeeId: string;
+  /** اسنپ‌شات اطلاعات کارمند جهت حفظ کامل سوابق حتی پس از حذف یا غیرفعال‌سازی کارمند */
+  employeeNameSnapshot?: string;
+  employeePersonnelCodeSnapshot?: string;
+  /** نوع تسهیلات: وام یا مساعده */
+  type?: LoanFacilityType;
   title: string;
   totalAmount: number;
+  /** تاریخ پرداخت تسهیلات (شمسی) */
+  paymentDate?: string;
   installmentsCount: number;
   monthlyInstallment: number;
+  /** فاصله اقساط به ماه (پیش‌فرض ۱) */
+  intervalMonths?: number;
   paidInstallments: number;
   remainingAmount: number;
+  totalDeductedAmount?: number;
+  totalForgivenAmount?: number;
+  totalEarlySettledAmount?: number;
   startYear: number;
   startMonth: number;
+  /** تاریخ شروع اولین قسط (شمسی) */
+  firstInstallmentDate?: string;
+  description?: string;
+  status?: LoanFacilityStatus;
+  installments?: LoanInstallment[];
+  forgivenessRecords?: LoanForgivenessRecord[];
+  earlySettlement?: LoanEarlySettlementRecord | null;
+  history?: LoanHistoryEntry[];
+  createdAt?: string;
+  updatedAt?: string;
   isActive: boolean;
   isSeedData?: boolean;
 }
@@ -412,6 +525,15 @@ export interface PayslipDeductionItem {
   row: number;
   code: string;
   title: string;
+  amount: number;
+}
+
+export interface CalculatedFacilityDeductionItem {
+  loanId: string;
+  installmentId: string;
+  installmentNumber: number;
+  facilityType: LoanFacilityType;
+  loanTitle: string;
   amount: number;
 }
 
@@ -455,6 +577,8 @@ export interface CalculatedPayrollResult {
   incomeTax: number;
   loanDeduction: number;
   advanceDeduction: number;
+  /** جزئیات اقساط وام و مساعده تأییدشده جهت نمایش در فیش، گزارش و همگام‌سازی قطعی */
+  facilityDeductions?: CalculatedFacilityDeductionItem[];
   undertimeAndAbsenceDeduction: number;
   totalDeductions: number;
   netPayable: number;
