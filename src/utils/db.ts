@@ -4,6 +4,7 @@ import {
   DemoCleanupOptions,
   DemoCleanupReport,
   Employee,
+  EmployeeContractAssignment,
   EmployeeLoan,
   EmployeeSalaryItemOverride,
   EmploymentContractTemplate,
@@ -15,7 +16,7 @@ import {
   Workshop,
 } from '../types/payroll';
 import { formatToman, toPersianDigits } from './numberToPersianWords';
-import { getShiftRotationLabel } from './payrollEngine';
+import { getShiftRotationLabel, splitPersianFullName } from './payrollEngine';
 import { normalizeLegacyLoanRecord } from './loanEngine';
 
 export interface PayrollDatabaseSnapshot {
@@ -146,6 +147,242 @@ export function generateOfficialContractBodyText(params: {
 ${specialConditions?.trim() || 'رعایت محرمانگی اطلاعات کارگاه، حفظ اموال شرکت و پیروی از مقررات ایمنی و بهداشت کار الزامی است.'}
 
 امضاء و مهر کارفرما: ___________________          امضاء و اثر انگشت کارمند: ___________________`;
+}
+
+/**
+ * تولید سند رسمی و کامل قرارداد کار از روی اسنپ‌شات تاریخی ثبت‌شده در تاریخچه قراردادهای کارمند
+ * (حتی در صورت تغییر بعدی قرارداد یا اطلاعات کارمند، مقادیر تاریخی زمان انعقاد همان قرارداد چاپ می‌شود)
+ */
+export function generatePopulatedHistoricalContractDocument(params: {
+  historyEntry: EmployeeContractAssignment;
+  employee: Employee;
+  workshop?: Workshop;
+  contractTemplate?: EmploymentContractTemplate;
+  law?: AnnualLaw;
+}): {
+  documentNumber: string;
+  contractTitle: string;
+  contractCode: string;
+  methodLabel: string;
+  contractTypeLabel: string;
+  startDate: string;
+  endDate: string;
+  workshopName: string;
+  employerName: string;
+  workshopSocialSecurityCode: string;
+  workshopNationalId: string;
+  workshopAddress: string;
+  workshopPhone: string;
+  employeeFullName: string;
+  fatherName: string;
+  nationalCode: string;
+  idNumber: string;
+  birthDate: string;
+  personnelCode: string;
+  jobTitle: string;
+  department: string;
+  maritalLabel: string;
+  childrenCount: number;
+  weeklyWorkHours: number;
+  dailyWorkHours: number;
+  partTimePercentLabel: string;
+  shiftLabel: string;
+  baseMonthly: number;
+  seniorityMonthly: number;
+  housingAllowance: number;
+  groceryAllowance: number;
+  marriageAllowance: number;
+  childAllowanceTotal: number;
+  specialConditions: string;
+  bodyText: string;
+} {
+  const { historyEntry, employee, workshop, contractTemplate, law } = params;
+
+  const inferredYear =
+    historyEntry.referenceYearSnapshot ||
+    Number((historyEntry.startDate || '').slice(0, 4)) ||
+    contractTemplate?.referenceYear ||
+    law?.year ||
+    1404;
+
+  const fallbackLaw = INITIAL_LAWS[inferredYear] || law || INITIAL_LAWS[1404];
+  const method = historyEntry.methodSnapshot || contractTemplate?.method || 'custom_employer';
+  const methodLabel =
+    method === 'labor_law' ? 'مطابق قانون کار جمهوری اسلامی ایران' : 'قرارداد اختصاصی کارفرما';
+
+  const cType =
+    historyEntry.contractTypeSnapshot ||
+    contractTemplate?.contractType ||
+    (historyEntry.weeklyWorkHoursSnapshot < 44 ? 'part_time' : 'full_time');
+  const contractTypeLabel =
+    cType === 'part_time'
+      ? 'پاره‌وقت'
+      : cType === 'hourly'
+      ? 'ساعتی'
+      : cType === 'daily'
+      ? 'روزمزد'
+      : 'تمام‌وقت';
+
+  const weeklyHours = historyEntry.weeklyWorkHoursSnapshot || contractTemplate?.weeklyWorkHours || 44;
+  const dailyHours =
+    historyEntry.dailyWorkHoursSnapshot ||
+    contractTemplate?.dailyWorkHours ||
+    (weeklyHours >= 44 ? 7.33 : Number((weeklyHours / 6).toFixed(2)));
+  const ptPercent = weeklyHours >= 44 ? '۱۰۰.۰۰٪' : `${toPersianDigits(((weeklyHours / 44) * 100).toFixed(2))}٪`;
+
+  const baseMonthly =
+    historyEntry.baseMonthlySnapshot != null && historyEntry.baseMonthlySnapshot > 0
+      ? historyEntry.baseMonthlySnapshot
+      : contractTemplate?.baseMonthlySalary != null && contractTemplate.baseMonthlySalary > 0
+      ? contractTemplate.baseMonthlySalary
+      : fallbackLaw.minMonthlyWage;
+
+  const seniorityMonthly =
+    historyEntry.seniorityMonthlySnapshot != null
+      ? historyEntry.seniorityMonthlySnapshot
+      : contractTemplate?.seniorityMonthlySalary != null
+      ? contractTemplate.seniorityMonthlySalary
+      : employee.previousYearsExperience >= 1
+      ? fallbackLaw.monthlySeveranceBase
+      : 0;
+
+  const housingAllowance =
+    historyEntry.housingSnapshot != null
+      ? historyEntry.housingSnapshot
+      : contractTemplate?.housingOverride != null
+      ? contractTemplate.housingOverride
+      : fallbackLaw.housingAllowance;
+
+  const groceryAllowance =
+    historyEntry.grocerySnapshot != null
+      ? historyEntry.grocerySnapshot
+      : contractTemplate?.groceryOverride != null
+      ? contractTemplate.groceryOverride
+      : fallbackLaw.groceryAllowance;
+
+  const maritalStatus = historyEntry.maritalStatusSnapshot || employee.maritalStatus;
+  const childrenCount =
+    historyEntry.childrenCountSnapshot !== undefined
+      ? historyEntry.childrenCountSnapshot
+      : employee.childrenCount;
+
+  const marriageAllowance =
+    maritalStatus === 'married'
+      ? historyEntry.marriageSnapshot != null
+        ? historyEntry.marriageSnapshot
+        : contractTemplate?.marriageOverride != null
+        ? contractTemplate.marriageOverride
+        : fallbackLaw.marriageAllowance
+      : 0;
+
+  const childAllowanceTotal = childrenCount * fallbackLaw.childAllowancePerChild;
+
+  const specialConditions =
+    historyEntry.specialConditionsSnapshot ||
+    contractTemplate?.specialConditions ||
+    'رعایت مقررات انضباطی کارگاه، حفظ اسرار کاری و اجرای دقیق وظایف محوله الزامی است.';
+
+  const documentNumber = `${historyEntry.contractCode}-${historyEntry.personnelCodeSnapshot || employee.personnelCode}-${(historyEntry.startDate || '').replace(/\//g, '')}`;
+  const workshopName = historyEntry.workshopName || workshop?.name || '—';
+  const employerName = historyEntry.employerNameSnapshot || workshop?.employerName || '—';
+  const workshopSocialSecurityCode =
+    historyEntry.workshopSocialSecurityCodeSnapshot || workshop?.socialSecurityCode || '—';
+  const workshopNationalId =
+    historyEntry.workshopNationalIdSnapshot || workshop?.nationalId || '—';
+  const workshopAddress = historyEntry.workshopAddressSnapshot || workshop?.address || '—';
+  const workshopPhone = historyEntry.workshopPhoneSnapshot || workshop?.phone || '—';
+  const employeeFullName = historyEntry.employeeFullNameSnapshot || employee.fullName;
+  const fatherName = historyEntry.fatherNameSnapshot || employee.fatherName || '—';
+  const nationalCode = historyEntry.nationalCodeSnapshot || employee.nationalCode || '—';
+  const idNumber = historyEntry.idNumberSnapshot || employee.idNumber || '—';
+  const birthDate = historyEntry.birthDateSnapshot || employee.birthDate || '—';
+  const personnelCode = historyEntry.personnelCodeSnapshot || employee.personnelCode || '—';
+  const jobTitle = historyEntry.jobTitleSnapshot || employee.jobTitle || '—';
+  const department = historyEntry.departmentSnapshot || employee.department || '—';
+  const maritalLabel = maritalStatus === 'married' ? 'متأهل' : 'مجرد';
+
+  const coreClauses =
+    historyEntry.contractBodyTextSnapshot ||
+    generateOfficialContractBodyText({
+      title: historyEntry.contractTitle,
+      method,
+      year: inferredYear,
+      weeklyWorkHours: weeklyHours,
+      shiftRotationType: historyEntry.shiftRotationSnapshot,
+      baseMonthly,
+      housing: housingAllowance,
+      grocery: groceryAllowance,
+      marriage: marriageAllowance,
+      seniority: seniorityMonthly,
+      validFrom: historyEntry.startDate,
+      validTo: historyEntry.endDate || '—',
+      specialConditions,
+    });
+
+  const bodyText = `شماره سند قرارداد: ${toPersianDigits(documentNumber)}
+عنوان قرارداد: ${historyEntry.contractTitle} (کد: ${historyEntry.contractCode})
+نوع و روش قرارداد: ${contractTypeLabel} — ${methodLabel}
+مدت قرارداد: از تاریخ ${toPersianDigits(historyEntry.startDate)} لغایت ${toPersianDigits(historyEntry.endDate || 'پایان سال مالی')}
+
+مشخصات کارفرما / کارگاه:
+- نام کارگاه / شرکت: ${workshopName}
+- نام کارفرما / نماینده قانونی: ${employerName}
+- کد کارگاهی تأمین اجتماعی: ${toPersianDigits(workshopSocialSecurityCode)} | شناسه ملی: ${toPersianDigits(workshopNationalId)}
+- تلفن: ${toPersianDigits(workshopPhone)} | نشانی: ${workshopAddress}
+
+مشخصات کارگر / کارمند (در زمان انعقاد این قرارداد):
+- نام و نام خانوادگی: ${employeeFullName} | فرزند: ${fatherName}
+- کد ملی: ${toPersianDigits(nationalCode)} | شماره شناسنامه: ${toPersianDigits(idNumber)} | تاریخ تولد: ${toPersianDigits(birthDate)}
+- کد پرسنلی: ${toPersianDigits(personnelCode)} | سمت شغلی: ${jobTitle} | واحد سازمانی: ${department}
+- وضعیت تأهل: ${maritalLabel} | تعداد فرزندان مشمول: ${toPersianDigits(childrenCount)} نفر
+
+خلاصه شرایط کارکرد و مزایای مبنای این قرارداد:
+- ساعات کار هفتگی: ${toPersianDigits(weeklyHours)} ساعت (روزانه ${toPersianDigits(dailyHours)} ساعت — ضریب پاره‌وقت: ${ptPercent})
+- الگوی شیفت و نوبت‌کاری: ${getShiftRotationLabel(historyEntry.shiftRotationSnapshot)}
+- حقوق پایه ماهانه مبنا: ${formatToman(baseMonthly)} تومان | پایه سنوات ماهانه: ${formatToman(seniorityMonthly)} تومان
+- حق مسکن: ${formatToman(housingAllowance)} تومان | بن خواروبار: ${formatToman(groceryAllowance)} تومان
+- حق تأهل: ${formatToman(marriageAllowance)} تومان | حق اولاد: ${formatToman(childAllowanceTotal)} تومان
+
+────────────────────────────────────────────────────────────
+${coreClauses}`;
+
+  return {
+    documentNumber,
+    contractTitle: historyEntry.contractTitle,
+    contractCode: historyEntry.contractCode,
+    methodLabel,
+    contractTypeLabel,
+    startDate: historyEntry.startDate,
+    endDate: historyEntry.endDate || 'پایان سال مالی',
+    workshopName,
+    employerName,
+    workshopSocialSecurityCode,
+    workshopNationalId,
+    workshopAddress,
+    workshopPhone,
+    employeeFullName,
+    fatherName,
+    nationalCode,
+    idNumber,
+    birthDate,
+    personnelCode,
+    jobTitle,
+    department,
+    maritalLabel,
+    childrenCount,
+    weeklyWorkHours: weeklyHours,
+    dailyWorkHours: dailyHours,
+    partTimePercentLabel: ptPercent,
+    shiftLabel: getShiftRotationLabel(historyEntry.shiftRotationSnapshot),
+    baseMonthly,
+    seniorityMonthly,
+    housingAllowance,
+    groceryAllowance,
+    marriageAllowance,
+    childAllowanceTotal,
+    specialConditions,
+    bodyText,
+  };
 }
 
 export const INITIAL_WORKSHOPS: Workshop[] = [
@@ -1614,17 +1851,69 @@ const KNOWN_SEED_LOAN_IDS = new Set(['loan-1', 'loan-2']);
 const KNOWN_SEED_SETTLEMENT_IDS = new Set(['settle-emp-1028']);
 
 export function getDefaultSnapshot(): PayrollDatabaseSnapshot {
-  const defaultEmployees = INITIAL_EMPLOYEES.map((e) => ({
-    ...e,
-    contractHistory: e.contractHistory.map((h) => ({ ...h })),
+  const defaultWorkshops = INITIAL_WORKSHOPS.map((w) => ({
+    ...w,
+    stampAndSignature: {
+      showStampAndSignature: w.stampAndSignature?.showStampAndSignature ?? false,
+      stampImageDataUrl: w.stampAndSignature?.stampImageDataUrl ?? null,
+      stampFileName: w.stampAndSignature?.stampFileName ?? null,
+      signatureImageDataUrl: w.stampAndSignature?.signatureImageDataUrl ?? null,
+      signatureFileName: w.stampAndSignature?.signatureFileName ?? null,
+      combinedImageDataUrl: w.stampAndSignature?.combinedImageDataUrl ?? null,
+      combinedFileName: w.stampAndSignature?.combinedFileName ?? null,
+      alignment: w.stampAndSignature?.alignment ?? 'right',
+      employerAlignment: w.stampAndSignature?.employerAlignment ?? 'right',
+      workerAlignment: w.stampAndSignature?.workerAlignment ?? 'left',
+    },
   }));
+  const defaultContracts = INITIAL_CONTRACTS.map((c) => ({ ...c }));
+  const defaultEmployees = INITIAL_EMPLOYEES.map((e) => {
+    const splitName = splitPersianFullName(e);
+    return {
+      ...e,
+      firstName: splitName.firstName,
+      lastName: splitName.lastName,
+      contractHistory: e.contractHistory.map((h) => {
+        const cnt = defaultContracts.find((c) => c.id === h.contractId);
+        const ws = defaultWorkshops.find((w) => w.id === h.workshopId);
+        return {
+          ...h,
+          methodSnapshot: h.methodSnapshot ?? cnt?.method,
+          contractTypeSnapshot: h.contractTypeSnapshot ?? cnt?.contractType,
+          referenceYearSnapshot: h.referenceYearSnapshot ?? cnt?.referenceYear,
+          hourlyRateSnapshot: h.hourlyRateSnapshot ?? cnt?.hourlyRate,
+          seniorityMonthlySnapshot: h.seniorityMonthlySnapshot ?? cnt?.seniorityMonthlySalary,
+          housingSnapshot: h.housingSnapshot ?? cnt?.housingOverride,
+          grocerySnapshot: h.grocerySnapshot ?? cnt?.groceryOverride,
+          marriageSnapshot: h.marriageSnapshot ?? cnt?.marriageOverride,
+          specialConditionsSnapshot: h.specialConditionsSnapshot ?? cnt?.specialConditions,
+          contractBodyTextSnapshot: h.contractBodyTextSnapshot ?? cnt?.contractBodyText,
+          employeeFullNameSnapshot: h.employeeFullNameSnapshot ?? e.fullName,
+          fatherNameSnapshot: h.fatherNameSnapshot ?? e.fatherName,
+          nationalCodeSnapshot: h.nationalCodeSnapshot ?? e.nationalCode,
+          idNumberSnapshot: h.idNumberSnapshot ?? e.idNumber,
+          birthDateSnapshot: h.birthDateSnapshot ?? e.birthDate,
+          personnelCodeSnapshot: h.personnelCodeSnapshot ?? e.personnelCode,
+          jobTitleSnapshot: h.jobTitleSnapshot ?? e.jobTitle,
+          departmentSnapshot: h.departmentSnapshot ?? e.department,
+          maritalStatusSnapshot: h.maritalStatusSnapshot ?? e.maritalStatus,
+          childrenCountSnapshot: h.childrenCountSnapshot ?? e.childrenCount,
+          employerNameSnapshot: h.employerNameSnapshot ?? ws?.employerName,
+          workshopSocialSecurityCodeSnapshot: h.workshopSocialSecurityCodeSnapshot ?? ws?.socialSecurityCode,
+          workshopNationalIdSnapshot: h.workshopNationalIdSnapshot ?? ws?.nationalId,
+          workshopAddressSnapshot: h.workshopAddressSnapshot ?? ws?.address,
+          workshopPhoneSnapshot: h.workshopPhoneSnapshot ?? ws?.phone,
+        };
+      }),
+    };
+  });
   return {
-    version: '1.5.0',
+    version: '1.6.0',
     exportedAt: new Date().toISOString(),
     demoDataCleared: false,
     fiscalYears: INITIAL_FISCAL_YEARS.map((fy) => ({ ...fy })),
-    workshops: INITIAL_WORKSHOPS.map((w) => ({ ...w })),
-    contracts: INITIAL_CONTRACTS.map((c) => ({ ...c })),
+    workshops: defaultWorkshops,
+    contracts: defaultContracts,
     employees: defaultEmployees,
     annualLaws: JSON.parse(JSON.stringify(INITIAL_LAWS)),
     salaryItemConfigs: INITIAL_SALARY_ITEM_CONFIGS.map((c) => ({ ...c })),
@@ -1864,15 +2153,17 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
     .map((w) => {
       const inferredSeed =
         typeof w.isSeedData === 'boolean' ? w.isSeedData : KNOWN_SEED_WORKSHOP_IDS.has(w.id);
-      const defaultStampAppearance = w.stampAndSignature ?? {
-        showStampAndSignature: false,
-        stampImageDataUrl: null,
-        stampFileName: null,
-        signatureImageDataUrl: null,
-        signatureFileName: null,
-        combinedImageDataUrl: null,
-        combinedFileName: null,
-        alignment: 'left' as const,
+      const defaultStampAppearance = {
+        showStampAndSignature: w.stampAndSignature?.showStampAndSignature ?? false,
+        stampImageDataUrl: w.stampAndSignature?.stampImageDataUrl ?? null,
+        stampFileName: w.stampAndSignature?.stampFileName ?? null,
+        signatureImageDataUrl: w.stampAndSignature?.signatureImageDataUrl ?? null,
+        signatureFileName: w.stampAndSignature?.signatureFileName ?? null,
+        combinedImageDataUrl: w.stampAndSignature?.combinedImageDataUrl ?? null,
+        combinedFileName: w.stampAndSignature?.combinedFileName ?? null,
+        alignment: w.stampAndSignature?.alignment ?? ('right' as const),
+        employerAlignment: w.stampAndSignature?.employerAlignment ?? ('right' as const),
+        workerAlignment: w.stampAndSignature?.workerAlignment ?? ('left' as const),
       };
       if (
         inferredSeed &&
@@ -1992,7 +2283,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
     const start = emp.contractStartDate || emp.startDate || '1404/01/01';
     const end = emp.contractEndDate || '1404/12/29';
 
-    const history =
+    const rawHistory =
       Array.isArray(emp.contractHistory) && emp.contractHistory.length > 0
         ? emp.contractHistory.map((h) => {
             if (inferredSeed && h.workshopName === 'داروخانه و کلینیک شبانه‌روزی مهر پارسیان') {
@@ -2029,8 +2320,46 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
           ]
         : [];
 
+    const history = rawHistory.map((h) => {
+      const cnt = contracts.find((c) => c.id === h.contractId) || assignedContract;
+      const histWs = workshops.find((w) => w.id === h.workshopId) || ws;
+      return {
+        ...h,
+        methodSnapshot: h.methodSnapshot ?? cnt?.method,
+        contractTypeSnapshot: h.contractTypeSnapshot ?? cnt?.contractType,
+        referenceYearSnapshot: h.referenceYearSnapshot ?? cnt?.referenceYear,
+        hourlyRateSnapshot: h.hourlyRateSnapshot ?? cnt?.hourlyRate,
+        seniorityMonthlySnapshot: h.seniorityMonthlySnapshot ?? cnt?.seniorityMonthlySalary,
+        housingSnapshot: h.housingSnapshot ?? cnt?.housingOverride,
+        grocerySnapshot: h.grocerySnapshot ?? cnt?.groceryOverride,
+        marriageSnapshot: h.marriageSnapshot ?? cnt?.marriageOverride,
+        specialConditionsSnapshot: h.specialConditionsSnapshot ?? cnt?.specialConditions,
+        contractBodyTextSnapshot: h.contractBodyTextSnapshot ?? cnt?.contractBodyText,
+        employeeFullNameSnapshot: h.employeeFullNameSnapshot ?? emp.fullName,
+        fatherNameSnapshot: h.fatherNameSnapshot ?? emp.fatherName,
+        nationalCodeSnapshot: h.nationalCodeSnapshot ?? emp.nationalCode,
+        idNumberSnapshot: h.idNumberSnapshot ?? emp.idNumber,
+        birthDateSnapshot: h.birthDateSnapshot ?? emp.birthDate,
+        personnelCodeSnapshot: h.personnelCodeSnapshot ?? emp.personnelCode,
+        jobTitleSnapshot: h.jobTitleSnapshot ?? emp.jobTitle,
+        departmentSnapshot: h.departmentSnapshot ?? emp.department,
+        maritalStatusSnapshot: h.maritalStatusSnapshot ?? emp.maritalStatus,
+        childrenCountSnapshot: h.childrenCountSnapshot ?? emp.childrenCount,
+        employerNameSnapshot: h.employerNameSnapshot ?? histWs?.employerName,
+        workshopSocialSecurityCodeSnapshot:
+          h.workshopSocialSecurityCodeSnapshot ?? histWs?.socialSecurityCode,
+        workshopNationalIdSnapshot: h.workshopNationalIdSnapshot ?? histWs?.nationalId,
+        workshopAddressSnapshot: h.workshopAddressSnapshot ?? histWs?.address,
+        workshopPhoneSnapshot: h.workshopPhoneSnapshot ?? histWs?.phone,
+      };
+    });
+
+    const splitName = splitPersianFullName(emp);
+
     return {
       ...emp,
+      firstName: splitName.firstName,
+      lastName: splitName.lastName,
       workshopId: ws?.id || emp.workshopId,
       currentContractId: assignedContract?.id || emp.currentContractId,
       contractStartDate: start,
@@ -2081,7 +2410,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
   }));
 
   return {
-    version: '1.5.0',
+    version: '1.6.0',
     exportedAt: raw.exportedAt || new Date().toISOString(),
     demoDataCleared: isCleared,
     fiscalYears,
@@ -2183,7 +2512,7 @@ export async function loadDatabaseFromIndexedDB(): Promise<PayrollDatabaseSnapsh
 export async function saveDatabaseToIndexedDB(snapshot: PayrollDatabaseSnapshot): Promise<void> {
   const updated: PayrollDatabaseSnapshot = {
     ...snapshot,
-    version: '1.5.0',
+    version: '1.6.0',
     exportedAt: new Date().toISOString(),
   };
   saveToLocalStorageFallback(updated);

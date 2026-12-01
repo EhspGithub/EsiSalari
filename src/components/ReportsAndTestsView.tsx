@@ -62,7 +62,9 @@ type SettingsTabId = 'backup' | 'fiscal_years' | 'payslip_appearance' | 'guide';
 
 const DEFAULT_STAMP_APPEARANCE: WorkshopPayslipAppearance = {
   showStampAndSignature: false,
-  alignment: 'left',
+  alignment: 'right',
+  employerAlignment: 'right',
+  workerAlignment: 'left',
 };
 
 export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
@@ -1011,8 +1013,8 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                 </div>
               )}
 
-              {/* فعال‌سازی و جایگاه نمایش مهر و امضا */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
+              {/* فعال‌سازی و جایگاه مستقل نمایش مهر و امضای کارفرما و امضای کارگر (بخش ۱۱ پرامپت) */}
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-4">
                 <label className="flex items-center gap-2.5 text-xs font-extrabold text-slate-900 dark:text-white cursor-pointer">
                   <input
                     type="checkbox"
@@ -1021,50 +1023,111 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                       updateWorkshopAppearance(
                         (prev) => ({ ...prev, showStampAndSignature: e.target.checked }),
                         e.target.checked
-                          ? 'نمایش مهر و امضا در فیش حقوقی فعال شد.'
-                          : 'نمایش مهر و امضا در فیش حقوقی غیرفعال شد.'
+                          ? 'نمایش تصویر مهر و امضای کارفرما در فیش حقوقی فعال شد.'
+                          : 'نمایش تصویر مهر و امضای کارفرما در فیش حقوقی غیرفعال شد.'
                       )
                     }
                     className="w-4 h-4 accent-[#163B6D] cursor-pointer"
                   />
-                  <span>نمایش مهر و امضا در فیش حقوقی</span>
+                  <span>نمایش تصویر مهر و امضای بارگذاری‌شده کارفرما در فیش حقوقی</span>
                 </label>
 
-                <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 text-xs">
-                  <span className="font-bold text-slate-600 dark:text-slate-300">
-                    جایگاه نمایش در پاورقی فیش:
-                  </span>
-                  <div className="flex items-center gap-1 p-1 bg-white dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-700">
-                    {(
-                      [
-                        { id: 'right', label: 'راست', Icon: AlignRight },
-                        { id: 'center', label: 'وسط', Icon: AlignCenter },
-                        { id: 'left', label: 'چپ', Icon: AlignLeft },
-                      ] as Array<{
-                        id: PayslipStampAlignment;
-                        label: string;
-                        Icon: React.FC<{ className?: string }>;
-                      }>
-                    ).map(({ id, label, Icon }) => (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() =>
-                          updateWorkshopAppearance(
-                            (prev) => ({ ...prev, alignment: id }),
-                            `جایگاه مهر و امضا به «${label}» تنظیم شد.`
-                          )
-                        }
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-bold cursor-pointer ${
-                          currentAppearance.alignment === id
-                            ? 'bg-[#163B6D] text-white'
-                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                        }`}
-                      >
-                        <Icon className="w-3.5 h-3.5" />
-                        <span>{label}</span>
-                      </button>
-                    ))}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-slate-200 dark:border-slate-700">
+                  {/* ۱. جایگاه مهر و امضای کارفرما (پیش‌فرض: سمت راست) */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
+                    <div>
+                      <span className="font-extrabold text-slate-800 dark:text-slate-100 block">
+                        ۱. جایگاه مهر و امضای کارفرما:
+                      </span>
+                      <span className="text-[10px] text-slate-500">پیش‌فرض: سمت راست فیش</span>
+                    </div>
+                    <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                      {(
+                        [
+                          { id: 'right', label: 'راست', Icon: AlignRight },
+                          { id: 'center', label: 'وسط', Icon: AlignCenter },
+                          { id: 'left', label: 'چپ', Icon: AlignLeft },
+                        ] as Array<{
+                          id: PayslipStampAlignment;
+                          label: string;
+                          Icon: React.FC<{ className?: string }>;
+                        }>
+                      ).map(({ id, label, Icon }) => {
+                        const activeEmployerAlign = currentAppearance.employerAlignment ?? 'right';
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() =>
+                              updateWorkshopAppearance(
+                                (prev) => ({
+                                  ...prev,
+                                  alignment: id,
+                                  employerAlignment: id,
+                                }),
+                                `جایگاه مهر و امضای کارفرما به «${label}» تنظیم شد.`
+                              )
+                            }
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-bold cursor-pointer ${
+                              activeEmployerAlign === id
+                                ? 'bg-[#163B6D] text-white'
+                                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5" />
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* ۲. جایگاه امضا و تأیید کارگر (پیش‌فرض: سمت چپ) */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
+                    <div>
+                      <span className="font-extrabold text-slate-800 dark:text-slate-100 block">
+                        ۲. جایگاه امضا و تأیید کارگر:
+                      </span>
+                      <span className="text-[10px] text-slate-500">پیش‌فرض: سمت چپ فیش</span>
+                    </div>
+                    <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                      {(
+                        [
+                          { id: 'right', label: 'راست', Icon: AlignRight },
+                          { id: 'center', label: 'وسط', Icon: AlignCenter },
+                          { id: 'left', label: 'چپ', Icon: AlignLeft },
+                        ] as Array<{
+                          id: PayslipStampAlignment;
+                          label: string;
+                          Icon: React.FC<{ className?: string }>;
+                        }>
+                      ).map(({ id, label, Icon }) => {
+                        const activeWorkerAlign = currentAppearance.workerAlignment ?? 'left';
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() =>
+                              updateWorkshopAppearance(
+                                (prev) => ({
+                                  ...prev,
+                                  workerAlignment: id,
+                                }),
+                                `جایگاه امضا و تأیید کارگر به «${label}» تنظیم شد.`
+                              )
+                            }
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-bold cursor-pointer ${
+                              activeWorkerAlign === id
+                                ? 'bg-[#163B6D] text-white'
+                                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5" />
+                            <span>{label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1182,59 +1245,83 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                 ))}
               </div>
 
-              {/* پیش‌نمایش زنده پاورقی فیش حقوقی */}
-              <div className="p-4 rounded-xl bg-white text-slate-900 border border-slate-300 space-y-2">
+              {/* پیش‌نمایش زنده پاورقی فیش حقوقی با جایگاه مستقل کارفرما و کارگر */}
+              <div className="p-4 rounded-xl bg-white text-slate-900 border border-slate-300 space-y-3" dir="rtl">
                 <div className="text-[11px] font-bold text-slate-500">
-                  پیش‌نمایش زنده جایگاه مهر و امضا در پاورقی فیش حقوقی «{selectedAppearanceWorkshop.name}»:
+                  پیش‌نمایش زنده چیدمان مهر و امضای کارفرما و امضای کارگر در پاورقی فیش «{selectedAppearanceWorkshop.name}»:
                 </div>
-                {currentAppearance.showStampAndSignature &&
-                (currentAppearance.combinedImageDataUrl ||
-                  currentAppearance.stampImageDataUrl ||
-                  currentAppearance.signatureImageDataUrl) ? (
-                  <div
-                    className={`flex items-end gap-6 pt-2 border-t border-slate-200 ${
-                      currentAppearance.alignment === 'right'
-                        ? 'justify-start'
-                        : currentAppearance.alignment === 'center'
-                        ? 'justify-center'
-                        : 'justify-end'
-                    }`}
-                  >
-                    <div className="inline-flex flex-col items-center gap-1">
-                      {currentAppearance.combinedImageDataUrl ? (
-                        <img
-                          src={currentAppearance.combinedImageDataUrl}
-                          alt="مهر و امضا"
-                          className="max-h-20 max-w-[180px] object-contain"
-                        />
-                      ) : (
-                        <div className="flex items-center gap-3">
-                          {currentAppearance.stampImageDataUrl && (
-                            <img
-                              src={currentAppearance.stampImageDataUrl}
-                              alt="مهر"
-                              className="max-h-16 max-w-[100px] object-contain"
-                            />
-                          )}
-                          {currentAppearance.signatureImageDataUrl && (
-                            <img
-                              src={currentAppearance.signatureImageDataUrl}
-                              alt="امضا"
-                              className="max-h-16 max-w-[120px] object-contain"
-                            />
-                          )}
-                        </div>
-                      )}
-                      <span className="text-[11px] font-bold text-slate-800">
-                        مهر و امضاء کارفرما ({selectedAppearanceWorkshop.name})
-                      </span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="py-4 text-center text-xs text-slate-400 border-t border-slate-200">
-                    در حال حاضر مهر و امضا غیرفعال است یا تصویری بارگذاری نشده است (در فیش حقوقی فقط متن ساده «امضاء کارمند / مهر و امضاء کارفرما» نمایش داده می‌شود).
-                  </div>
-                )}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-slate-200 items-end">
+                  {(['right', 'center', 'left'] as PayslipStampAlignment[]).map((slot) => {
+                    const empAlign = currentAppearance.employerAlignment ?? 'right';
+                    const wrkAlign = currentAppearance.workerAlignment ?? 'left';
+                    const showEmp = empAlign === slot;
+                    const showWrk = wrkAlign === slot;
+                    const slotLabel = slot === 'right' ? 'سمت راست' : slot === 'center' ? 'وسط' : 'سمت چپ';
+                    return (
+                      <div
+                        key={slot}
+                        className={`p-3 rounded-lg border border-dashed border-slate-200 min-h-[84px] flex flex-col justify-end gap-2 ${
+                          slot === 'right'
+                            ? 'items-start'
+                            : slot === 'left'
+                            ? 'items-end'
+                            : 'items-center'
+                        }`}
+                      >
+                        {showEmp && (
+                          <div className="inline-flex flex-col items-center gap-1">
+                            {currentAppearance.showStampAndSignature &&
+                              (currentAppearance.combinedImageDataUrl ||
+                                currentAppearance.stampImageDataUrl ||
+                                currentAppearance.signatureImageDataUrl) && (
+                                <div className="flex items-center gap-2 mb-1">
+                                  {currentAppearance.combinedImageDataUrl ? (
+                                    <img
+                                      src={currentAppearance.combinedImageDataUrl}
+                                      alt="مهر و امضا"
+                                      className="max-h-16 max-w-[150px] object-contain"
+                                    />
+                                  ) : (
+                                    <>
+                                      {currentAppearance.stampImageDataUrl && (
+                                        <img
+                                          src={currentAppearance.stampImageDataUrl}
+                                          alt="مهر"
+                                          className="max-h-14 max-w-[85px] object-contain"
+                                        />
+                                      )}
+                                      {currentAppearance.signatureImageDataUrl && (
+                                        <img
+                                          src={currentAppearance.signatureImageDataUrl}
+                                          alt="امضا"
+                                          className="max-h-14 max-w-[95px] object-contain"
+                                        />
+                                      )}
+                                    </>
+                                  )}
+                                </div>
+                              )}
+                            <span className="text-xs font-extrabold text-slate-900">
+                              مهر و امضای کارفرما ({selectedAppearanceWorkshop.name})
+                            </span>
+                            <span className="text-[10px] text-slate-500">جایگاه: {slotLabel}</span>
+                          </div>
+                        )}
+                        {showWrk && (
+                          <div className="inline-flex flex-col items-center gap-1">
+                            <span className="text-xs font-extrabold text-slate-900">
+                              امضا و تأیید کارگر
+                            </span>
+                            <span className="text-[10px] text-slate-500">جایگاه: {slotLabel}</span>
+                          </div>
+                        )}
+                        {!showEmp && !showWrk && (
+                          <span className="text-[10px] text-slate-400">({slotLabel} — خالی)</span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
               <p className="text-[11px] text-slate-500">

@@ -8,7 +8,12 @@ export interface WorkshopPayslipAppearance {
   signatureFileName?: string | null;
   combinedImageDataUrl?: string | null;
   combinedFileName?: string | null;
+  /** @deprecated Legacy single alignment preserved for backward compatibility */
   alignment: PayslipStampAlignment;
+  /** جایگاه مهر و امضای کارفرما در پاورقی فیش (پیش‌فرض: سمت راست) */
+  employerAlignment?: PayslipStampAlignment;
+  /** جایگاه امضا و تأیید کارگر در پاورقی فیش (پیش‌فرض: سمت چپ) */
+  workerAlignment?: PayslipStampAlignment;
 }
 
 export interface Workshop {
@@ -132,6 +137,32 @@ export interface EmployeeContractAssignment {
   payBasisSnapshot?: ContractPayBasis;
   shiftPatternSnapshot?: ShiftPatternType;
   shiftRotationSnapshot: ShiftRotationType;
+  /** اسنپ‌شات تاریخی کامل اطلاعات کارمند، کارفرما و مزایا در زمان انعقاد این قرارداد */
+  methodSnapshot?: ContractTemplateMethod;
+  contractTypeSnapshot?: ContractType;
+  referenceYearSnapshot?: number;
+  hourlyRateSnapshot?: number | null;
+  seniorityMonthlySnapshot?: number | null;
+  housingSnapshot?: number | null;
+  grocerySnapshot?: number | null;
+  marriageSnapshot?: number | null;
+  specialConditionsSnapshot?: string;
+  contractBodyTextSnapshot?: string;
+  employeeFullNameSnapshot?: string;
+  fatherNameSnapshot?: string;
+  nationalCodeSnapshot?: string;
+  idNumberSnapshot?: string;
+  birthDateSnapshot?: string;
+  personnelCodeSnapshot?: string;
+  jobTitleSnapshot?: string;
+  departmentSnapshot?: string;
+  maritalStatusSnapshot?: MaritalStatus;
+  childrenCountSnapshot?: number;
+  employerNameSnapshot?: string;
+  workshopSocialSecurityCodeSnapshot?: string;
+  workshopNationalIdSnapshot?: string;
+  workshopAddressSnapshot?: string;
+  workshopPhoneSnapshot?: string;
   note?: string;
   assignedAt: string;
 }
@@ -144,6 +175,8 @@ export interface Employee {
   contractEndDate: string;
   contractHistory: EmployeeContractAssignment[];
   personnelCode: string;
+  firstName?: string;
+  lastName?: string;
   fullName: string;
   fatherName: string;
   nationalCode: string;
@@ -367,6 +400,8 @@ export interface AttendanceRecord {
   status?: 'draft' | 'final';
   isSubmitted?: boolean; // آیا به صورت قطعی ثبت شده است؟
   submittedAt?: string;
+  /** تاریخ صدور سفارشی فیش حقوقی (پیش‌فرض: آخرین روز ماه مربوط به فیش) */
+  customIssueDate?: string;
   revisionHistory?: AttendanceRevisionEntry[];
   agreedBonus: number; // پاداش ماهانه (تومان)
   otherBenefits: number; // سایر مزایای توافقی
@@ -534,7 +569,12 @@ export interface CalculatedFacilityDeductionItem {
   installmentNumber: number;
   facilityType: LoanFacilityType;
   loanTitle: string;
+  /** مبلغ قسط یا بدهی سررسیدشده */
+  scheduledAmount?: number;
+  /** مبلغ کسرشده از حقوق در این دوره */
   amount: number;
+  /** مانده بدهی پس از کسر در این دوره */
+  remainingBalanceAfterDeduction?: number;
 }
 
 export interface CalculatedPayrollResult {
@@ -583,6 +623,8 @@ export interface CalculatedPayrollResult {
   totalDeductions: number;
   netPayable: number;
   netPayableInWords: string;
+  /** توضیحات پویا و هوشمند فیش بر اساس رویدادهای واقعی کارکرد و محاسبات */
+  dynamicExplanations?: string[];
   warnings: string[];
   /** نسخه منجمد لوگوی کارگاه در لحظه صدور فیش جهت پایداری فیش‌های تاریخی */
   workshopLogoSnapshot?: string | null;

@@ -19,10 +19,11 @@ import {
   Sun,
   Moon,
   Award,
-  Menu,
   X,
   FileSignature,
   Wallet,
+  Building2,
+  LayoutGrid,
 } from 'lucide-react';
 import {
   AnnualLaw,
@@ -71,13 +72,14 @@ import { ContractsView } from './components/ContractsView';
 type NavTabId =
   | 'dashboard'
   | 'personnel'
+  | 'workshops'
   | 'contracts'
   | 'attendance'
   | 'loans'
+  | 'payslip'
   | 'salary_items'
   | 'laws_insurance_tax'
   | 'severance'
-  | 'payslip'
   | 'reports'
   | 'settings_guide';
 
@@ -98,10 +100,10 @@ const EMPTY_WORKSHOP_FALLBACK: Workshop = {
 export default function App() {
   const [db, setDb] = useState<PayrollDatabaseSnapshot>(() => getDefaultSnapshot());
   const [isLoaded, setIsLoaded] = useState(false);
-  // صفحه شروع برنامه مستقیماً بخش «پرسنل و کارگاه» است (حذف داشبورد از منوی دسکتاپ)
-  const [activeTab, setActiveTab] = useState<NavTabId>('personnel');
+  const [activeTab, setActiveTab] = useState<NavTabId>('dashboard');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [attendanceOpenFormSignal, setAttendanceOpenFormSignal] = useState(0);
   const [darkMode, setDarkMode] = useState(false);
 
   const [selectedWorkshopId, setSelectedWorkshopId] = useState('ws-parsian-1');
@@ -505,7 +507,37 @@ export default function App() {
             status: 'active',
             baseMonthlySnapshot: targetContract.baseMonthlySalary,
             weeklyWorkHoursSnapshot: targetContract.weeklyWorkHours,
+            dailyWorkHoursSnapshot: targetContract.dailyWorkHours,
+            payBasisSnapshot:
+              targetContract.payBasis ||
+              (targetContract.contractType === 'hourly' ? 'hourly' : 'monthly'),
+            shiftPatternSnapshot: targetContract.shiftPattern || 'fixed_morning',
             shiftRotationSnapshot: targetContract.shiftRotationType,
+            methodSnapshot: targetContract.method,
+            contractTypeSnapshot: targetContract.contractType,
+            referenceYearSnapshot: targetContract.referenceYear,
+            hourlyRateSnapshot: targetContract.hourlyRate,
+            seniorityMonthlySnapshot: targetContract.seniorityMonthlySalary,
+            housingSnapshot: targetContract.housingOverride,
+            grocerySnapshot: targetContract.groceryOverride,
+            marriageSnapshot: targetContract.marriageOverride,
+            specialConditionsSnapshot: targetContract.specialConditions,
+            contractBodyTextSnapshot: targetContract.contractBodyText,
+            employeeFullNameSnapshot: emp.fullName,
+            fatherNameSnapshot: emp.fatherName,
+            nationalCodeSnapshot: emp.nationalCode,
+            idNumberSnapshot: emp.idNumber,
+            birthDateSnapshot: emp.birthDate,
+            personnelCodeSnapshot: emp.personnelCode,
+            jobTitleSnapshot: emp.jobTitle,
+            departmentSnapshot: emp.department,
+            maritalStatusSnapshot: emp.maritalStatus,
+            childrenCountSnapshot: emp.childrenCount,
+            employerNameSnapshot: ws.employerName,
+            workshopSocialSecurityCodeSnapshot: ws.socialSecurityCode,
+            workshopNationalIdSnapshot: ws.nationalId,
+            workshopAddressSnapshot: ws.address,
+            workshopPhoneSnapshot: ws.phone,
             note: note || 'تمدید / تغییر قرارداد کاری',
             assignedAt: startDate,
           };
@@ -542,7 +574,69 @@ export default function App() {
     setSelectedEmployeeId(empId);
     setSelectedYear(year);
     setSelectedMonth(month);
+    setAttendanceOpenFormSignal((s) => s + 1);
     setActiveTab('attendance');
+  };
+
+  const handleUpdatePayslipIssueDate = (
+    empId: string,
+    year: number,
+    month: number,
+    newIssueDate: string
+  ) => {
+    setDb((prev) => {
+      const hasAtt = prev.attendanceRecords.some(
+        (a) => a.employeeId === empId && a.year === year && a.month === month
+      );
+      let nextAttendanceRecords: AttendanceRecord[];
+      if (hasAtt) {
+        nextAttendanceRecords = prev.attendanceRecords.map((a) =>
+          a.employeeId === empId && a.year === year && a.month === month
+            ? { ...a, customIssueDate: newIssueDate }
+            : a
+        );
+      } else {
+        const targetPayroll = allPayrolls.find(
+          (p) =>
+            p.employee.id === empId &&
+            p.attendance.year === year &&
+            p.attendance.month === month
+        );
+        if (!targetPayroll) return prev;
+        nextAttendanceRecords = [
+          ...prev.attendanceRecords,
+          {
+            ...targetPayroll.attendance,
+            customIssueDate: newIssueDate,
+            status: 'draft',
+            isSeedData: false,
+          },
+        ];
+      }
+
+      const finalizedId = `${empId}-${year}-${month}`;
+      const nextFinalizedPayslips = prev.finalizedPayslips.map((fp) =>
+        fp.id === finalizedId
+          ? {
+              ...fp,
+              snapshot: {
+                ...fp.snapshot,
+                issueDate: newIssueDate,
+                attendance: {
+                  ...fp.snapshot.attendance,
+                  customIssueDate: newIssueDate,
+                },
+              },
+            }
+          : fp
+      );
+
+      return {
+        ...prev,
+        attendanceRecords: nextAttendanceRecords,
+        finalizedPayslips: nextFinalizedPayslips,
+      };
+    });
   };
 
   const handleSaveAttendance = (att: AttendanceRecord, options: SaveAttendanceOptions) => {
@@ -812,30 +906,25 @@ export default function App() {
     }));
   };
 
-  // آمار واقعی برای نمای موبایل (در صورت باز شدن تب خانه در موبایل)
-  const displayTotalPersonnel = db.employees.length;
-  const displayActivePersonnel = db.employees.filter((e) => e.isActive).length;
-  const displayMonthlyPayrollToman = allPayrolls
-    .filter((p) => p.employee.isActive)
-    .reduce((s, p) => s + p.grossSalary, 0);
-  const displayIssuedPayslipsCount = db.finalizedPayslips.length;
-
-  // ۱۰ گزینه دقیق منوی سایدبار مطابق ساختار نهایی نسخه v1.5.0 (افزودن ماژول مستقل مساعده‌ها و وام‌ها)
+  // ۱۱ گزینه دقیق منوی اصلی سامانه به ترتیب الزامی بخش ۳ پرامپت (مشترک در سایدبار دسکتاپ و شبکه ۳ ستونی خانه)
   const navItems: Array<{
     id: NavTabId;
+    order: number;
     label: string;
+    shortTitle: string;
     icon: React.FC<{ className?: string }>;
   }> = [
-    { id: 'personnel', label: 'پرسنل و کارگاه', icon: Users },
-    { id: 'contracts', label: 'مدیریت قراردادها', icon: FileSignature },
-    { id: 'attendance', label: 'کارکرد و مأموریت', icon: Clock },
-    { id: 'loans', label: 'مساعده‌ها و وام‌ها', icon: Wallet },
-    { id: 'salary_items', label: 'تنظیمات حقوق', icon: Sliders },
-    { id: 'laws_insurance_tax', label: 'بیمه، مالیات و قوانین', icon: Scale },
-    { id: 'severance', label: 'سنوات و تسویه‌حساب', icon: Award },
-    { id: 'payslip', label: 'فیش حقوقی', icon: Printer },
-    { id: 'reports', label: 'گزارش و آمار', icon: FileBarChart2 },
-    { id: 'settings_guide', label: 'تنظیمات و راهنما', icon: Settings },
+    { id: 'personnel', order: 1, label: 'پرسنل', shortTitle: 'پرسنل', icon: Users },
+    { id: 'workshops', order: 2, label: 'کارگاه‌ها', shortTitle: 'کارگاه‌ها', icon: Building2 },
+    { id: 'contracts', order: 3, label: 'مدیریت قراردادها', shortTitle: 'قراردادها', icon: FileSignature },
+    { id: 'attendance', order: 4, label: 'کارکرد و مأموریت', shortTitle: 'کارکرد و مأموریت', icon: Clock },
+    { id: 'loans', order: 5, label: 'مساعده‌ها و وام‌ها', shortTitle: 'مساعده و وام', icon: Wallet },
+    { id: 'payslip', order: 6, label: 'فیش حقوقی', shortTitle: 'فیش حقوقی', icon: Printer },
+    { id: 'salary_items', order: 7, label: 'تنظیمات حقوق', shortTitle: 'تنظیمات حقوق', icon: Sliders },
+    { id: 'laws_insurance_tax', order: 8, label: 'بیمه، مالیات و قوانین', shortTitle: 'بیمه و قوانین', icon: Scale },
+    { id: 'severance', order: 9, label: 'سنوات و تسویه‌حساب', shortTitle: 'سنوات و تسویه', icon: Award },
+    { id: 'reports', order: 10, label: 'گزارش و آمار', shortTitle: 'گزارش و آمار', icon: FileBarChart2 },
+    { id: 'settings_guide', order: 11, label: 'تنظیمات و راهنما', shortTitle: 'تنظیمات و راهنما', icon: Settings },
   ];
 
   return (
@@ -850,7 +939,10 @@ export default function App() {
         }`}
       >
         <div className="p-5 flex items-center justify-between border-b border-white/10">
-          <div className="flex items-center gap-3 overflow-hidden">
+          <div
+            onClick={() => setActiveTab('dashboard')}
+            className="flex items-center gap-3 overflow-hidden cursor-pointer"
+          >
             <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
               <Scale className="w-6 h-6 text-sky-300" />
             </div>
@@ -886,7 +978,7 @@ export default function App() {
               <button
                 key={item.id}
                 onClick={() => setActiveTab(item.id)}
-                title={sidebarCollapsed ? item.label : undefined}
+                title={sidebarCollapsed ? `${toPersianDigits(item.order)}. ${item.label}` : undefined}
                 className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                   isActive
                     ? 'bg-[#2574F5] text-white shadow-md shadow-blue-600/25'
@@ -895,7 +987,9 @@ export default function App() {
               >
                 <Icon className="w-4 h-4 shrink-0" />
                 {!sidebarCollapsed && (
-                  <span className="whitespace-nowrap truncate">{item.label}</span>
+                  <span className="whitespace-nowrap truncate">
+                    {toPersianDigits(item.order)}. {item.label}
+                  </span>
                 )}
               </button>
             );
@@ -905,63 +999,28 @@ export default function App() {
         {!sidebarCollapsed && (
           <div className="p-4 border-t border-white/10 text-[11px] text-slate-400 space-y-1">
             <div className="font-bold text-slate-200">سامانه جامع حقوق و دستمزد نسیم</div>
-            <div>نسخه تجاری v1.5.0</div>
+            <div>نسخه تجاری v1.6.0</div>
           </div>
         )}
       </aside>
 
-      {/* کشوی موبایل */}
-      {mobileDrawerOpen && (
-        <div className="fixed inset-0 z-50 md:hidden bg-slate-950/60 backdrop-blur-xs flex">
-          <div className="w-64 bg-[#0E233E] text-white h-full flex flex-col p-4">
-            <div className="flex items-center justify-between pb-4 border-b border-white/10">
-              <div className="flex items-center gap-2.5">
-                <Scale className="w-6 h-6 text-sky-300" />
-                <span className="font-extrabold text-xs">سامانه جامع حقوق و دستمزد نسیم</span>
-              </div>
-              <button
-                onClick={() => setMobileDrawerOpen(false)}
-                className="p-1 text-slate-300"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <nav className="flex-1 py-4 space-y-1.5 overflow-y-auto">
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.id}
-                    onClick={() => {
-                      setActiveTab(item.id);
-                      setMobileDrawerOpen(false);
-                    }}
-                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold ${
-                      activeTab === item.id
-                        ? 'bg-[#2574F5] text-white'
-                        : 'text-slate-300 hover:bg-white/10'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4" />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-            </nav>
-          </div>
-        </div>
-      )}
-
       {/* بخش محتوای اصلی با هدر ثابت و اسکرول مستقل بدنه محتوا */}
       <div className="flex-1 flex flex-col min-w-0 md:h-screen md:overflow-hidden pb-16 md:pb-0">
-        {/* نوار بالای صفحه (ثابت) */}
-        <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 shrink-0 z-30 no-print">
-          <div className="flex items-center gap-3">
+        {/* نوار بالای صفحه (ثابت) — بدون منوی همبرگری موبایل طبق بخش ۲ پرامپت */}
+        <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0 z-30 no-print">
+          <div className="flex items-center gap-2.5">
             <button
-              onClick={() => setMobileDrawerOpen(true)}
-              className="md:hidden p-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200"
+              type="button"
+              onClick={() => setActiveTab('dashboard')}
+              title="صفحه اصلی (درگاه منوها)"
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${
+                activeTab === 'dashboard'
+                  ? 'bg-[#163B6D] text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200'
+              }`}
             >
-              <Menu className="w-5 h-5" />
+              <Home className="w-4 h-4" />
+              <span>خانه</span>
             </button>
 
             <div className="flex items-center gap-2.5">
@@ -1043,114 +1102,60 @@ export default function App() {
         {/* محتوای صفحه بر اساس تب فعال — تنها ناحیه اسکرول‌شونده در دسکتاپ */}
         <main className="flex-1 md:overflow-y-auto">
           <div className="p-4 sm:p-6 max-w-[1440px] w-full mx-auto space-y-6">
-          {/* نمای خلاصه موبایل (در صورت انتخاب دکمه «خانه» در نوار پایین موبایل) */}
+          {/* صفحه اصلی («خانه»): حذف کامل کارت‌های داشبورد و نمایش ۱۱ منوی اصلی به‌صورت شبکه سه‌ستونی (grid-cols-3) */}
           {activeTab === 'dashboard' && (
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div
-                  onClick={() => setActiveTab('personnel')}
-                  className="bg-[#EAF2FF] dark:bg-slate-900 rounded-2xl p-5 border border-blue-100 dark:border-slate-800 flex items-center justify-between cursor-pointer hover:shadow-md transition-all"
-                >
-                  <div className="w-12 h-12 rounded-2xl bg-[#2574F5] text-white flex items-center justify-center shadow-sm">
-                    <UserPlus className="w-6 h-6" />
-                  </div>
-                  <div className="text-left">
-                    <div className="text-xs font-bold text-slate-600 dark:text-slate-400">
-                      کل پرسنل
-                    </div>
-                    <div className="text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums mt-0.5">
-                      {toPersianDigits(displayTotalPersonnel)} نفر
-                    </div>
-                  </div>
-                </div>
-
-                <div
-                  onClick={() => setActiveTab('personnel')}
-                  className="bg-[#FFF2E5] dark:bg-slate-900 rounded-2xl p-5 border border-orange-100 dark:border-slate-800 flex items-center justify-between cursor-pointer hover:shadow-md transition-all"
-                >
-                  <div className="w-12 h-12 rounded-2xl bg-[#F59E0B] text-white flex items-center justify-center shadow-sm">
-                    <Users className="w-6 h-6" />
-                  </div>
-                  <div className="text-left">
-                    <div className="text-xs font-bold text-slate-600 dark:text-slate-400">
-                      پرسنل فعال
-                    </div>
-                    <div className="text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums mt-0.5">
-                      {toPersianDigits(displayActivePersonnel)} نفر
-                    </div>
-                  </div>
-                </div>
-
-                <div
-                  onClick={() => setActiveTab('reports')}
-                  className="bg-[#E6F8F0] dark:bg-slate-900 rounded-2xl p-5 border border-emerald-100 dark:border-slate-800 flex items-center justify-between cursor-pointer hover:shadow-md transition-all"
-                >
-                  <div className="w-12 h-12 rounded-2xl bg-[#10B981] text-white flex items-center justify-center shadow-sm">
-                    <DollarSign className="w-6 h-6" />
-                  </div>
-                  <div className="text-left">
-                    <div className="text-xs font-bold text-slate-600 dark:text-slate-400">
-                      جمع ناخالص ماه جاری
-                    </div>
-                    <div className="text-xl font-extrabold text-slate-900 dark:text-white tabular-nums mt-0.5">
-                      {formatToman(displayMonthlyPayrollToman)}
-                    </div>
-                  </div>
-                </div>
-
-                <div
-                  onClick={() => setActiveTab('payslip')}
-                  className="bg-[#F3EEFF] dark:bg-slate-900 rounded-2xl p-5 border border-purple-100 dark:border-slate-800 flex items-center justify-between cursor-pointer hover:shadow-md transition-all"
-                >
-                  <div className="w-12 h-12 rounded-2xl bg-[#8B5CF6] text-white flex items-center justify-center shadow-sm">
-                    <FileText className="w-6 h-6" />
-                  </div>
-                  <div className="text-left">
-                    <div className="text-xs font-bold text-slate-600 dark:text-slate-400">
-                      فیش‌های قطعی‌شده
-                    </div>
-                    <div className="text-2xl font-extrabold text-slate-900 dark:text-white tabular-nums mt-0.5">
-                      {toPersianDigits(displayIssuedPayslipsCount)} فقره
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="bg-[#E6F8F0] dark:bg-emerald-950/30 rounded-2xl p-5 border border-emerald-200 dark:border-emerald-900 flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-5">
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <div className="w-9 h-9 rounded-full bg-[#16A34A] text-white flex items-center justify-center shrink-0">
-                    <CheckCircle2 className="w-5 h-5" />
+                  <div className="w-11 h-11 rounded-2xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+                    <Scale className="w-6 h-6" />
                   </div>
                   <div>
-                    <div className="text-sm font-extrabold text-slate-900 dark:text-white">
-                      قوانین سال {toPersianDigits(currentLaw.year)} فعال است
-                    </div>
-                    <div className="text-[11px] text-slate-600 dark:text-slate-400">
-                      آخرین به‌روزرسانی: {toPersianDigits(currentLaw.updatedAt)}
-                    </div>
+                    <h1 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                      سامانه جامع حقوق و دستمزد نسیم
+                    </h1>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      درگاه دسترسی سریع به ۱۱ ماژول اصلی سامانه — روی هر بخش کلیک کنید
+                    </p>
                   </div>
                 </div>
-                <button
-                  onClick={() => setActiveTab('personnel')}
-                  className="px-4 py-2 rounded-xl bg-[#163B6D] text-white text-xs font-bold cursor-pointer"
-                >
-                  ورود به پرسنل و کارگاه
-                </button>
+                <span className="text-[11px] font-bold px-3 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-[#163B6D] dark:text-sky-300">
+                  دوره فعال: {getMonthName(selectedMonth)} {toPersianDigits(selectedYear)}
+                </span>
               </div>
 
-              <PayslipA4View
-                payroll={currentPayroll}
-                allPayrolls={allPayrolls}
-                selectedEmployeeId={selectedEmployeeId}
-                onSelectEmployee={(id) => setSelectedEmployeeId(id)}
-                onFinalizePayslip={handleFinalizePayslip}
-                onEditAttendance={handleEditFromPayslip}
-              />
+              {/* چیدمان سه‌ستونی (Three-Column Grid) برای ۱۱ منوی اصلی به ترتیب استاندارد ۱ تا ۱۱ */}
+              <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
+                {navItems.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setActiveTab(item.id)}
+                      className="group bg-white dark:bg-slate-900 hover:bg-blue-50/70 dark:hover:bg-slate-800/80 border border-slate-200 dark:border-slate-800 hover:border-[#2574F5] rounded-2xl p-3 sm:p-5 flex flex-col items-center justify-center text-center gap-2 sm:gap-3 shadow-xs hover:shadow-md transition-all cursor-pointer min-h-[96px] sm:min-h-[124px]"
+                    >
+                      <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-[#EFF5FC] dark:bg-slate-800 group-hover:bg-[#163B6D] text-[#163B6D] dark:text-sky-300 group-hover:text-white flex items-center justify-center transition-colors shrink-0">
+                        <Icon className="w-5 h-5 sm:w-6 sm:h-6" />
+                      </div>
+                      <div className="space-y-0.5">
+                        <div className="text-[11px] sm:text-xs font-extrabold text-slate-900 dark:text-white leading-snug">
+                          {item.label}
+                        </div>
+                        <div className="text-[10px] text-slate-400 font-bold hidden sm:block">
+                          بخش {toPersianDigits(item.order)}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 
           {activeTab === 'personnel' && (
             <WorkshopsAndPersonnelView
+              mode="personnel"
               workshops={db.workshops}
               employees={db.employees}
               contracts={db.contracts}
@@ -1166,10 +1171,27 @@ export default function App() {
               onChangeEmployeeContract={handleChangeEmployeeContract}
               onToggleEmployeeActive={handleToggleEmployeeActive}
               onDeleteEmployeeWithoutHistory={handleDeleteEmployeeWithoutHistory}
-              onViewPayslipForEmployee={(empId) => {
-                setSelectedEmployeeId(empId);
-                setActiveTab('payslip');
-              }}
+            />
+          )}
+
+          {activeTab === 'workshops' && (
+            <WorkshopsAndPersonnelView
+              mode="workshops"
+              workshops={db.workshops}
+              employees={db.employees}
+              contracts={db.contracts}
+              finalizedPayslips={db.finalizedPayslips}
+              currentLaw={currentLaw}
+              selectedWorkshopId={selectedWorkshopId}
+              onSelectWorkshop={setSelectedWorkshopId}
+              onAddWorkshop={handleAddWorkshop}
+              onUpdateWorkshop={handleUpdateWorkshop}
+              onToggleWorkshopActive={handleToggleWorkshopActive}
+              onDeleteWorkshop={handleDeleteWorkshop}
+              onSaveEmployee={handleSaveEmployee}
+              onChangeEmployeeContract={handleChangeEmployeeContract}
+              onToggleEmployeeActive={handleToggleEmployeeActive}
+              onDeleteEmployeeWithoutHistory={handleDeleteEmployeeWithoutHistory}
             />
           )}
 
@@ -1215,6 +1237,9 @@ export default function App() {
                   fp.id ===
                   `${currentPayroll?.employee.id || selectedEmployeeId}-${selectedYear}-${selectedMonth}`
               )}
+              allAttendanceRecords={db.attendanceRecords}
+              allFinalizedPayslips={db.finalizedPayslips}
+              openFormSignal={attendanceOpenFormSignal}
               onFinalizePayslip={handleFinalizePayslip}
               onOpenLoansModule={() => setActiveTab('loans')}
               currentLaw={currentLaw}
@@ -1235,6 +1260,7 @@ export default function App() {
                 setSelectedEmployeeId(empId);
                 setSelectedYear(year);
                 setSelectedMonth(month);
+                setAttendanceOpenFormSignal((s) => s + 1);
                 setActiveTab('attendance');
               }}
             />
@@ -1284,10 +1310,18 @@ export default function App() {
             <PayslipA4View
               payroll={currentPayroll}
               allPayrolls={allPayrolls}
+              workshops={db.workshops}
+              fiscalYears={db.fiscalYears}
+              selectedYear={selectedYear}
+              onSelectYear={setSelectedYear}
+              selectedMonth={selectedMonth}
+              onSelectMonth={setSelectedMonth}
               selectedEmployeeId={selectedEmployeeId}
               onSelectEmployee={setSelectedEmployeeId}
               onFinalizePayslip={handleFinalizePayslip}
               onEditAttendance={handleEditFromPayslip}
+              onUpdateIssueDate={handleUpdatePayslipIssueDate}
+              attendanceRecords={db.attendanceRecords}
             />
           )}
 
@@ -1315,52 +1349,125 @@ export default function App() {
           </div>
         </main>
 
-        {/* نوار ناوبری پایین ویژه نمایشگر موبایل */}
-        <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-3 py-2 flex items-center justify-around z-40 no-print">
+        {/* شیت منوی «سایر» در موبایل جهت دسترسی سریع به سایر بخش‌ها */}
+        {mobileMoreOpen && (
+          <div
+            className="md:hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end"
+            onClick={() => setMobileMoreOpen(false)}
+          >
+            <div
+              className="w-full bg-white dark:bg-slate-900 rounded-t-2xl border-t border-slate-200 dark:border-slate-800 p-4 space-y-3"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
+                <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+                  دسترسی سریع به سایر بخش‌های سامانه
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setMobileMoreOpen(false)}
+                  className="p-1 text-slate-500"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {navItems.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTab(item.id);
+                        setMobileMoreOpen(false);
+                      }}
+                      className={`p-3 rounded-xl border flex flex-col items-center justify-center text-center gap-1.5 text-[11px] font-bold ${
+                        isActive
+                          ? 'border-[#2574F5] bg-blue-50 dark:bg-blue-950/50 text-[#163B6D] dark:text-sky-300'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/50 text-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 text-[#163B6D] dark:text-sky-400" />
+                      <span className="leading-tight">{item.shortTitle}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* نوار ناوبری ثابت پایین صفحه در موبایل با ۵ گزینه استاندارد: ۱. خانه ۲. پرسنل ۳. کارکرد ۴. فیش حقوقی ۵. سایر */}
+        <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-2 py-2 flex items-center justify-around z-40 no-print">
           <button
-            onClick={() => setActiveTab('dashboard')}
-            className={`flex flex-col items-center gap-0.5 text-[11px] font-bold ${
-              activeTab === 'dashboard' ? 'text-blue-600' : 'text-slate-500'
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              setActiveTab('dashboard');
+            }}
+            className={`flex flex-col items-center gap-0.5 text-[11px] font-bold cursor-pointer ${
+              activeTab === 'dashboard' && !mobileMoreOpen ? 'text-blue-600' : 'text-slate-500'
             }`}
           >
             <Home className="w-4 h-4" />
             <span>خانه</span>
           </button>
           <button
-            onClick={() => setActiveTab('personnel')}
-            className={`flex flex-col items-center gap-0.5 text-[11px] font-bold ${
-              activeTab === 'personnel' ? 'text-blue-600' : 'text-slate-500'
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              setActiveTab('personnel');
+            }}
+            className={`flex flex-col items-center gap-0.5 text-[11px] font-bold cursor-pointer ${
+              activeTab === 'personnel' && !mobileMoreOpen ? 'text-blue-600' : 'text-slate-500'
             }`}
           >
             <Users className="w-4 h-4" />
             <span>پرسنل</span>
           </button>
           <button
-            onClick={() => setActiveTab('attendance')}
-            className={`flex flex-col items-center gap-0.5 text-[11px] font-bold ${
-              activeTab === 'attendance' ? 'text-blue-600' : 'text-slate-500'
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              setActiveTab('attendance');
+            }}
+            className={`flex flex-col items-center gap-0.5 text-[11px] font-bold cursor-pointer ${
+              activeTab === 'attendance' && !mobileMoreOpen ? 'text-blue-600' : 'text-slate-500'
             }`}
           >
             <Clock className="w-4 h-4" />
             <span>کارکرد</span>
           </button>
           <button
-            onClick={() => setActiveTab('payslip')}
-            className={`flex flex-col items-center gap-0.5 text-[11px] font-bold ${
-              activeTab === 'payslip' ? 'text-blue-600' : 'text-slate-500'
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              setActiveTab('payslip');
+            }}
+            className={`flex flex-col items-center gap-0.5 text-[11px] font-bold cursor-pointer ${
+              activeTab === 'payslip' && !mobileMoreOpen ? 'text-blue-600' : 'text-slate-500'
             }`}
           >
             <Printer className="w-4 h-4" />
             <span>فیش حقوقی</span>
           </button>
           <button
-            onClick={() => setActiveTab('settings_guide')}
-            className={`flex flex-col items-center gap-0.5 text-[11px] font-bold ${
-              activeTab === 'settings_guide' ? 'text-blue-600' : 'text-slate-500'
+            type="button"
+            onClick={() => setMobileMoreOpen((prev) => !prev)}
+            className={`flex flex-col items-center gap-0.5 text-[11px] font-bold cursor-pointer ${
+              mobileMoreOpen ||
+              (activeTab !== 'dashboard' &&
+                activeTab !== 'personnel' &&
+                activeTab !== 'attendance' &&
+                activeTab !== 'payslip')
+                ? 'text-blue-600'
+                : 'text-slate-500'
             }`}
           >
-            <Settings className="w-4 h-4" />
-            <span>تنظیمات</span>
+            <LayoutGrid className="w-4 h-4" />
+            <span>سایر</span>
           </button>
         </nav>
       </div>

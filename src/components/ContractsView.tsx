@@ -62,8 +62,6 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
   onDeleteContract,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const [methodFilter, setMethodFilter] = useState<'all' | ContractTemplateMethod>('all');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [showFormModal, setShowFormModal] = useState(false);
@@ -294,14 +292,13 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
   };
 
   const filteredContracts = contracts.filter((c) => {
-    const matchSearch =
-      c.title.includes(searchQuery) ||
-      c.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      c.description.includes(searchQuery);
-    const matchMethod = methodFilter === 'all' ? true : c.method === methodFilter;
-    const matchStatus =
-      statusFilter === 'all' ? true : statusFilter === 'active' ? c.isActive : !c.isActive;
-    return matchSearch && matchMethod && matchStatus;
+    const q = searchQuery.trim();
+    if (!q) return true;
+    return (
+      c.title.includes(q) ||
+      c.code.toLowerCase().includes(q.toLowerCase()) ||
+      c.description.includes(q)
+    );
   });
 
   const activeYearLaw = annualLaws[form.referenceYear] || defaultLaw;
@@ -359,73 +356,29 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
         </div>
       )}
 
-      {/* فیلتر و جستجو */}
+      {/* جستجو و جدول مدیریت قراردادها (صرفاً با یک فیلد جستجو طبق بخش ۶) */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-5 no-print">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative flex-1 min-w-[240px] max-w-md">
-            <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="جستجو بر اساس عنوان یا کد قرارداد..."
-              className="w-full pr-10 pl-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs">
-              {[
-                { id: 'all', label: 'همه روش‌ها' },
-                { id: 'labor_law', label: 'مطابق قانون کار' },
-                { id: 'custom_employer', label: 'اختصاصی کارفرما' },
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  onClick={() => setMethodFilter(t.id as any)}
-                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
-                    methodFilter === t.id
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs">
-              {[
-                { id: 'all', label: 'همه وضعیت‌ها' },
-                { id: 'active', label: 'فعال' },
-                { id: 'inactive', label: 'غیرفعال' },
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  onClick={() => setStatusFilter(t.id as any)}
-                  className={`px-3 py-1.5 rounded-lg font-bold cursor-pointer ${
-                    statusFilter === t.id
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-          </div>
+        <div className="relative w-full max-w-md">
+          <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="جستجو بر اساس عنوان، کد یا توضیحات قرارداد..."
+            className="w-full pr-10 pl-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
+          />
         </div>
 
-        {/* جدول قراردادها */}
-        <div className="overflow-x-auto">
+        {/* جدول دسکتاپ قراردادها */}
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-xs border-collapse">
             <thead>
               <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
-                <th className="py-3 px-3 text-right">کد / عنوان قرارداد</th>
-                <th className="py-3 px-3 text-center">روش و نوع</th>
-                <th className="py-3 px-3 text-center">ساعت هفتگی / ضریب پاره‌وقت</th>
-                <th className="py-3 px-3 text-center">نوبت‌کاری</th>
-                <th className="py-3 px-3 text-center">حقوق پایه مبنا</th>
+                <th className="py-3 px-3 text-right">کد یا عنوان قرارداد</th>
+                <th className="py-3 px-3 text-center">روش و نوع قرارداد</th>
+                <th className="py-3 px-3 text-center">ساعات هفتگی / ضریب پاره‌وقت</th>
+                <th className="py-3 px-3 text-center">وضعیت نوبت‌کاری</th>
+                <th className="py-3 px-3 text-center">حق مبنا و پایه مبنا</th>
                 <th className="py-3 px-3 text-center">اعتبار قرارداد</th>
                 <th className="py-3 px-3 text-center">پرسنل متصل</th>
                 <th className="py-3 px-3 text-center">وضعیت</th>
@@ -439,6 +392,10 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                   cnt.method === 'labor_law'
                     ? yearLaw.minMonthlyWage
                     : cnt.baseMonthlySalary ?? yearLaw.minMonthlyWage;
+                const effectiveSeniority =
+                  cnt.method === 'labor_law'
+                    ? yearLaw.monthlySeveranceBase
+                    : cnt.seniorityMonthlySalary ?? yearLaw.monthlySeveranceBase;
                 const ptPercent =
                   cnt.weeklyWorkHours >= LEGAL_WEEKLY_HOURS
                     ? 100
@@ -481,12 +438,10 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                     </td>
                     <td className="py-3 px-3 text-center tabular-nums">
                       <div className="font-bold text-slate-900 dark:text-white">
-                        {formatToman(effectiveBase)} تومان
+                        حق مبنا: {formatToman(effectiveBase)} تومان
                       </div>
-                      <div className="text-[10px] text-slate-500">
-                        {cnt.method === 'labor_law'
-                          ? `خودکار از بخشنامه ${toPersianDigits(cnt.referenceYear)}`
-                          : 'مبلغ توافقی قرارداد'}
+                      <div className="text-[11px] text-slate-500">
+                        پایه مبنا: {formatToman(effectiveSeniority)} تومان
                       </div>
                     </td>
                     <td className="py-3 px-3 text-center tabular-nums text-[11px]">
@@ -541,12 +496,93 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
               {filteredContracts.length === 0 && (
                 <tr>
                   <td colSpan={9} className="py-8 text-center text-slate-500 font-medium">
-                    هیچ قراردادی ثبت نشده یا مطابق فیلتر فعلی یافت نشد. از دکمه‌های بالا قرارداد جدید تعریف کنید.
+                    هیچ قراردادی ثبت نشده یا مطابق جستجو یافت نشد. از دکمه‌های بالا قرارداد جدید تعریف کنید.
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
+        </div>
+
+        {/* نمای کارت موبایل قراردادها */}
+        <div className="md:hidden space-y-3">
+          {filteredContracts.map((cnt) => {
+            const yearLaw = annualLaws[cnt.referenceYear] || defaultLaw;
+            const effectiveBase =
+              cnt.method === 'labor_law'
+                ? yearLaw.minMonthlyWage
+                : cnt.baseMonthlySalary ?? yearLaw.minMonthlyWage;
+            const ptPercent =
+              cnt.weeklyWorkHours >= LEGAL_WEEKLY_HOURS
+                ? 100
+                : Number(((cnt.weeklyWorkHours / LEGAL_WEEKLY_HOURS) * 100).toFixed(2));
+            return (
+              <div
+                key={cnt.id}
+                className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 space-y-2.5 text-xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="font-extrabold text-slate-900 dark:text-white">{cnt.title}</div>
+                    <div className="text-[11px] text-slate-500 font-mono">{cnt.code}</div>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                      cnt.isActive
+                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {cnt.isActive ? 'فعال' : 'غیرفعال'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-[11px] pt-2 border-t border-slate-200 dark:border-slate-700">
+                  <div>
+                    <span className="text-slate-400">روش:</span>{' '}
+                    <strong>{cnt.method === 'labor_law' ? 'قانون کار' : 'سفارشی'}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-400">ساعت هفتگی:</span>{' '}
+                    <strong>
+                      {toPersianDigits(cnt.weeklyWorkHours)} ساعت ({toPersianDigits(ptPercent)}٪)
+                    </strong>
+                  </div>
+                  <div className="col-span-2">
+                    <span className="text-slate-400">حق مبنا:</span>{' '}
+                    <strong>{formatToman(effectiveBase)} تومان</strong>
+                  </div>
+                </div>
+                <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-slate-200 dark:border-slate-700">
+                  <button
+                    onClick={() => setPreviewContract(cnt)}
+                    className="px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>پیش‌نمایش و چاپ</span>
+                  </button>
+                  <button
+                    onClick={() => openEditModal(cnt)}
+                    className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>ویرایش</span>
+                  </button>
+                  <button
+                    onClick={() => onToggleContractActive(cnt.id)}
+                    className="p-1.5 rounded-lg text-amber-600 bg-amber-50 cursor-pointer"
+                  >
+                    <Power className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => handleAttemptDelete(cnt)}
+                    className="p-1.5 rounded-lg text-rose-600 bg-rose-50 cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
 

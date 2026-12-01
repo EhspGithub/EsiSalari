@@ -16,7 +16,12 @@ import {
   ShiftRotationType,
   Workshop,
 } from '../types/payroll';
-import { formatToman, numberToPersianWords, toPersianDigits } from './numberToPersianWords';
+import {
+  formatToman,
+  getMonthName,
+  numberToPersianWords,
+  toPersianDigits,
+} from './numberToPersianWords';
 import {
   applyEarlySettlementToLoan,
   applyForgivenessToLoan,
@@ -25,6 +30,36 @@ import {
   createLoanFacility,
   getAvailableBalanceForPeriod,
 } from './loanEngine';
+
+/**
+ * تفکیک استاندارد «نام» و «نام خانوادگی» برای جدول پرسنل و فیش حقوقی
+ */
+export function splitPersianFullName(emp: {
+  firstName?: string;
+  lastName?: string;
+  fullName: string;
+}): { firstName: string; lastName: string } {
+  if (emp.firstName?.trim() && emp.lastName?.trim()) {
+    return { firstName: emp.firstName.trim(), lastName: emp.lastName.trim() };
+  }
+  const parts = (emp.fullName || '').trim().split(/\s+/);
+  if (parts.length <= 1) {
+    return { firstName: parts[0] || '—', lastName: '—' };
+  }
+  return {
+    firstName: parts[0],
+    lastName: parts.slice(1).join(' '),
+  };
+}
+
+/**
+ * محاسبه آخرین روز ماه مربوط به فیش حقوقی به‌عنوان تاریخ صدور پیش‌فرض
+ */
+export function getDefaultEndOfMonthJalaliDate(year: number, month: number): string {
+  const monthPadded = String(month).padStart(2, '0');
+  const lastDay = month >= 1 && month <= 6 ? 31 : month >= 7 && month <= 11 ? 30 : 29;
+  return `${year}/${monthPadded}/${String(lastDay).padStart(2, '0')}`;
+}
 
 const BUILTIN_SALARY_ITEM_CODES = new Set([
   'base_salary',
@@ -771,13 +806,20 @@ export function calculateMonthlyPayroll(params: {
     const finalAmount = Math.round(rawBaseAmount * effectiveCoeff);
     if (finalAmount <= 0) return;
 
-    let coefficientLabel = 'بدون ضریب (۱۰۰٪)';
+    let coefficientLabel = 'ضریب نهایی: ۱۰۰٪ (بدون اعمال ضریب)';
     if (ptApplied && mwApplied) {
-      coefficientLabel = `ضریب نهایی (${toPersianDigits((effectiveCoeff * 100).toFixed(2))}٪)`;
+      coefficientLabel = `ضریب پاره‌وقت ${toPersianDigits((ptFactor * 100).toFixed(2))}٪ × ضریب کارکرد ماهانه ${toPersianDigits((mwFactor * 100).toFixed(2))}٪ = ضریب نهایی ${toPersianDigits((effectiveCoeff * 100).toFixed(2))}٪`;
     } else if (ptApplied) {
-      coefficientLabel = `ضریب پاره‌وقت (${toPersianDigits((ptFactor * 100).toFixed(2))}٪)`;
+      coefficientLabel = `ضریب پاره‌وقت ${toPersianDigits((ptFactor * 100).toFixed(2))}٪ (بدون ضریب کارکرد ماهانه)`;
     } else if (mwApplied) {
-      coefficientLabel = `ضریب کارکرد ماهانه (${toPersianDigits((mwFactor * 100).toFixed(2))}٪)`;
+      coefficientLabel = `ضریب کارکرد ماهانه ${toPersianDigits((mwFactor * 100).toFixed(2))}٪ (بدون اعمال ضریب پاره‌وقت)`;
+    }
+
+    if (overrideFormulaPrefix) {
+      coefficientLabel =
+        ptApplied || mwApplied
+          ? `${overrideFormulaPrefix} · ${coefficientLabel}`
+          : `${overrideFormulaPrefix} (ضریب ۱۰۰٪)`;
     }
 
     const baseText = overrideFormulaPrefix || `${formatToman(rawBaseAmount)}`;
@@ -826,7 +868,7 @@ export function calculateMonthlyPayroll(params: {
         partTimeCoefficientApplied: false,
         monthlyCoefficientApplied: false,
         effectiveCoefficient: 1,
-        coefficientLabel: 'قرارداد ساعتی (ساعات قابل قبول × نرخ ساعت)',
+        coefficientLabel: `${toPersianDigits(deficitBreakdown.acceptableWorkedHours)} ساعت حضور قابل قبول × نرخ ساعتی ${formatToman(normalHourlyRate)} تومان`,
         formulaSummary: `${toPersianDigits(deficitBreakdown.acceptableWorkedHours)} ساعت × ${formatToman(normalHourlyRate)} = ${formatToman(hourlyBaseTotal)} تومان`,
         coefficientApplied: false,
       });
@@ -865,7 +907,12 @@ export function calculateMonthlyPayroll(params: {
     const childTitle = `حق اولاد (${toPersianDigits(employee.childrenCount)} فرزند)`;
     const childUnitAmount =
       childrenOverrideAmount != null ? childrenOverrideAmount : law.childAllowancePerChild;
-    addEarningIfActive('children', childTitle, employee.childrenCount * childUnitAmount);
+    addEarningIfActive(
+      'children',
+      childTitle,
+      employee.childrenCount * childUnitAmount,
+      `${toPersianDigits(employee.childrenCount)} فرزند × ${formatToman(childUnitAmount)} تومان`
+    );
   }
 
   // ۷. اضافه‌کاری (ساعات اضافه‌کاری × مزد ساعتی × ۱.۴)
@@ -884,7 +931,7 @@ export function calculateMonthlyPayroll(params: {
       'overtime',
       'اضافه‌کاری',
       rawOvertime,
-      `${toPersianDigits(attendance.overtimeHours)} ساعت × ${formatToman(hourlyBaseRate)} × ۱.۴`
+      `${toPersianDigits(attendance.overtimeHours)} ساعت × نرخ ساعتی ${formatToman(hourlyBaseRate)} × ضریب ۱.۴`
     );
   }
 
@@ -900,7 +947,7 @@ export function calculateMonthlyPayroll(params: {
       'friday_work',
       'فوق‌العاده جمعه‌کاری (ماده ۶۲)',
       rawFridayPay,
-      `${toPersianDigits(fridayHours)} ساعت × ${formatToman(hourlyBaseRate)} × ۱.۴`
+      `${toPersianDigits(fridayHours)} ساعت × نرخ ساعتی ${formatToman(hourlyBaseRate)} × ضریب ۱.۴`
     );
   }
 
@@ -908,7 +955,12 @@ export function calculateMonthlyPayroll(params: {
   if (attendance.nightWorkHours > 0) {
     const nightRate = law.nightShiftRatePercent / 100; // 0.35
     const rawNightPay = Math.round(attendance.nightWorkHours * hourlyBaseRate * nightRate);
-    addEarningIfActive('night_work', 'فوق‌العاده شب‌کاری', rawNightPay);
+    addEarningIfActive(
+      'night_work',
+      'فوق‌العاده شب‌کاری',
+      rawNightPay,
+      `${toPersianDigits(attendance.nightWorkHours)} ساعت × نرخ ساعتی ${formatToman(hourlyBaseRate)} × ${toPersianDigits(law.nightShiftRatePercent)}٪`
+    );
   }
 
   // ۱۰. فوق‌العاده نوبت‌کاری (ماده ۵۶ قانون کار - صرفاً در صورت احراز گردش واقعی شیفت)
@@ -933,7 +985,7 @@ export function calculateMonthlyPayroll(params: {
       'shift_work',
       `فوق‌العاده نوبت‌کاری (${toPersianDigits(rawShiftPercent)}٪)`,
       rawShiftPay,
-      `${formatToman(baseMonthlyRef)} × ${toPersianDigits(rawShiftPercent)}٪`
+      `مبنای حقوق پایه (${formatToman(baseMonthlyRef)}) × نرخ مستقل نوبت‌کاری ${toPersianDigits(rawShiftPercent)}٪`
     );
   }
 
@@ -947,7 +999,7 @@ export function calculateMonthlyPayroll(params: {
       'mission',
       `فوق‌العاده مأموریت (${toPersianDigits(attendance.missionHours)} ساعت)`,
       Math.round(attendance.missionHours * missionHourlyRate),
-      `${toPersianDigits(attendance.missionHours)} ساعت × ${formatToman(missionHourlyRate)}`
+      `${toPersianDigits(attendance.missionHours)} ساعت × نرخ ساعت مأموریت ${formatToman(missionHourlyRate)}`
     );
   } else if (attendance.missionDays > 0) {
     const dailyBaseAndSeniority = Math.round((baseMonthlyRef + seniorityMonthlyRef) / standardDays);
@@ -955,7 +1007,8 @@ export function calculateMonthlyPayroll(params: {
     addEarningIfActive(
       'mission',
       `فوق‌العاده مأموریت (${toPersianDigits(attendance.missionDays)} روز)`,
-      attendance.missionDays * missionDailyRate
+      attendance.missionDays * missionDailyRate,
+      `${toPersianDigits(attendance.missionDays)} روز × نرخ روزانه مأموریت ${formatToman(missionDailyRate)}`
     );
   }
 
@@ -1099,13 +1152,20 @@ export function calculateMonthlyPayroll(params: {
     const finalAmt = Math.min(Math.max(0, maxAllowed), Math.max(0, Math.round(sel.deductionAmount || 0)));
     if (finalAmt <= 0) continue;
 
+    const loanRemainingBefore = matchedLoan
+      ? matchedLoan.remainingAmount
+      : maxAllowed;
+    const remainingAfter = Math.max(0, loanRemainingBefore - finalAmt);
+
     facilityDeductions.push({
       loanId: sel.loanId,
       installmentId: sel.installmentId,
       installmentNumber: sel.installmentNumber,
       facilityType: matchedLoan?.type || sel.facilityType || 'loan',
       loanTitle: matchedLoan?.title || sel.loanTitle,
+      scheduledAmount: matchedInst?.scheduledAmount ?? sel.scheduledAmount ?? maxAllowed,
       amount: finalAmt,
+      remainingBalanceAfterDeduction: remainingAfter,
     });
   }
 
@@ -1224,7 +1284,130 @@ export function calculateMonthlyPayroll(params: {
 
   const monthPadded = String(attendance.month).padStart(2, '0');
   const payslipNumber = `${attendance.year}-${monthPadded}-${employee.personnelCode}`;
-  const issueDate = `${attendance.year}/${monthPadded}/30`;
+  const defaultIssueDate = getDefaultEndOfMonthJalaliDate(attendance.year, attendance.month);
+  const issueDate = attendance.customIssueDate?.trim() || defaultIssueDate;
+
+  // تولید توضیحات پویا و هوشمند فیش بر اساس رویدادهای واقعی دوره محاسبه
+  const dynamicExplanations: string[] = [];
+  const monthNameFa = getMonthName(attendance.month);
+
+  if (effectiveDays < standardDays) {
+    dynamicExplanations.push(
+      `دوره مؤثر محاسبه: با توجه به ${toPersianDigits(effectiveDays)} روز اشتغال تقویمی از ${toPersianDigits(standardDays)} روز مبنای ماه ${monthNameFa} ${toPersianDigits(attendance.year)}، ضریب کارکرد ماهانه معادل ${toPersianDigits((monthlyWorkCoefficient * 100).toFixed(2))}٪ اعمال شده است.`
+    );
+  } else {
+    dynamicExplanations.push(
+      `کارکرد ماه ${monthNameFa} ${toPersianDigits(attendance.year)} به‌صورت کامل (${toPersianDigits(effectiveDays)} روز از ${toPersianDigits(standardDays)} روز مبنا) با ${toPersianDigits(attendance.actualWorkHours)} ساعت حضور واقعی محاسبه گردید.`
+    );
+  }
+
+  if (weeklyWorkHours < LEGAL_WEEKLY_HOURS) {
+    dynamicExplanations.push(
+      `وضعیت قرارداد پاره‌وقت: بر اساس الگوی ${toPersianDigits(weeklyWorkHours)} ساعت کار هفتگی (از ۴۴ ساعت قانونی)، ضریب پاره‌وقت ${toPersianDigits((partTimeCoefficient * 100).toFixed(2))}٪ و ضریب نهایی ${toPersianDigits((finalCoefficient * 100).toFixed(2))}٪ بر اقلام مشمول اعمال گردیده است.`
+    );
+  }
+
+  const overtimeItem = earnings.find((e) => e.code === 'overtime');
+  if (attendance.overtimeHours > 0 && overtimeItem) {
+    dynamicExplanations.push(
+      `اضافه‌کاری: ${toPersianDigits(attendance.overtimeHours)} ساعت اضافه‌کاری با نرخ ۴۰٪ مازاد بر مزد ساعتی به مبلغ ${formatToman(overtimeItem.amount)} تومان محاسبه و در حقوق و مزایا منظور شد.`
+    );
+  }
+
+  const fridayItem = earnings.find((e) => e.code === 'friday_work');
+  if ((attendance.fridayWorkHours > 0 || attendance.fridayWorkDays > 0) && fridayItem) {
+    const fHours =
+      attendance.fridayWorkHours > 0
+        ? attendance.fridayWorkHours
+        : Number((attendance.fridayWorkDays * law.standardDailyHours).toFixed(2));
+    dynamicExplanations.push(
+      `فوق‌العاده جمعه‌کاری (ماده ۶۲): ${toPersianDigits(fHours)} ساعت کار در روز جمعه به مبلغ ${formatToman(fridayItem.amount)} تومان محاسبه گردید.`
+    );
+  }
+
+  const nightItem = earnings.find((e) => e.code === 'night_work');
+  if (attendance.nightWorkHours > 0 && nightItem) {
+    dynamicExplanations.push(
+      `فوق‌العاده شب‌کاری (ماده ۵۸): ${toPersianDigits(attendance.nightWorkHours)} ساعت شب‌کاری با نرخ ۳۵٪ به مبلغ ${formatToman(nightItem.amount)} تومان منظور شد.`
+    );
+  }
+
+  const shiftItem = earnings.find((e) => e.code === 'shift_work');
+  if (shiftAllowanceVerified && rawShiftPercent > 0 && shiftItem) {
+    dynamicExplanations.push(
+      `نوبت‌کاری (ماده ۵۶): با احراز گردش واقعی شیفت (${contract ? getShiftRotationLabel(contract.shiftRotationType) : `${toPersianDigits(rawShiftPercent)}٪`})، فوق‌العاده نوبت‌کاری به مبلغ ${formatToman(shiftItem.amount)} تومان پرداخت گردید.`
+    );
+  }
+
+  const missionItem = earnings.find((e) => e.code === 'mission');
+  if (missionItem && (attendance.missionDays > 0 || attendance.missionHours > 0)) {
+    const missionLabel =
+      attendance.missionType === 'hourly' && attendance.missionHours > 0
+        ? `${toPersianDigits(attendance.missionHours)} ساعت`
+        : `${toPersianDigits(attendance.missionDays)} روز`;
+    dynamicExplanations.push(
+      `مأموریت: بابت ${missionLabel} مأموریت ثبت‌شده در این دوره، مبلغ ${formatToman(missionItem.amount)} تومان به مزایا اضافه شد.`
+    );
+  }
+
+  if (attendance.paidLeaveDays > 0 || (attendance.paidLeaveHours ?? 0) > 0) {
+    const pHours =
+      attendance.paidLeaveHours !== undefined
+        ? attendance.paidLeaveHours
+        : Number((attendance.paidLeaveDays * contractDailyWorkHours).toFixed(2));
+    dynamicExplanations.push(
+      `مرخصی استحقاقی با حقوق: ${toPersianDigits(attendance.paidLeaveDays)} روز (معادل ${toPersianDigits(pHours)} ساعت) مرخصی با حقوق در کارکرد قابل قبول لحاظ شده و کسری از حقوق ایجاد نکرده است.`
+    );
+  }
+
+  if (attendance.sickLeaveDays > 0 || (attendance.sickLeaveHours ?? 0) > 0) {
+    const sHours =
+      attendance.sickLeaveHours !== undefined
+        ? attendance.sickLeaveHours
+        : Number((attendance.sickLeaveDays * contractDailyWorkHours).toFixed(2));
+    dynamicExplanations.push(
+      `مرخصی استعلاجی: ${toPersianDigits(attendance.sickLeaveDays)} روز (معادل ${toPersianDigits(sHours)} ساعت) مرخصی استعلاجی در دوره ثبت گردیده است.`
+    );
+  }
+
+  if (attendance.unpaidLeaveDays > 0 || (attendance.unpaidLeaveHours ?? 0) > 0) {
+    const uHours =
+      attendance.unpaidLeaveHours !== undefined
+        ? attendance.unpaidLeaveHours
+        : Number((attendance.unpaidLeaveDays * contractDailyWorkHours).toFixed(2));
+    dynamicExplanations.push(
+      `مرخصی بدون حقوق: ${toPersianDigits(attendance.unpaidLeaveDays)} روز (${toPersianDigits(uHours)} ساعت) مرخصی بدون حقوق ثبت شده که در کاهش ضریب کارکرد مؤثر دوره اعمال گردیده است.`
+    );
+  }
+
+  if (attendance.absenceDays > 0 || (attendance.absenceHours ?? 0) > 0) {
+    const aHours =
+      attendance.absenceHours !== undefined
+        ? attendance.absenceHours
+        : Number((attendance.absenceDays * contractDailyWorkHours).toFixed(2));
+    dynamicExplanations.push(
+      `غیبت غیرمجاز: ${toPersianDigits(attendance.absenceDays)} روز (${toPersianDigits(aHours)} ساعت) غیبت در این دوره ثبت شده است.`
+    );
+  }
+
+  if (deficitBreakdown.employerCausedDeficitHours > 0) {
+    dynamicExplanations.push(
+      `کسری ناشی از کارفرما: ${toPersianDigits(deficitBreakdown.employerCausedDeficitHours)} ساعت اختلاف بین ساعات موظفی تقویمی (${toPersianDigits(deficitBreakdown.monthlyDutyHours)} ساعت) و برنامه شیفت کارفرما (${toPersianDigits(deficitBreakdown.scheduledWorkHours)} ساعت) معاف بوده و از حقوق کارمند کسر نشده است.`
+    );
+  }
+
+  if (workDeficitDeduction > 0) {
+    dynamicExplanations.push(
+      `کسری کار قابل کسر: بابت ${toPersianDigits(deficitBreakdown.deductibleDeficitHours)} ساعت کسری کار تأییدشده منتسب به کارمند، مبلغ ${formatToman(workDeficitDeduction)} تومان در جدول کسورات اعمال گردید.`
+    );
+  }
+
+  if (loanDeduction > 0 || advanceDeduction > 0) {
+    const totalFacilityDed = loanDeduction + advanceDeduction;
+    dynamicExplanations.push(
+      `کسر مساعده و اقساط وام: مجموعاً مبلغ ${formatToman(totalFacilityDed)} تومان (شامل ${formatToman(advanceDeduction)} تومان مساعده و ${formatToman(loanDeduction)} تومان قسط وام) از خالص پرداختی این دوره کسر گردید.`
+    );
+  }
 
   return {
     employee,
@@ -1270,6 +1453,7 @@ export function calculateMonthlyPayroll(params: {
     totalDeductions,
     netPayable,
     netPayableInWords: numberToPersianWords(netPayable, 'تومان'),
+    dynamicExplanations,
     warnings,
     workshopLogoSnapshot: workshop.logoDataUrl ?? null,
     stampAndSignatureSnapshot: workshop.stampAndSignature

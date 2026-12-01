@@ -1,42 +1,91 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Printer,
-  FileCode2,
-  FileDown,
-  ImageDown,
   Lock,
   CheckCircle2,
-  Loader2,
-  AlertTriangle,
   FileText,
   Edit3,
+  Calendar,
+  FileSignature,
+  Building2,
+  Clock,
+  Wallet,
+  Info,
+  RotateCcw,
+  Save,
 } from 'lucide-react';
-import { toPng } from 'html-to-image';
-import { jsPDF } from 'jspdf';
-import { CalculatedPayrollResult } from '../types/payroll';
-import { formatToman, getMonthName, toPersianDigits } from '../utils/numberToPersianWords';
+import {
+  AttendanceRecord,
+  CalculatedPayrollResult,
+  FiscalYearRecord,
+  PayslipStampAlignment,
+  Workshop,
+} from '../types/payroll';
+import {
+  formatToman,
+  getMonthName,
+  PERSIAN_MONTHS,
+  toPersianDigits,
+} from '../utils/numberToPersianWords';
+import {
+  getDefaultEndOfMonthJalaliDate,
+  getShiftRotationLabel,
+  splitPersianFullName,
+} from '../utils/payrollEngine';
 
 interface PayslipA4ViewProps {
   payroll?: CalculatedPayrollResult;
   allPayrolls?: CalculatedPayrollResult[];
+  workshops?: Workshop[];
+  fiscalYears?: FiscalYearRecord[];
+  selectedYear?: number;
+  onSelectYear?: (year: number) => void;
+  selectedMonth?: number;
+  onSelectMonth?: (month: number) => void;
   selectedEmployeeId?: string;
   onSelectEmployee?: (empId: string) => void;
   onFinalizePayslip?: (payroll: CalculatedPayrollResult) => void;
   onEditAttendance?: (employeeId: string, year: number, month: number) => void;
+  onUpdateIssueDate?: (
+    employeeId: string,
+    year: number,
+    month: number,
+    newIssueDate: string
+  ) => void;
+  attendanceRecords?: AttendanceRecord[];
   compactPreview?: boolean;
 }
 
 export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   payroll,
   allPayrolls = [],
+  workshops = [],
+  fiscalYears = [],
+  selectedYear,
+  onSelectYear,
+  selectedMonth,
+  onSelectMonth,
   selectedEmployeeId,
   onSelectEmployee,
   onFinalizePayslip,
   onEditAttendance,
+  onUpdateIssueDate,
+  attendanceRecords = [],
   compactPreview = false,
 }) => {
-  const [exportingType, setExportingType] = useState<'pdf' | 'image' | 'print' | null>(null);
-  const [exportError, setExportError] = useState<string | null>(null);
+  const [workshopFilter, setWorkshopFilter] = useState<string>('all');
+  const [issueDateDraft, setIssueDateDraft] = useState<string>('');
+  const [issueDateSavedNotice, setIssueDateSavedNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (payroll) {
+      setIssueDateDraft(payroll.issueDate);
+    }
+  }, [payroll?.employee.id, payroll?.attendance.year, payroll?.attendance.month, payroll?.issueDate]);
+
+  const filteredPayrolls = useMemo(() => {
+    if (workshopFilter === 'all') return allPayrolls;
+    return allPayrolls.filter((p) => p.employee.workshopId === workshopFilter);
+  }, [allPayrolls, workshopFilter]);
 
   if (!payroll) {
     return (
@@ -48,20 +97,38 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
           هیچ فیش حقوقی برای نمایش وجود ندارد
         </h3>
         <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
-          در حال حاضر کارمندی در سامانه ثبت نشده است. برای مشاهده و دریافت فیش حقوقی، ابتدا در بخش «پرسنل و کارگاه» کارگاه و پرسنل خود را تعریف نمایید.
+          در حال حاضر کارمندی در سامانه ثبت نشده است. برای مشاهده فیش حقوقی، ابتدا در بخش «پرسنل» و «کارگاه‌ها» اطلاعات اولیه را تعریف نمایید.
         </p>
       </div>
     );
   }
 
   const { employee, workshop, attendance, contract } = payroll;
+  const splitName = splitPersianFullName(employee);
+
+  const hasExplicitAttendance =
+    attendanceRecords.length === 0
+      ? true
+      : attendanceRecords.some(
+          (a) =>
+            a.employeeId === employee.id &&
+            a.year === attendance.year &&
+            a.month === attendance.month
+        );
+
+  const activeFiscalYears =
+    fiscalYears.length > 0
+      ? [...fiscalYears]
+          .filter((fy) => fy.isActive || fy.year === (selectedYear ?? attendance.year))
+          .sort((a, b) => a.year - b.year)
+      : [{ year: attendance.year, title: `سال ${toPersianDigits(attendance.year)}`, isActive: true, isDefault: true, createdAt: '' }];
 
   // لوگوی واقعی کارگاه (برای فیش‌های قطعی‌شده از اسنپ‌شات فریز‌شده خوانده می‌شود)
   const resolvedLogoDataUrl = payroll.isFinalized
     ? payroll.workshopLogoSnapshot
     : payroll.workshopLogoSnapshot ?? workshop.logoDataUrl;
 
-  // تنظیمات مهر و امضای کارگاه (برای فیش‌های قطعی‌شده از اسنپ‌شات فریز‌شده خوانده می‌شود)
+  // تنظیمات مهر و امضای کارگاه
   const resolvedStampConfig = payroll.isFinalized
     ? payroll.stampAndSignatureSnapshot
     : payroll.stampAndSignatureSnapshot ?? workshop.stampAndSignature;
@@ -73,12 +140,11 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
         resolvedStampConfig.signatureImageDataUrl)
   );
 
-  const stampAlignmentClass =
-    resolvedStampConfig?.alignment === 'right'
-      ? 'justify-start'
-      : resolvedStampConfig?.alignment === 'center'
-      ? 'justify-center'
-      : 'justify-end';
+  // جایگاه مستقل مهر و امضای کارفرما (پیش‌فرض: راست) و امضای کارگر (پیش‌فرض: چپ)
+  const employerAlignment: PayslipStampAlignment =
+    resolvedStampConfig?.employerAlignment ?? 'right';
+  const workerAlignment: PayslipStampAlignment =
+    resolvedStampConfig?.workerAlignment ?? 'left';
 
   const employmentLabel =
     employee.employmentType === 'official'
@@ -89,350 +155,395 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
       ? 'پیمانی'
       : 'ساعتی';
 
-  /**
-   * تبدیل دقیق عنصر رسمی فیش حقوقی به تصویر باکیفیت (یکپارچه با طراحی HTML فیش)
-   */
-  const renderPayslipPngDataUrl = async (): Promise<{
-    dataUrl: string;
-    width: number;
-    height: number;
-  }> => {
-    const el = document.getElementById('printable-payslip-area');
-    if (!el) {
-      throw new Error('ناحیه فیش حقوقی در صفحه یافت نشد.');
-    }
+  const contractTypeLabel =
+    contract?.contractType === 'hourly' || contract?.payBasis === 'hourly'
+      ? 'ساعتی'
+      : contract?.contractType === 'part_time'
+      ? 'پاره‌وقت'
+      : contract?.contractType === 'daily'
+      ? 'روزمزد'
+      : 'تمام‌وقت';
 
-    const baseOptions = {
-      cacheBust: true,
-      pixelRatio: 2,
-      backgroundColor: '#ffffff',
-      filter: (node: HTMLElement) =>
-        !(node instanceof HTMLElement && node.classList?.contains('no-print')),
-    };
+  const contractMethodLabel =
+    contract?.method === 'custom_employer' ? 'اختصاصی کارفرما' : 'مطابق قانون کار';
 
-    let dataUrl: string;
-    try {
-      dataUrl = await toPng(el, baseOptions);
-    } catch {
-      // Fallback ایمن در صورت محدودیت CORS فونت‌های بیرونی
-      dataUrl = await toPng(el, { ...baseOptions, skipFonts: true });
-    }
+  const statutoryDeductionsTotal = payroll.workerInsurance + payroll.incomeTax;
+  const otherDeductionsTotal =
+    payroll.undertimeAndAbsenceDeduction + (attendance.otherDeductions || 0);
+  const facilityAndAdvanceDeductionsTotal = payroll.loanDeduction + payroll.advanceDeduction;
 
-    const rect = el.getBoundingClientRect();
-    return {
-      dataUrl,
-      width: Math.max(1, rect.width),
-      height: Math.max(1, rect.height),
-    };
+  // ردیف‌های جدول مستقل مساعده‌ها و وام‌ها
+  const facilityRows = [
+    ...(payroll.facilityDeductions || []).map((fd) => ({
+      id: fd.loanId,
+      typeLabel: fd.facilityType === 'advance' ? 'مساعده' : 'قسط وام',
+      title: fd.loanTitle,
+      scheduledAmount: fd.scheduledAmount ?? fd.amount,
+      deductedAmount: fd.amount,
+      remainingBalance: fd.remainingBalanceAfterDeduction ?? 0,
+    })),
+    ...(attendance.advancePayment > 0
+      ? [
+          {
+            id: 'manual-advance',
+            typeLabel: 'مساعده موردی',
+            title: 'مساعده ثبت‌شده در فرم کارکرد دوره',
+            scheduledAmount: attendance.advancePayment,
+            deductedAmount: attendance.advancePayment,
+            remainingBalance: 0,
+          },
+        ]
+      : []),
+  ];
+
+  const handleSaveCustomIssueDate = () => {
+    if (!onUpdateIssueDate) return;
+    const trimmed =
+      issueDateDraft.trim() ||
+      getDefaultEndOfMonthJalaliDate(attendance.year, attendance.month);
+    onUpdateIssueDate(employee.id, attendance.year, attendance.month, trimmed);
+    setIssueDateSavedNotice(`تاریخ صدور فیش (${toPersianDigits(trimmed)}) ذخیره شد.`);
+    setTimeout(() => setIssueDateSavedNotice(null), 4000);
   };
 
-  /**
-   * چاپ مستقیم واقعی و دقیق فیش حقوقی از طریق iframe مجزا بدون صفحه سفید و بدون المان‌های اضافی
-   */
-  const handleDirectPrint = () => {
-    const el = document.getElementById('printable-payslip-area');
-    if (!el) return;
-
-    setExportError(null);
-    setExportingType('print');
-
-    try {
-      const styleTags = Array.from(
-        document.querySelectorAll('style, link[rel="stylesheet"]')
-      )
-        .map((node) => node.outerHTML)
-        .join('\n');
-
-      const iframe = document.createElement('iframe');
-      iframe.style.position = 'fixed';
-      iframe.style.right = '0';
-      iframe.style.bottom = '0';
-      iframe.style.width = '0';
-      iframe.style.height = '0';
-      iframe.style.border = '0';
-      iframe.style.opacity = '0';
-      document.body.appendChild(iframe);
-
-      const doc = iframe.contentDocument || iframe.contentWindow?.document;
-      if (!doc || !iframe.contentWindow) {
-        document.body.removeChild(iframe);
-        setExportingType(null);
-        window.print();
-        return;
-      }
-
-      doc.open();
-      doc.write(`<!doctype html>
-<html lang="fa" dir="rtl">
-<head>
-  <meta charset="UTF-8" />
-  <title>فیش حقوقی ${employee.fullName} - ${getMonthName(attendance.month)} ${toPersianDigits(attendance.year)}</title>
-  ${styleTags}
-  <style>
-    @page { size: A4 landscape; margin: 8mm; }
-    html, body {
-      margin: 0 !important;
-      padding: 0 !important;
-      background: #ffffff !important;
-      direction: rtl;
-      -webkit-print-color-adjust: exact !important;
-      print-color-adjust: exact !important;
-    }
-    .print-sheet {
-      width: 100%;
-      max-width: 1080px;
-      margin: 0 auto;
-    }
-    #printable-payslip-area {
-      position: static !important;
-      visibility: visible !important;
-      width: 100% !important;
-      box-shadow: none !important;
-      border: 1px solid #cbd5e1 !important;
-      border-radius: 12px !important;
-    }
-    .no-print { display: none !important; }
-  </style>
-</head>
-<body>
-  <div class="print-sheet">${el.outerHTML}</div>
-</body>
-</html>`);
-      doc.close();
-
-      let cleaned = false;
-      const cleanup = () => {
-        if (cleaned) return;
-        cleaned = true;
-        setExportingType(null);
-        setTimeout(() => {
-          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-        }, 500);
-      };
-
-      iframe.contentWindow.onafterprint = cleanup;
-
-      const triggerPrint = () => {
-        try {
-          iframe.contentWindow?.focus();
-          iframe.contentWindow?.print();
-        } finally {
-          setTimeout(cleanup, 1200);
-        }
-      };
-
-      const imgs = Array.from(doc.querySelectorAll('img'));
-      if (imgs.length > 0) {
-        Promise.all(
-          imgs.map(
-            (img) =>
-              img.complete
-                ? Promise.resolve()
-                : new Promise<void>((res) => {
-                    img.onload = () => res();
-                    img.onerror = () => res();
-                  })
-          )
-        ).then(() => setTimeout(triggerPrint, 250));
-      } else {
-        setTimeout(triggerPrint, 300);
-      }
-    } catch {
-      setExportingType(null);
-      window.print();
+  const handleResetIssueDateToMonthEnd = () => {
+    const defaultEnd = getDefaultEndOfMonthJalaliDate(attendance.year, attendance.month);
+    setIssueDateDraft(defaultEnd);
+    if (onUpdateIssueDate) {
+      onUpdateIssueDate(employee.id, attendance.year, attendance.month, defaultEnd);
+      setIssueDateSavedNotice(
+        `تاریخ صدور فیش به روز پایانی ماه (${toPersianDigits(defaultEnd)}) بازنشانی شد.`
+      );
+      setTimeout(() => setIssueDateSavedNotice(null), 4000);
     }
   };
 
-  /**
-   * دریافت PDF واقعی و خوانا دقیقاً مطابق طراحی HTML فیش
-   */
-  const handleDownloadPdf = async () => {
-    setExportError(null);
-    setExportingType('pdf');
-    try {
-      const { dataUrl, width, height } = await renderPayslipPngDataUrl();
-      const isLandscape = width >= height;
-      const pdf = new jsPDF({
-        orientation: isLandscape ? 'landscape' : 'portrait',
-        unit: 'mm',
-        format: 'a4',
-      });
+  const renderEmployerSignatureBlock = () => (
+    <div className="inline-flex flex-col items-center justify-end gap-1.5 min-h-[76px] p-2">
+      {hasStampVisual && resolvedStampConfig && (
+        <div className="flex items-center justify-center gap-3 mb-1">
+          {resolvedStampConfig.combinedImageDataUrl ? (
+            <img
+              src={resolvedStampConfig.combinedImageDataUrl}
+              alt="مهر و امضای کارفرما"
+              className="max-h-20 max-w-[180px] w-auto h-auto object-contain"
+            />
+          ) : (
+            <>
+              {resolvedStampConfig.stampImageDataUrl && (
+                <img
+                  src={resolvedStampConfig.stampImageDataUrl}
+                  alt="مهر کارگاه"
+                  className="max-h-16 max-w-[100px] w-auto h-auto object-contain"
+                />
+              )}
+              {resolvedStampConfig.signatureImageDataUrl && (
+                <img
+                  src={resolvedStampConfig.signatureImageDataUrl}
+                  alt="امضای کارفرما"
+                  className="max-h-16 max-w-[110px] w-auto h-auto object-contain"
+                />
+              )}
+            </>
+          )}
+        </div>
+      )}
+      <div className="text-xs font-extrabold text-slate-900">
+        مهر و امضای کارفرما ({workshop.name})
+      </div>
+      <div className="text-[10px] text-slate-500">تأیید واحد مالی و منابع انسانی</div>
+    </div>
+  );
 
-      const pageW = pdf.internal.pageSize.getWidth();
-      const pageH = pdf.internal.pageSize.getHeight();
-      const margin = 8;
-      const availW = pageW - margin * 2;
-      const availH = pageH - margin * 2;
-      const ratio = Math.min(availW / width, availH / height);
-      const drawW = width * ratio;
-      const drawH = height * ratio;
-      const offsetX = (pageW - drawW) / 2;
-      const offsetY = margin;
-
-      pdf.addImage(dataUrl, 'PNG', offsetX, offsetY, drawW, drawH, undefined, 'FAST');
-      pdf.save(`Payslip-${employee.personnelCode}-${attendance.year}-${attendance.month}.pdf`);
-    } catch {
-      setExportError('خطا در تولید فایل PDF. لطفاً مجدداً تلاش کنید یا از چاپ مستقیم استفاده نمایید.');
-    } finally {
-      setExportingType(null);
-    }
-  };
-
-  /**
-   * دریافت تصویر PNG باکیفیت دقیقاً مطابق طراحی HTML فیش
-   */
-  const handleDownloadImage = async () => {
-    setExportError(null);
-    setExportingType('image');
-    try {
-      const { dataUrl } = await renderPayslipPngDataUrl();
-      const a = document.createElement('a');
-      a.href = dataUrl;
-      a.download = `Payslip-${employee.personnelCode}-${attendance.year}-${attendance.month}.png`;
-      a.click();
-    } catch {
-      setExportError('خطا در تولید تصویر فیش حقوقی. لطفاً مجدداً تلاش کنید.');
-    } finally {
-      setExportingType(null);
-    }
-  };
-
-  /**
-   * دریافت نسخه HTML مستقل و قابل چاپ فیش
-   */
-  const handleDownloadStandalonePayslipHtml = () => {
-    const el = document.getElementById('printable-payslip-area');
-    if (!el) return;
-
-    const htmlContent = `<!doctype html>
-<html lang="fa" dir="rtl">
-<head>
-  <meta charset="UTF-8" />
-  <title>فیش حقوقی ${employee.fullName} - ${getMonthName(attendance.month)} ${toPersianDigits(attendance.year)}</title>
-  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <script src="https://cdn.tailwindcss.com"></script>
-  <style>
-    @page { size: A4 landscape; margin: 8mm; }
-    body { font-family: 'Vazirmatn', Tahoma, sans-serif; direction: rtl; background: #f1f5f9; padding: 24px; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    @media print { body { background: white; padding: 0; } .no-print { display: none !important; } }
-  </style>
-</head>
-<body>
-  <div class="max-w-5xl mx-auto mb-4 flex justify-between items-center no-print">
-    <h1 class="font-bold text-slate-800">فیش حقوقی ${employee.fullName}</h1>
-    <button onclick="window.print()" class="px-4 py-2 bg-blue-900 text-white rounded-lg font-medium cursor-pointer">چاپ مستقیم فیش</button>
-  </div>
-  <div class="max-w-5xl mx-auto">${el.outerHTML}</div>
-</body>
-</html>`;
-
-    const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Payslip-${employee.personnelCode}-${attendance.year}-${attendance.month}.html`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const showCoefficientStrip =
-    payroll.partTimeCoefficient < 1 ||
-    payroll.monthlyWorkCoefficient < 1 ||
-    attendance.shiftWorkPercent > 0 ||
-    Boolean(contract);
+  const renderWorkerSignatureBlock = () => (
+    <div className="inline-flex flex-col items-center justify-end gap-1.5 min-h-[76px] p-2">
+      <div className="h-10" aria-hidden="true" />
+      <div className="text-xs font-extrabold text-slate-900">
+        امضا و تأیید کارگر ({employee.fullName})
+      </div>
+      <div className="text-[10px] text-slate-500">گواهی رؤیت و دریافت فیش حقوقی</div>
+    </div>
+  );
 
   return (
-    <div className="w-full">
+    <div className="w-full space-y-5">
       {!compactPreview && (
-        <div className="mb-4 space-y-3 no-print">
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <span className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                انتخاب پرسنل:
-              </span>
-              {allPayrolls.length > 0 && onSelectEmployee && (
+        <div className="space-y-4 no-print">
+          {/* بخش ۹ پرامپت: فیلترهای مرتبط (۱. کارگاه ۲. سال ۳. ماه) و جدول فهرست پرسنل در بالای صفحه فیش حقوقی */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+                  <FileText className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                    فیش حقوقی — انتخاب دوره و فهرست پرسنل
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    کارگاه، سال و ماه را انتخاب کنید و سپس روی نام هر کارمند کلیک کنید تا فیش حقوقی کامل همان دوره در پایین نمایش داده شود.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* ۳ فیلتر مرتبط: ۱. کارگاه ۲. سال ۳. ماه */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  ۱. کارگاه
+                </label>
                 <select
-                  value={selectedEmployeeId || employee.id}
-                  onChange={(e) => onSelectEmployee(e.target.value)}
-                  className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-blue-600 max-w-full"
+                  value={workshopFilter}
+                  onChange={(e) => {
+                    const nextWs = e.target.value;
+                    setWorkshopFilter(nextWs);
+                    if (nextWs !== 'all' && onSelectEmployee) {
+                      const firstInWs = allPayrolls.find(
+                        (p) => p.employee.workshopId === nextWs
+                      );
+                      if (firstInWs) onSelectEmployee(firstInWs.employee.id);
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
                 >
-                  {allPayrolls.map((p) => (
-                    <option key={p.employee.id} value={p.employee.id}>
-                      {p.employee.fullName} (کد: {toPersianDigits(p.employee.personnelCode)} - {p.employee.jobTitle})
-                      {p.isFinalized ? ' [نهایی]' : p.attendance.status === 'draft' ? ' [موقت]' : ''}
+                  <option value="all">همه کارگاه‌ها ({toPersianDigits(workshops.length || 1)})</option>
+                  {workshops.map((ws) => (
+                    <option key={ws.id} value={ws.id}>
+                      {ws.name} {!ws.isActive ? '(غیرفعال)' : ''}
                     </option>
                   ))}
                 </select>
-              )}
-              {payroll.isFinalized && (
-                <span className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold whitespace-nowrap">
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  ۲. سال مالی
+                </label>
+                <select
+                  value={selectedYear ?? attendance.year}
+                  onChange={(e) => onSelectYear?.(Number(e.target.value))}
+                  disabled={!onSelectYear}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                >
+                  {activeFiscalYears.map((fy) => (
+                    <option key={fy.year} value={fy.year}>
+                      سال {toPersianDigits(fy.year)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  ۳. ماه محاسبه
+                </label>
+                <select
+                  value={selectedMonth ?? attendance.month}
+                  onChange={(e) => onSelectMonth?.(Number(e.target.value))}
+                  disabled={!onSelectMonth}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                >
+                  {PERSIAN_MONTHS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({toPersianDigits(m.days)} روز)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* جدول فهرست پرسنل جهت انتخاب و مشاهده فیش حقوقی */}
+            {filteredPayrolls.length > 0 && (
+              <div className="pt-2">
+                <div className="hidden md:block overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                  <table className="w-full text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
+                        <th className="py-2.5 px-3 text-right">نام و نام خانوادگی</th>
+                        <th className="py-2.5 px-3 text-right">کارگاه</th>
+                        <th className="py-2.5 px-3 text-right">سمت شغلی</th>
+                        <th className="py-2.5 px-3 text-center">وضعیت فیش در این دوره</th>
+                        <th className="py-2.5 px-3 text-center">خالص پرداختی (تومان)</th>
+                        <th className="py-2.5 px-3 text-center">نمایش فیش</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                      {filteredPayrolls.map((p) => {
+                        const isSelected =
+                          (selectedEmployeeId || employee.id) === p.employee.id;
+                        const hasSavedAtt =
+                          attendanceRecords.length === 0
+                            ? true
+                            : attendanceRecords.some(
+                                (a) =>
+                                  a.employeeId === p.employee.id &&
+                                  a.year === p.attendance.year &&
+                                  a.month === p.attendance.month
+                              );
+                        return (
+                          <tr
+                            key={p.employee.id}
+                            onClick={() => onSelectEmployee?.(p.employee.id)}
+                            className={`cursor-pointer transition-colors ${
+                              isSelected
+                                ? 'bg-blue-50/90 dark:bg-blue-950/40 font-bold'
+                                : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                            }`}
+                          >
+                            <td className="py-2.5 px-3">
+                              <div className="font-bold text-slate-900 dark:text-white">
+                                {p.employee.fullName}
+                              </div>
+                              <div className="text-[11px] text-slate-500 tabular-nums">
+                                کد پرسنلی: {toPersianDigits(p.employee.personnelCode)}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">
+                              {p.workshop.name}
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">
+                              {p.employee.jobTitle}
+                            </td>
+                            <td className="py-2.5 px-3 text-center">
+                              {p.isFinalized ? (
+                                <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 text-[11px] font-bold">
+                                  ثبت نهایی
+                                </span>
+                              ) : hasSavedAtt ? (
+                                <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 text-[11px] font-bold">
+                                  ثبت موقت
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-400 text-[11px] font-bold">
+                                  فاقد کارکرد ثبت‌شده
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-center tabular-nums font-extrabold text-[#163B6D] dark:text-sky-300">
+                              {formatToman(p.netPayable)}
+                            </td>
+                            <td className="py-2.5 px-3 text-center">
+                              <span
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                                  isSelected
+                                    ? 'bg-[#163B6D] text-white'
+                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                                }`}
+                              >
+                                {isSelected ? 'در حال نمایش' : 'مشاهده فیش'}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* کارت‌های موبایل فهرست پرسنل در صفحه فیش حقوقی */}
+                <div className="md:hidden grid grid-cols-1 gap-2">
+                  {filteredPayrolls.map((p) => {
+                    const isSelected = (selectedEmployeeId || employee.id) === p.employee.id;
+                    return (
+                      <button
+                        key={p.employee.id}
+                        type="button"
+                        onClick={() => onSelectEmployee?.(p.employee.id)}
+                        className={`p-3 rounded-xl border text-right flex items-center justify-between gap-2 cursor-pointer ${
+                          isSelected
+                            ? 'border-[#163B6D] bg-blue-50/70 dark:bg-blue-950/40'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40'
+                        }`}
+                      >
+                        <div>
+                          <div className="text-xs font-extrabold text-slate-900 dark:text-white">
+                            {p.employee.fullName}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {p.workshop.name} · خالص: {formatToman(p.netPayable)} تومان
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2 py-1 rounded-lg text-[10px] font-bold ${
+                            p.isFinalized
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {p.isFinalized ? 'نهایی' : 'موقت'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* نوار ابزار فیش انتخاب‌شده: بدون دکمه‌های چاپ مستقیم، PDF، تصویر و HTML؛ صرفاً ویرایش، ثبت نهایی و ویرایش تاریخ صدور فیش */}
+          <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="text-xs font-extrabold text-slate-800 dark:text-slate-200">
+                فیش انتخاب‌شده: {employee.fullName} ({getMonthName(attendance.month)}{' '}
+                {toPersianDigits(attendance.year)})
+              </span>
+              {payroll.isFinalized ? (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                   <span>فیش نهایی</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 text-[11px] font-bold">
+                  <span>{hasExplicitAttendance ? 'ثبت موقت' : 'پیش‌نویس پایه'}</span>
                 </span>
               )}
             </div>
 
-            {/* ردیف یکدست، هم‌ارتفاع و ریسپانسیو دکمه‌های عملیاتی فیش حقوقی */}
-            <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2">
-              <button
-                type="button"
-                onClick={handleDirectPrint}
-                disabled={exportingType !== null}
-                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-[#163B6D] hover:bg-[#102C54] disabled:opacity-60 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
-              >
-                {exportingType === 'print' ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Printer className="w-3.5 h-3.5" />
-                )}
-                <span>چاپ مستقیم</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleDownloadPdf}
-                disabled={exportingType !== null}
-                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
-              >
-                {exportingType === 'pdf' ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <FileDown className="w-3.5 h-3.5" />
-                )}
-                <span>دریافت PDF</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleDownloadImage}
-                disabled={exportingType !== null}
-                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap"
-              >
-                {exportingType === 'image' ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <ImageDown className="w-3.5 h-3.5" />
-                )}
-                <span>دریافت تصویر</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleDownloadStandalonePayslipHtml}
-                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <FileCode2 className="w-3.5 h-3.5 text-blue-600" />
-                <span>دریافت HTML</span>
-              </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {/* کنترل ویرایش تاریخ صدور فیش */}
+              {onUpdateIssueDate && (
+                <div className="flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
+                  <Calendar className="w-3.5 h-3.5 text-[#163B6D] dark:text-sky-400 shrink-0" />
+                  <span className="font-bold text-slate-600 dark:text-slate-300 text-[11px]">
+                    تاریخ صدور فیش:
+                  </span>
+                  <input
+                    type="text"
+                    value={issueDateDraft}
+                    onChange={(e) => setIssueDateDraft(e.target.value)}
+                    placeholder={getDefaultEndOfMonthJalaliDate(attendance.year, attendance.month)}
+                    dir="ltr"
+                    className="w-24 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-center text-xs font-bold tabular-nums"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveCustomIssueDate}
+                    title="ذخیره تاریخ صدور فیش"
+                    className="px-2 py-1 rounded-lg bg-[#163B6D] hover:bg-[#102C54] text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Save className="w-3 h-3" />
+                    <span>ذخیره تاریخ</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleResetIssueDateToMonthEnd}
+                    title="بازگردانی به آخرین روز ماه"
+                    className="p-1 rounded-lg text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
 
               {onEditAttendance && (
                 <button
                   type="button"
                   onClick={() => onEditAttendance(employee.id, attendance.year, attendance.month)}
-                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-950/70 text-amber-900 dark:text-amber-200 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-xl border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-amber-900 dark:text-amber-200 text-xs font-bold transition-colors cursor-pointer"
                 >
                   <Edit3 className="w-3.5 h-3.5" />
-                  <span>ویرایش</span>
+                  <span>ویرایش کارکرد و فیش</span>
                 </button>
               )}
 
@@ -440,7 +551,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onFinalizePayslip(payroll)}
-                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap col-span-2 sm:col-span-1"
+                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
                 >
                   <Lock className="w-3.5 h-3.5" />
                   <span>ثبت نهایی فیش</span>
@@ -449,198 +560,230 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
             </div>
           </div>
 
-          {exportError && (
-            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs font-bold flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>{exportError}</span>
+          {issueDateSavedNotice && (
+            <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs font-bold flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{issueDateSavedNotice}</span>
+            </div>
+          )}
+
+          {!hasExplicitAttendance && !payroll.isFinalized && (
+            <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-bold flex items-center justify-between gap-3">
+              <span>
+                برای «{employee.fullName}» در دوره {getMonthName(attendance.month)}{' '}
+                {toPersianDigits(attendance.year)} هنوز کارکرد ثبت‌شده‌ای وجود ندارد؛ فیش زیر بر اساس پیش‌نویس استاندارد قرارداد محاسبه شده است.
+              </span>
+              {onEditAttendance && (
+                <button
+                  type="button"
+                  onClick={() => onEditAttendance(employee.id, attendance.year, attendance.month)}
+                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold shrink-0 cursor-pointer"
+                >
+                  ثبت کارکرد این دوره
+                </button>
+              )}
             </div>
           )}
         </div>
       )}
 
-      {/* قالب رسمی فیش حقوقی - منطبق با طراحی تأییدشده HTML */}
+      {/* سند رسمی فیش حقوقی با ۹ بخش کامل استاندارد (بخش ۱۰ پرامپت) */}
       <div
         id="printable-payslip-area"
-        className="bg-white text-slate-900 rounded-2xl border border-slate-300 shadow-sm overflow-hidden relative"
+        className="bg-white text-slate-900 rounded-2xl border-2 border-slate-300 shadow-sm overflow-hidden relative"
         dir="rtl"
       >
-        <div className={`${compactPreview ? 'p-5' : 'p-7'}`}>
-          {/* ردیف سربرگ: QR Code و شماره فیش در راست، عنوان شرکت در وسط، لوگوی چرخ‌دنده و برگ در چپ */}
-          <div className="grid grid-cols-12 items-center pb-4 border-b border-slate-300 gap-4">
-            <div className="col-span-12 sm:col-span-4 flex items-center gap-3">
-              <div className="w-16 h-16 p-1 border border-slate-300 rounded bg-white shrink-0 flex items-center justify-center">
-                <svg viewBox="0 0 100 100" className="w-full h-full fill-slate-900">
-                  <path d="M5,5 h30 v30 h-30 z M12,12 v16 h16 v-16 z M16,16 h8 v8 h-8 z" />
-                  <path d="M65,5 h30 v30 h-30 z M72,12 v16 h16 v-16 z M76,16 h8 v8 h-8 z" />
-                  <path d="M5,65 h30 v30 h-30 z M12,72 v16 h16 v-16 z M16,76 h8 v8 h-8 z" />
-                  <rect x="42" y="8" width="8" height="8" />
-                  <rect x="52" y="16" width="6" height="12" />
-                  <rect x="40" y="28" width="10" height="6" />
-                  <rect x="8" y="42" width="12" height="6" />
-                  <rect x="26" y="44" width="10" height="10" />
-                  <rect x="44" y="44" width="14" height="14" />
-                  <rect x="64" y="42" width="10" height="8" />
-                  <rect x="80" y="46" width="14" height="8" />
-                  <rect x="42" y="66" width="8" height="16" />
-                  <rect x="56" y="64" width="14" height="8" />
-                  <rect x="76" y="66" width="16" height="10" />
-                  <rect x="54" y="80" width="12" height="14" />
-                  <rect x="74" y="82" width="20" height="12" />
-                </svg>
+        <div className={`${compactPreview ? 'p-4 sm:p-5' : 'p-5 sm:p-7'} space-y-4`}>
+          {/* بخش ۱: سربرگ فیش (راست: شماره فیش، تاریخ صدور و وضعیت فیش | وسط: نام و عنوان کارگاه | چپ: لوگوی کارگاه) */}
+          <div className="grid grid-cols-12 items-center pb-4 border-b-2 border-slate-300 gap-4">
+            {/* سمت راست: شماره فیش، تاریخ صدور فیش و وضعیت فیش */}
+            <div className="col-span-12 sm:col-span-4 text-xs space-y-1.5 text-slate-800">
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-slate-500">شماره فیش:</span>
+                <span className="font-extrabold tabular-nums text-slate-900">
+                  {toPersianDigits(payroll.payslipNumber)}
+                </span>
               </div>
-              <div className="text-xs space-y-1.5 text-slate-800">
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-slate-600">شماره فیش:</span>
-                  <span className="font-bold tabular-nums tracking-tight">
-                    {toPersianDigits(payroll.payslipNumber)}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-slate-600">تاریخ صدور:</span>
-                  <span className="font-bold tabular-nums">
-                    {toPersianDigits(payroll.issueDate)}
-                  </span>
-                </div>
-                {payroll.isFinalized && (
-                  <div className="text-[10px] font-bold text-emerald-700">
-                    وضعیت: قطعی و بایگانی‌شده
-                  </div>
-                )}
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-slate-500">تاریخ صدور فیش:</span>
+                <span className="font-extrabold tabular-nums text-[#102C54]">
+                  {toPersianDigits(payroll.issueDate)}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-slate-500">وضعیت فیش:</span>
+                <span
+                  className={`px-2 py-0.5 rounded text-[11px] font-extrabold ${
+                    payroll.isFinalized
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-amber-100 text-amber-800'
+                  }`}
+                >
+                  {payroll.isFinalized
+                    ? 'قطعی و نهایی‌شده'
+                    : hasExplicitAttendance
+                    ? 'ثبت موقت (قابل ویرایش)'
+                    : 'پیش‌نویس محاسباتی'}
+                </span>
               </div>
             </div>
 
-            <div className="col-span-12 sm:col-span-5 text-center space-y-1">
-              <h2 className="text-xl sm:text-2xl font-extrabold text-[#102C54] tracking-tight">
+            {/* وسط: نام و عنوان کارگاه */}
+            <div className="col-span-12 sm:col-span-4 text-center space-y-1">
+              <div className="text-[11px] font-bold text-[#163B6D]">
+                صورت‌حساب و فیش حقوق و دستمزد ماهانه
+              </div>
+              <h2 className="text-lg sm:text-xl font-extrabold text-[#102C54] tracking-tight">
                 {workshop.name}
               </h2>
-              <p className="text-xs sm:text-sm font-medium text-slate-600">
-                {workshop.departmentSubtitle || 'مدیریت منابع انسانی و رفاه کارکنان'}
+              <p className="text-xs font-medium text-slate-600">
+                {workshop.departmentSubtitle || 'مدیریت منابع انسانی و امور کارکنان'}
+              </p>
+              <p className="text-[11px] text-slate-500 tabular-nums">
+                کد کارگاهی بیمه: {toPersianDigits(workshop.socialSecurityCode)}
               </p>
             </div>
 
-            {/* بخش لوگوی واقعی کارگاه (در صورت نبود لوگو، بدون آیکون نامرتبط تمیز و خالی می‌ماند) */}
-            <div className="col-span-12 sm:col-span-3 flex justify-center sm:justify-end">
+            {/* سمت چپ: لوگوی کارگاه */}
+            <div className="col-span-12 sm:col-span-4 flex justify-center sm:justify-end">
               {resolvedLogoDataUrl ? (
-                <div className="h-16 max-w-[140px] flex items-center justify-center">
+                <div className="h-16 max-w-[150px] flex items-center justify-center p-1 border border-slate-200 rounded-xl bg-white">
                   <img
                     src={resolvedLogoDataUrl}
                     alt={`لوگوی ${workshop.name}`}
-                    className="max-h-16 max-w-[140px] w-auto h-auto object-contain"
+                    className="max-h-14 max-w-[140px] w-auto h-auto object-contain"
                   />
                 </div>
               ) : (
-                <div className="h-16 w-16" aria-hidden="true" />
-              )}
-            </div>
-          </div>
-
-          {/* مشخصات کارمند در ۳ ستون */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 py-3.5 px-2 text-xs sm:text-[13px] border-b border-slate-200 bg-slate-50/60">
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between sm:justify-start sm:gap-3">
-                <span className="text-slate-600 font-medium">نام و نام خانوادگی:</span>
-                <span className="font-bold text-slate-900">{employee.fullName}</span>
-              </div>
-              <div className="flex items-center justify-between sm:justify-start sm:gap-3">
-                <span className="text-slate-600 font-medium">کد ملی:</span>
-                <span className="font-bold tabular-nums text-slate-900">
-                  {toPersianDigits(employee.nationalCode)}
-                </span>
-              </div>
-              <div className="flex items-center justify-between sm:justify-start sm:gap-3">
-                <span className="text-slate-600 font-medium">شماره پرسنلی:</span>
-                <span className="font-bold tabular-nums text-slate-900">
-                  {toPersianDigits(employee.personnelCode.replace(/^0+/, '') || employee.personnelCode)}
-                </span>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between sm:justify-start sm:gap-3">
-                <span className="text-slate-600 font-medium">سمت شغلی:</span>
-                <span className="font-bold text-slate-900">{employee.jobTitle}</span>
-              </div>
-              <div className="flex items-center justify-between sm:justify-start sm:gap-3">
-                <span className="text-slate-600 font-medium">واحد سازمانی:</span>
-                <span className="font-bold text-slate-900">{employee.department}</span>
-              </div>
-              <div className="flex items-center justify-between sm:justify-start sm:gap-3">
-                <span className="text-slate-600 font-medium">شماره بیمه:</span>
-                <span className="font-bold tabular-nums text-slate-900">
-                  {toPersianDigits(employee.insuranceNumber || '—')}
-                </span>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between sm:justify-start sm:gap-3">
-                <span className="text-slate-600 font-medium">ماه و سال:</span>
-                <span className="font-bold text-slate-900">
-                  {getMonthName(attendance.month)} {toPersianDigits(attendance.year)}
-                </span>
-              </div>
-              <div className="flex items-center justify-between sm:justify-start sm:gap-3">
-                <span className="text-slate-600 font-medium">نوع استخدام:</span>
-                <span className="font-bold text-slate-900">{employmentLabel}</span>
-              </div>
-              <div className="flex items-center justify-between sm:justify-start sm:gap-3">
-                <span className="text-slate-600 font-medium">تاریخ استخدام:</span>
-                <span className="font-bold tabular-nums text-slate-900">
-                  {toPersianDigits(employee.hireDate)}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* نوار شفافیت قرارداد و سه ضریب مستقل محاسباتی */}
-          {showCoefficientStrip && (
-            <div className="mt-3 px-3 py-2 rounded-lg bg-[#EFF5FC] border border-[#C6DAF2] flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[11px] text-slate-800">
-              {contract && (
-                <div>
-                  <span className="text-slate-600">قرارداد: </span>
-                  <strong className="text-[#102C54]">{contract.title}</strong>
-                  <span className="text-slate-500 mr-1 font-mono">({contract.code})</span>
+                <div className="h-16 px-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center gap-2 text-slate-500 text-[11px] font-bold">
+                  <Building2 className="w-4 h-4 text-[#163B6D]" />
+                  <span>{workshop.name}</span>
                 </div>
               )}
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums">
-                <span>
-                  ساعت هفتگی: <strong>{toPersianDigits(payroll.weeklyWorkHours)}</strong>
-                </span>
-                <span>
-                  ضریب پاره‌وقت:{' '}
-                  <strong className="text-[#163B6D]">
-                    {toPersianDigits((payroll.partTimeCoefficient * 100).toFixed(2))}٪
-                  </strong>
-                </span>
-                <span>
-                  ضریب ماهانه ({toPersianDigits(payroll.effectivePaidDays)}/{toPersianDigits(attendance.standardMonthDays)}):{' '}
-                  <strong className="text-emerald-700">
-                    {toPersianDigits((payroll.monthlyWorkCoefficient * 100).toFixed(2))}٪
-                  </strong>
-                </span>
-                <span>
-                  ضریب نهایی:{' '}
-                  <strong className="text-slate-900">
-                    {toPersianDigits((payroll.finalCoefficient * 100).toFixed(2))}٪
-                  </strong>
-                </span>
+            </div>
+          </div>
+
+          {/* بخش ۲: مشخصات پرسنل (نام، نام خانوادگی، سمت شغلی، کد ملی، واحد سازمانی، شماره پرسنلی، تاریخ استخدام، نوع استخدام، ماه و سال مربوط به فیش) */}
+          <div className="rounded-xl border border-slate-300 bg-slate-50/80 p-3.5">
+            <div className="text-xs font-extrabold text-[#102C54] mb-2.5 pb-1.5 border-b border-slate-200">
+              مشخصات فردی و سازمانی پرسنل
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-xs">
+              <div>
+                <span className="text-slate-500 block text-[11px]">نام:</span>
+                <strong className="font-extrabold text-slate-900">{splitName.firstName}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500 block text-[11px]">نام خانوادگی:</span>
+                <strong className="font-extrabold text-slate-900">{splitName.lastName}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500 block text-[11px]">سمت شغلی:</span>
+                <strong className="font-bold text-slate-900">{employee.jobTitle}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500 block text-[11px]">کد ملی:</span>
+                <strong className="font-bold tabular-nums text-slate-900">
+                  {toPersianDigits(employee.nationalCode)}
+                </strong>
+              </div>
+              <div>
+                <span className="text-slate-500 block text-[11px]">واحد سازمانی:</span>
+                <strong className="font-bold text-slate-900">{employee.department}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500 block text-[11px]">شماره پرسنلی:</span>
+                <strong className="font-bold tabular-nums text-slate-900">
+                  {toPersianDigits(employee.personnelCode)}
+                </strong>
+              </div>
+              <div>
+                <span className="text-slate-500 block text-[11px]">تاریخ استخدام:</span>
+                <strong className="font-bold tabular-nums text-slate-900">
+                  {toPersianDigits(employee.hireDate)}
+                </strong>
+              </div>
+              <div>
+                <span className="text-slate-500 block text-[11px]">نوع استخدام:</span>
+                <strong className="font-bold text-slate-900">{employmentLabel}</strong>
+              </div>
+              <div className="col-span-2 sm:col-span-1 lg:col-span-2">
+                <span className="text-slate-500 block text-[11px]">ماه و سال مربوط به فیش:</span>
+                <strong className="font-extrabold text-[#163B6D]">
+                  {getMonthName(attendance.month)} {toPersianDigits(attendance.year)}
+                </strong>
               </div>
             </div>
-          )}
+          </div>
 
-          {/* سه جدول اصلی کنار هم */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 mt-4 items-start">
-            {/* جدول ۱: حقوق و مزایا */}
-            <div className="lg:col-span-5 border border-slate-300 rounded-lg overflow-hidden">
+          {/* بخش ۳: کادر اطلاعات قرارداد دوره محاسبه */}
+          <div className="rounded-xl border border-[#C6DAF2] bg-[#EFF5FC] p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 pb-1.5 border-b border-[#C6DAF2]">
+              <div className="text-xs font-extrabold text-[#102C54] flex items-center gap-1.5">
+                <FileSignature className="w-4 h-4 text-[#163B6D]" />
+                <span>اطلاعات قرارداد معتبر در دوره محاسبه</span>
+              </div>
+              <span className="text-[11px] font-bold text-[#163B6D] tabular-nums">
+                نرخ ساعت عادی مبنا: {formatToman(payroll.normalHourlyRate)} تومان
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 text-xs">
+              <div className="col-span-2 sm:col-span-2 lg:col-span-2">
+                <span className="text-slate-600 block text-[11px]">عنوان و کد قرارداد:</span>
+                <strong className="font-extrabold text-[#102C54]">
+                  {contract ? `${contract.title} (${contract.code})` : 'قرارداد استاندارد قانون کار'}
+                </strong>
+              </div>
+              <div>
+                <span className="text-slate-600 block text-[11px]">نوع و روش قرارداد:</span>
+                <strong className="font-bold text-slate-900">
+                  {contractTypeLabel} ({contractMethodLabel})
+                </strong>
+              </div>
+              <div>
+                <span className="text-slate-600 block text-[11px]">ساعات هفتگی قرارداد:</span>
+                <strong className="font-bold tabular-nums text-slate-900">
+                  {toPersianDigits(payroll.weeklyWorkHours)} ساعت
+                </strong>
+              </div>
+              <div>
+                <span className="text-slate-600 block text-[11px]">ساعات روزانه مبنا:</span>
+                <strong className="font-bold tabular-nums text-slate-900">
+                  {toPersianDigits(payroll.contractDailyWorkHours.toFixed(2))} ساعت
+                </strong>
+              </div>
+              <div>
+                <span className="text-slate-600 block text-[11px]">ضریب پاره‌وقت / کارکرد ماهانه:</span>
+                <strong className="font-bold tabular-nums text-[#163B6D]">
+                  {toPersianDigits((payroll.partTimeCoefficient * 100).toFixed(2))}٪ /{' '}
+                  {toPersianDigits((payroll.monthlyWorkCoefficient * 100).toFixed(2))}٪
+                </strong>
+              </div>
+              <div>
+                <span className="text-slate-600 block text-[11px]">وضعیت نوبت‌کاری:</span>
+                <strong className="font-bold text-slate-900">
+                  {getShiftRotationLabel(contract?.shiftRotationType || 'fixed')}
+                </strong>
+              </div>
+            </div>
+          </div>
+
+          {/* بخش ۴ و بخش ۵: جدول حقوق و مزایا (همراه با ضرایب و نحوه محاسبه تمام ردیف‌ها) و جدول کسورات */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            {/* بخش ۴: جدول حقوق و مزایا */}
+            <div className="lg:col-span-7 border border-slate-300 rounded-xl overflow-hidden">
               <div className="bg-[#133863] text-white text-center py-2 font-bold text-sm">
-                حقوق و مزایا
+                جدول حقوق و مزایا (مبنا، ضرایب اعمال‌شده و مبلغ نهایی)
               </div>
               <table className="w-full text-xs border-collapse">
                 <thead>
                   <tr className="bg-[#E6EEF8] text-slate-800 border-b border-slate-300">
                     <th className="py-2 px-2 text-center border-l border-slate-300 w-10">ردیف</th>
-                    <th className="py-2 px-3 text-center border-l border-slate-300">عنوان و ضریب</th>
-                    <th className="py-2 px-3 text-center">مبلغ (تومان)</th>
+                    <th className="py-2 px-3 text-right border-l border-slate-300">شرح آیتم حقوقی</th>
+                    <th className="py-2 px-3 text-right border-l border-slate-300">
+                      مبلغ مبنا و ضریب / نحوه محاسبه
+                    </th>
+                    <th className="py-2 px-3 text-center">مبلغ نهایی (تومان)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
@@ -649,23 +792,27 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                       <td className="py-2 px-2 text-center border-l border-slate-300 tabular-nums font-medium">
                         {toPersianDigits(idx + 1)}
                       </td>
-                      <td className="py-2 px-3 text-center border-l border-slate-300">
-                        <div className="font-semibold text-slate-900">{item.title}</div>
-                        {item.baseAmount > 0 && item.baseAmount !== item.amount && (
-                          <div className="text-[10px] text-slate-500 mt-0.5 tabular-nums">
-                            مبنا: {formatToman(item.baseAmount)} · {item.coefficientLabel}
-                          </div>
-                        )}
+                      <td className="py-2 px-3 text-right border-l border-slate-300 font-bold text-slate-900">
+                        {item.title}
                       </td>
-                      <td className="py-2 px-3 text-center tabular-nums font-semibold">
+                      <td className="py-2 px-3 text-right border-l border-slate-300 text-[11px] text-slate-700 tabular-nums">
+                        <div>
+                          <span className="text-slate-500">مبنا: </span>
+                          <strong className="font-bold">{formatToman(item.baseAmount)}</strong> تومان
+                        </div>
+                        <div className="text-[#163B6D] font-semibold mt-0.5">
+                          {item.coefficientLabel || 'ضریب: ۱۰۰٪'}
+                        </div>
+                      </td>
+                      <td className="py-2 px-3 text-center tabular-nums font-extrabold text-slate-900">
                         {formatToman(item.amount)}
                       </td>
                     </tr>
                   ))}
-                  <tr className="bg-[#D5E3F5] font-bold text-slate-900 border-t border-slate-300">
+                  <tr className="bg-[#D5E3F5] font-extrabold text-slate-900 border-t border-slate-300">
                     <td className="py-2.5 px-2 border-l border-slate-300"></td>
-                    <td className="py-2.5 px-3 text-center border-l border-slate-300">
-                      جمع حقوق و مزایا
+                    <td colSpan={2} className="py-2.5 px-3 text-center border-l border-slate-300">
+                      جمع کل حقوق و مزایا (ناخالص)
                     </td>
                     <td className="py-2.5 px-3 text-center tabular-nums">
                       {formatToman(payroll.grossSalary)}
@@ -675,16 +822,16 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
               </table>
             </div>
 
-            {/* جدول ۲: کسورات */}
-            <div className="lg:col-span-4 border border-slate-300 rounded-lg overflow-hidden">
+            {/* بخش ۵: جدول کسورات */}
+            <div className="lg:col-span-5 border border-slate-300 rounded-xl overflow-hidden">
               <div className="bg-[#133863] text-white text-center py-2 font-bold text-sm">
-                کسورات
+                جدول کسورات قانونی و قراردادی
               </div>
               <table className="w-full text-xs border-collapse">
                 <thead>
                   <tr className="bg-[#E6EEF8] text-slate-800 border-b border-slate-300">
                     <th className="py-2 px-2 text-center border-l border-slate-300 w-10">ردیف</th>
-                    <th className="py-2 px-3 text-center border-l border-slate-300">عنوان</th>
+                    <th className="py-2 px-3 text-right border-l border-slate-300">شرح کسور</th>
                     <th className="py-2 px-3 text-center">مبلغ (تومان)</th>
                   </tr>
                 </thead>
@@ -694,67 +841,267 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                       <td className="py-2 px-2 text-center border-l border-slate-300 tabular-nums font-medium">
                         {toPersianDigits(idx + 1)}
                       </td>
-                      <td className="py-2 px-3 text-center border-l border-slate-300 font-medium">
+                      <td className="py-2 px-3 text-right border-l border-slate-300 font-semibold text-slate-800">
                         {ded.title}
                       </td>
-                      <td className="py-2 px-3 text-center tabular-nums font-semibold">
+                      <td className="py-2 px-3 text-center tabular-nums font-bold text-rose-700">
                         {formatToman(ded.amount)}
                       </td>
                     </tr>
                   ))}
                   {payroll.deductions.length === 0 && (
                     <tr>
-                      <td colSpan={3} className="py-3 text-center text-slate-400">
-                        کسوری ثبت نشده است
+                      <td colSpan={3} className="py-4 text-center text-slate-400">
+                        کسوری برای این دوره ثبت نشده است
                       </td>
                     </tr>
                   )}
-                  <tr className="bg-[#D5E3F5] font-bold text-slate-900 border-t border-slate-300">
+                  <tr className="bg-[#D5E3F5] font-extrabold text-slate-900 border-t border-slate-300">
                     <td className="py-2.5 px-2 border-l border-slate-300"></td>
                     <td className="py-2.5 px-3 text-center border-l border-slate-300">
-                      جمع کسورات
+                      جمع کل کسورات
                     </td>
-                    <td className="py-2.5 px-3 text-center tabular-nums">
+                    <td className="py-2.5 px-3 text-center tabular-nums text-rose-800">
                       {formatToman(payroll.totalDeductions)}
                     </td>
                   </tr>
                 </tbody>
               </table>
             </div>
+          </div>
 
-            {/* جدول ۳: خلاصه پرداخت */}
-            <div className="lg:col-span-3 border border-slate-300 rounded-lg overflow-hidden">
-              <div className="bg-[#133863] text-white text-center py-2 font-bold text-sm">
+          {/* بخش ۶: جدول مستقل «مساعده‌ها و وام‌ها» (همواره در فیش وجود دارد) */}
+          <div className="border border-slate-300 rounded-xl overflow-hidden">
+            <div className="bg-[#163B6D] text-white px-4 py-2 font-bold text-xs sm:text-sm flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Wallet className="w-4 h-4" />
+                <span>جدول مستقل مساعده‌ها و وام‌ها</span>
+              </div>
+              <span className="text-[11px] font-normal text-sky-200">
+                جمع کسرشده در این دوره: {formatToman(facilityAndAdvanceDeductionsTotal)} تومان
+              </span>
+            </div>
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="bg-[#E6EEF8] text-slate-800 border-b border-slate-300">
+                  <th className="py-2 px-2.5 text-center border-l border-slate-300 w-10">ردیف</th>
+                  <th className="py-2 px-3 text-center border-l border-slate-300">
+                    نوع کسر (مساعده یا قسط وام)
+                  </th>
+                  <th className="py-2 px-3 text-right border-l border-slate-300">شرح</th>
+                  <th className="py-2 px-3 text-center border-l border-slate-300">
+                    مبلغ بدهی یا قسط (تومان)
+                  </th>
+                  <th className="py-2 px-3 text-center border-l border-slate-300">
+                    مبلغ کسرشده از حقوق در این دوره (تومان)
+                  </th>
+                  <th className="py-2 px-3 text-center">مانده بدهی پس از کسر (تومان)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {facilityRows.length > 0 ? (
+                  facilityRows.map((row, idx) => (
+                    <tr key={row.id + idx} className="hover:bg-slate-50">
+                      <td className="py-2 px-2.5 text-center border-l border-slate-300 tabular-nums">
+                        {toPersianDigits(idx + 1)}
+                      </td>
+                      <td className="py-2 px-3 text-center border-l border-slate-300 font-bold text-[#163B6D]">
+                        {row.typeLabel}
+                      </td>
+                      <td className="py-2 px-3 text-right border-l border-slate-300 font-semibold text-slate-800">
+                        {row.title}
+                      </td>
+                      <td className="py-2 px-3 text-center border-l border-slate-300 tabular-nums font-semibold">
+                        {formatToman(row.scheduledAmount)}
+                      </td>
+                      <td className="py-2 px-3 text-center border-l border-slate-300 tabular-nums font-extrabold text-rose-700">
+                        {formatToman(row.deductedAmount)}
+                      </td>
+                      <td className="py-2 px-3 text-center tabular-nums font-bold text-slate-900">
+                        {formatToman(row.remainingBalance)}
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={6} className="py-3.5 text-center text-slate-500 font-semibold">
+                      موردی برای این دوره ثبت نشده است
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* بخش ۷ و بخش ۸: جدول مستقل «گزارش کارکرد ماهانه» و جدول «خلاصه پرداخت» */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            {/* بخش ۷: جدول مستقل گزارش کارکرد ماهانه (۱۴ شاخص واقعی کارکرد) */}
+            <div className="lg:col-span-8 border border-slate-300 rounded-xl overflow-hidden">
+              <div className="bg-[#133863] text-white px-4 py-2 font-bold text-xs sm:text-sm flex items-center gap-2">
+                <Clock className="w-4 h-4" />
+                <span>جدول مستقل گزارش کارکرد ماهانه</span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 gap-px bg-slate-200 text-xs">
+                <div className="bg-white p-2.5">
+                  <span className="text-slate-500 block text-[11px]">۱. روزهای دوره محاسبه:</span>
+                  <strong className="font-extrabold tabular-nums text-slate-900">
+                    {toPersianDigits(attendance.standardMonthDays)} روز
+                  </strong>
+                </div>
+                <div className="bg-white p-2.5">
+                  <span className="text-slate-500 block text-[11px]">۲. تعداد روزهای کارکرد:</span>
+                  <strong className="font-extrabold tabular-nums text-slate-900">
+                    {toPersianDigits(attendance.actualWorkDays)} روز (مؤثر:{' '}
+                    {toPersianDigits(payroll.effectivePaidDays)})
+                  </strong>
+                </div>
+                <div className="bg-white p-2.5">
+                  <span className="text-slate-500 block text-[11px]">۳. ساعات موظفی ماه:</span>
+                  <strong className="font-extrabold tabular-nums text-slate-900">
+                    {toPersianDigits(payroll.monthlyDutyHours)} ساعت
+                  </strong>
+                </div>
+                <div className="bg-white p-2.5">
+                  <span className="text-slate-500 block text-[11px]">۴. ساعات حضور واقعی:</span>
+                  <strong className="font-extrabold tabular-nums text-[#163B6D]">
+                    {toPersianDigits(attendance.actualWorkHours)} ساعت
+                  </strong>
+                </div>
+                <div className="bg-white p-2.5">
+                  <span className="text-slate-500 block text-[11px]">۵. ساعات اضافه‌کاری:</span>
+                  <strong className="font-extrabold tabular-nums text-emerald-700">
+                    {toPersianDigits(attendance.overtimeHours)} ساعت
+                  </strong>
+                </div>
+                <div className="bg-white p-2.5">
+                  <span className="text-slate-500 block text-[11px]">۶. ساعات کسری کار:</span>
+                  <strong className="font-extrabold tabular-nums text-rose-700">
+                    {toPersianDigits(
+                      Number(
+                        (
+                          payroll.employerCausedDeficitHours +
+                          payroll.approvedDeficitHours +
+                          payroll.deductibleDeficitHours +
+                          payroll.unapprovedDeficitHours
+                        ).toFixed(2)
+                      )
+                    )}{' '}
+                    ساعت (کسر: {toPersianDigits(payroll.deductibleDeficitHours)})
+                  </strong>
+                </div>
+                <div className="bg-white p-2.5">
+                  <span className="text-slate-500 block text-[11px]">۷. تعداد و ساعات غیبت:</span>
+                  <strong className="font-bold tabular-nums text-slate-900">
+                    {toPersianDigits(attendance.absenceDays)} روز /{' '}
+                    {toPersianDigits(
+                      attendance.absenceHours ??
+                        Number((attendance.absenceDays * payroll.contractDailyWorkHours).toFixed(2))
+                    )}{' '}
+                    ساعت
+                  </strong>
+                </div>
+                <div className="bg-white p-2.5">
+                  <span className="text-slate-500 block text-[11px]">۸. مرخصی با حقوق:</span>
+                  <strong className="font-bold tabular-nums text-slate-900">
+                    {toPersianDigits(attendance.paidLeaveDays)} روز /{' '}
+                    {toPersianDigits(
+                      attendance.paidLeaveHours ??
+                        Number((attendance.paidLeaveDays * payroll.contractDailyWorkHours).toFixed(2))
+                    )}{' '}
+                    ساعت
+                  </strong>
+                </div>
+                <div className="bg-white p-2.5">
+                  <span className="text-slate-500 block text-[11px]">۹. مرخصی استعلاجی:</span>
+                  <strong className="font-bold tabular-nums text-slate-900">
+                    {toPersianDigits(attendance.sickLeaveDays)} روز /{' '}
+                    {toPersianDigits(
+                      attendance.sickLeaveHours ??
+                        Number((attendance.sickLeaveDays * payroll.contractDailyWorkHours).toFixed(2))
+                    )}{' '}
+                    ساعت
+                  </strong>
+                </div>
+                <div className="bg-white p-2.5">
+                  <span className="text-slate-500 block text-[11px]">۱۰. مرخصی بدون حقوق:</span>
+                  <strong className="font-bold tabular-nums text-slate-900">
+                    {toPersianDigits(attendance.unpaidLeaveDays)} روز /{' '}
+                    {toPersianDigits(
+                      attendance.unpaidLeaveHours ??
+                        Number((attendance.unpaidLeaveDays * payroll.contractDailyWorkHours).toFixed(2))
+                    )}{' '}
+                    ساعت
+                  </strong>
+                </div>
+                <div className="bg-white p-2.5">
+                  <span className="text-slate-500 block text-[11px]">۱۱. تعداد جمعه‌های دوره:</span>
+                  <strong className="font-bold tabular-nums text-slate-900">
+                    {toPersianDigits(attendance.weeklyPaidFridays ?? 4)} روز
+                  </strong>
+                </div>
+                <div className="bg-white p-2.5">
+                  <span className="text-slate-500 block text-[11px]">۱۲. ساعات جمعه‌کاری:</span>
+                  <strong className="font-bold tabular-nums text-slate-900">
+                    {toPersianDigits(attendance.fridayWorkHours)} ساعت
+                  </strong>
+                </div>
+                <div className="bg-white p-2.5">
+                  <span className="text-slate-500 block text-[11px]">۱۳. ساعات شب‌کاری:</span>
+                  <strong className="font-bold tabular-nums text-slate-900">
+                    {toPersianDigits(attendance.nightWorkHours)} ساعت
+                  </strong>
+                </div>
+                <div className="bg-white p-2.5 col-span-2 sm:col-span-3">
+                  <span className="text-slate-500 block text-[11px]">۱۴. مأموریت (روز و ساعت):</span>
+                  <strong className="font-bold tabular-nums text-slate-900">
+                    {toPersianDigits(attendance.missionDays)} روز /{' '}
+                    {toPersianDigits(attendance.missionHours)} ساعت
+                  </strong>
+                </div>
+              </div>
+            </div>
+
+            {/* بخش ۸: خلاصه پرداخت */}
+            <div className="lg:col-span-4 border border-slate-300 rounded-xl overflow-hidden">
+              <div className="bg-[#133863] text-white text-center py-2 font-bold text-xs sm:text-sm">
                 خلاصه پرداخت
               </div>
               <table className="w-full text-xs border-collapse">
                 <tbody className="divide-y divide-slate-200">
                   <tr>
-                    <td className="py-2.5 px-3 font-medium text-center border-l border-slate-300 bg-slate-50">
-                      جمع ناخالص حقوق
+                    <td className="py-2 px-3 font-medium text-right border-l border-slate-300 bg-slate-50">
+                      جمع حقوق و مزایا
                     </td>
-                    <td className="py-2.5 px-3 text-center tabular-nums font-bold">
+                    <td className="py-2 px-3 text-center tabular-nums font-bold">
                       {formatToman(payroll.grossSalary)}
                     </td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 px-3 font-medium text-center border-l border-slate-300 bg-slate-50">
-                      سهم بیمه کارفرما
+                    <td className="py-2 px-3 font-medium text-right border-l border-slate-300 bg-slate-50">
+                      جمع کسورات قانونی (بیمه و مالیات)
                     </td>
-                    <td className="py-2.5 px-3 text-center tabular-nums font-semibold text-slate-700">
-                      {formatToman(payroll.employerInsurance)}
+                    <td className="py-2 px-3 text-center tabular-nums font-semibold text-rose-700">
+                      {formatToman(statutoryDeductionsTotal)}
                     </td>
                   </tr>
                   <tr>
-                    <td className="py-2.5 px-3 font-medium text-center border-l border-slate-300 bg-slate-50">
-                      جمع کسورات
+                    <td className="py-2 px-3 font-medium text-right border-l border-slate-300 bg-slate-50">
+                      جمع سایر کسورات (کسر کار و غیره)
                     </td>
-                    <td className="py-2.5 px-3 text-center tabular-nums font-bold text-rose-700">
-                      {formatToman(payroll.totalDeductions)}
+                    <td className="py-2 px-3 text-center tabular-nums font-semibold text-rose-700">
+                      {formatToman(otherDeductionsTotal)}
                     </td>
                   </tr>
-                  <tr className="bg-emerald-50/70">
-                    <td className="py-2.5 px-3 font-extrabold text-center border-l border-slate-300 text-slate-900">
+                  <tr>
+                    <td className="py-2 px-3 font-medium text-right border-l border-slate-300 bg-slate-50">
+                      مبلغ مساعده و اقساط کسرشده
+                    </td>
+                    <td className="py-2 px-3 text-center tabular-nums font-semibold text-rose-700">
+                      {formatToman(facilityAndAdvanceDeductionsTotal)}
+                    </td>
+                  </tr>
+                  <tr className="bg-emerald-50">
+                    <td className="py-2.5 px-3 font-extrabold text-right border-l border-slate-300 text-slate-900">
                       خالص پرداختی
                     </td>
                     <td className="py-2.5 px-3 text-center tabular-nums font-extrabold text-sm text-[#102C54]">
@@ -763,8 +1110,8 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                   </tr>
                 </tbody>
               </table>
-              <div className="bg-[#D5E3F5] p-3 text-center border-t border-slate-300 space-y-1">
-                <div className="text-[11px] font-semibold text-slate-700">به حروف:</div>
+              <div className="bg-[#D5E3F5] p-2.5 text-center border-t border-slate-300 space-y-0.5">
+                <div className="text-[10px] font-semibold text-slate-700">خالص پرداختی به حروف:</div>
                 <div className="text-xs font-extrabold text-[#102C54] leading-relaxed">
                   {payroll.netPayableInWords}
                 </div>
@@ -772,68 +1119,52 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
             </div>
           </div>
 
-          {/* پاورقی فیش همراه با توضیحات و بخش مهر و امضای کارگاه */}
-          <div className="mt-5 pt-3 border-t border-slate-200 space-y-4 text-xs text-slate-700">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="font-medium max-w-2xl leading-relaxed">
-                <span className="font-bold text-slate-900">توضیحات: </span>
-                {attendance.description ||
-                  `پرداخت حقوق ماه ${getMonthName(attendance.month)} ${toPersianDigits(attendance.year)} طبق قوانین جاری کشور (کارکرد مؤثر: ${toPersianDigits(payroll.effectivePaidDays)} روز)`}
+          {/* بخش ۹: توضیحات هوشمند و پویا در پایین فیش + جایگاه مستقل مهر و امضای کارفرما و کارگر */}
+          <div className="pt-3 border-t-2 border-slate-300 space-y-4 text-xs text-slate-800">
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 space-y-2">
+              <div className="font-extrabold text-[#102C54] flex items-center gap-1.5">
+                <Info className="w-4 h-4 text-[#163B6D]" />
+                <span>توضیحات فیش و شرح رویدادهای محاسباتی دوره:</span>
               </div>
-
-              {!hasStampVisual && (
-                <div className="flex items-center gap-12 pl-4 shrink-0">
-                  <div className="text-center">
-                    <span className="font-bold text-slate-900">امضاء کارمند</span>
-                  </div>
-                  <div className="text-center">
-                    <span className="font-bold text-slate-900">مهر و امضاء کارفرما</span>
-                  </div>
-                </div>
-              )}
+              <ul className="list-disc list-inside space-y-1 text-[11px] sm:text-xs text-slate-700 leading-relaxed">
+                {(payroll.dynamicExplanations || []).map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
+                {attendance.description && (
+                  <li className="font-semibold text-slate-900">
+                    یادداشت تکمیلی دوره: {attendance.description}
+                  </li>
+                )}
+              </ul>
             </div>
 
-            {hasStampVisual && resolvedStampConfig && (
-              <div className={`flex items-end gap-6 pt-1 ${stampAlignmentClass}`}>
-                <div className="inline-flex flex-col items-center gap-1.5 min-w-[140px]">
-                  {resolvedStampConfig.combinedImageDataUrl ? (
-                    <img
-                      src={resolvedStampConfig.combinedImageDataUrl}
-                      alt="مهر و امضای کارگاه"
-                      className="max-h-24 max-w-[200px] w-auto h-auto object-contain"
-                    />
-                  ) : (
-                    <div className="flex items-center justify-center gap-3">
-                      {resolvedStampConfig.stampImageDataUrl && (
-                        <img
-                          src={resolvedStampConfig.stampImageDataUrl}
-                          alt="مهر کارگاه"
-                          className="max-h-20 max-w-[110px] w-auto h-auto object-contain"
-                        />
-                      )}
-                      {resolvedStampConfig.signatureImageDataUrl && (
-                        <img
-                          src={resolvedStampConfig.signatureImageDataUrl}
-                          alt="امضای کارفرما"
-                          className="max-h-20 max-w-[130px] w-auto h-auto object-contain"
-                        />
-                      )}
-                    </div>
-                  )}
-                  <span className="text-[11px] font-bold text-slate-800">
-                    مهر و امضاء کارفرما ({workshop.name})
-                  </span>
-                </div>
-                <div className="text-center pb-1">
-                  <span className="text-[11px] font-bold text-slate-800">امضاء کارمند</span>
-                </div>
-              </div>
-            )}
+            {/* جدول ۳ ستونی جایگاه مستقل مهر و امضای کارفرما (پیش‌فرض راست) و امضای کارگر (پیش‌فرض چپ) */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 items-end">
+              {(['right', 'center', 'left'] as PayslipStampAlignment[]).map((slot) => {
+                const showEmployerHere = employerAlignment === slot;
+                const showWorkerHere = workerAlignment === slot;
+                return (
+                  <div
+                    key={slot}
+                    className={`flex flex-col items-center justify-end gap-3 ${
+                      slot === 'right'
+                        ? 'sm:items-start'
+                        : slot === 'left'
+                        ? 'sm:items-end'
+                        : 'sm:items-center'
+                    }`}
+                  >
+                    {showEmployerHere && renderEmployerSignatureBlock()}
+                    {showWorkerHere && renderWorkerSignatureBlock()}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
 
-        {/* نوار موجی آبی پایین فیش حقوقی */}
-        <div className="h-4 w-full bg-gradient-to-l from-[#102C54] via-[#1D4ED8] to-[#38BDF8]" />
+        {/* نوار پایین فیش حقوقی */}
+        <div className="h-3.5 w-full bg-gradient-to-l from-[#102C54] via-[#1D4ED8] to-[#38BDF8]" />
       </div>
     </div>
   );

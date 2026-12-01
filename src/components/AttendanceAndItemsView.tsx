@@ -84,6 +84,9 @@ interface AttendanceAndItemsViewProps {
   salaryItemOverrides: EmployeeSalaryItemOverride[];
   loans: EmployeeLoan[];
   finalizedRecord?: FinalizedPayslipRecord;
+  allAttendanceRecords?: AttendanceRecord[];
+  allFinalizedPayslips?: FinalizedPayslipRecord[];
+  openFormSignal?: number;
   onFinalizePayslip?: (payroll: CalculatedPayrollResult) => void;
   onOpenLoansModule?: () => void;
   currentLaw: AnnualLaw;
@@ -188,10 +191,25 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   salaryItemOverrides,
   loans,
   finalizedRecord,
+  allAttendanceRecords = [],
+  allFinalizedPayslips = [],
+  openFormSignal = 0,
   onFinalizePayslip,
   onOpenLoansModule,
   currentLaw,
 }) => {
+  const [viewStep, setViewStep] = useState<'list' | 'form'>(() =>
+    openFormSignal > 0 ? 'form' : 'list'
+  );
+  const [listWorkshopId, setListWorkshopId] = useState<string>('all');
+  const [listEmployeeId, setListEmployeeId] = useState<string>('all');
+
+  useEffect(() => {
+    if (openFormSignal > 0) {
+      setViewStep('form');
+    }
+  }, [openFormSignal]);
+
   const selectedEmployee = useMemo(
     () => employees.find((e) => e.id === selectedEmployeeId) || employees[0],
     [employees, selectedEmployeeId]
@@ -561,6 +579,23 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     setTimeout(() => setSavedNotice(null), 6000);
   };
 
+  const workshopFilteredEmployees = useMemo(() => {
+    if (listWorkshopId === 'all') return employees;
+    return employees.filter((e) => e.workshopId === listWorkshopId);
+  }, [employees, listWorkshopId]);
+
+  const displayedListEmployees = useMemo(() => {
+    if (listEmployeeId === 'all') return workshopFilteredEmployees;
+    return workshopFilteredEmployees.filter((e) => e.id === listEmployeeId);
+  }, [workshopFilteredEmployees, listEmployeeId]);
+
+  const employmentTypeLabel = (t: Employee['employmentType']) => {
+    if (t === 'official') return 'رسمی';
+    if (t === 'project') return 'پیمانی';
+    if (t === 'hourly') return 'ساعتی';
+    return 'قراردادی';
+  };
+
   if (employees.length === 0 || !selectedEmployee || !attDraft || !livePayroll || !deficitBreakdown) {
     return (
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center space-y-3">
@@ -571,7 +606,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
           هنوز پرسنلی برای ثبت کارکرد ماهانه تعریف نشده است
         </h3>
         <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
-          ابتدا در بخش «پرسنل و کارگاه» کارگاه، قرارداد و پرسنل خود را ثبت نمایید تا فرم کارکرد ماهانه و پنل محاسبه زنده فعال شود.
+          ابتدا در بخش «پرسنل» و «کارگاه‌ها»، کارگاه، قرارداد و پرسنل خود را ثبت نمایید تا فرم کارکرد ماهانه و پنل محاسبه زنده فعال شود.
         </p>
       </div>
     );
@@ -588,6 +623,298 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
   const shiftHasRotation =
     resolvedContract && resolvedContract.shiftRotationType !== 'fixed';
+
+  if (viewStep === 'list') {
+    return (
+      <div className="space-y-5">
+        {/* هدر و ۴ فیلتر مرتبط در بالای فهرست پرسنل (۱. سال ۲. کارگاه ۳. نام پرسنل ۴. ماه) */}
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+              <Clock className="w-5 h-5" />
+            </div>
+            <div>
+              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                کارکرد و مأموریت ماهانه — فهرست پرسنل
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                سال، کارگاه و ماه را انتخاب کنید و سپس روی ردیف هر کارمند کلیک کنید تا وارد صفحه ثبت کارکرد و محاسبه حقوق همان دوره شوید.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                ۱. سال مالی
+              </label>
+              <select
+                value={selectedYear}
+                onChange={(e) => onSelectYear(Number(e.target.value))}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+              >
+                {activeFiscalYears.map((fy) => (
+                  <option key={fy.year} value={fy.year}>
+                    سال {toPersianDigits(fy.year)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                ۲. کارگاه
+              </label>
+              <select
+                value={listWorkshopId}
+                onChange={(e) => {
+                  const nextWs = e.target.value;
+                  setListWorkshopId(nextWs);
+                  setListEmployeeId('all');
+                }}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+              >
+                <option value="all">همه کارگاه‌ها ({toPersianDigits(workshops.length)})</option>
+                {workshops.map((ws) => (
+                  <option key={ws.id} value={ws.id}>
+                    {ws.name} {!ws.isActive ? '(غیرفعال)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                ۳. نام پرسنل
+              </label>
+              <select
+                value={listEmployeeId}
+                onChange={(e) => setListEmployeeId(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+              >
+                <option value="all">
+                  همه پرسنل کارگاه ({toPersianDigits(workshopFilteredEmployees.length)} نفر)
+                </option>
+                {workshopFilteredEmployees.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.fullName} (کد: {toPersianDigits(emp.personnelCode)})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                ۴. ماه محاسبه
+              </label>
+              <select
+                value={selectedMonth}
+                onChange={(e) => onSelectMonth(Number(e.target.value))}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+              >
+                {PERSIAN_MONTHS.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({toPersianDigits(m.days)} روز)
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {/* جدول پرسنل در بخش کارکرد و مأموریت */}
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs sm:text-sm font-extrabold text-slate-800 dark:text-slate-200">
+              فهرست پرسنل برای دوره {getMonthName(selectedMonth)} {toPersianDigits(selectedYear)} (
+              {toPersianDigits(displayedListEmployees.length)} نفر)
+            </h3>
+            <span className="text-[11px] text-slate-500">
+              برای ورود به فرم کارکرد، روی ردیف کارمند کلیک کنید
+            </span>
+          </div>
+
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-xs border-collapse">
+              <thead>
+                <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
+                  <th className="py-3 px-3 text-right">نام و نام خانوادگی</th>
+                  <th className="py-3 px-3 text-right">کارگاه</th>
+                  <th className="py-3 px-3 text-center">وضعیت استخدام</th>
+                  <th className="py-3 px-3 text-center">وضعیت کارکرد در ماه انتخاب‌شده</th>
+                  <th className="py-3 px-3 text-center">وضعیت ثبت یا نهایی‌شدن محاسبات</th>
+                  <th className="py-3 px-3 text-center">عملیات</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {displayedListEmployees.map((emp) => {
+                  const ws = workshops.find((w) => w.id === emp.workshopId);
+                  const attRec = allAttendanceRecords.find(
+                    (a) =>
+                      a.employeeId === emp.id &&
+                      a.year === selectedYear &&
+                      a.month === selectedMonth
+                  );
+                  const finRec = allFinalizedPayslips.find(
+                    (f) =>
+                      f.employeeId === emp.id &&
+                      f.year === selectedYear &&
+                      f.month === selectedMonth
+                  );
+                  const isFinalized = Boolean(
+                    finRec || attRec?.status === 'final' || attRec?.isSubmitted
+                  );
+                  const isDraft = Boolean(attRec && !isFinalized);
+
+                  return (
+                    <tr
+                      key={emp.id}
+                      onClick={() => {
+                        onSelectEmployee(emp.id);
+                        setViewStep('form');
+                      }}
+                      className="hover:bg-blue-50/50 dark:hover:bg-slate-800/60 cursor-pointer transition-colors"
+                    >
+                      <td className="py-3 px-3">
+                        <div className="font-bold text-slate-900 dark:text-white">
+                          {emp.fullName}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          کد: {toPersianDigits(emp.personnelCode)} · {emp.jobTitle}
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 font-semibold text-slate-700 dark:text-slate-300">
+                        {ws?.name || '—'}
+                      </td>
+                      <td className="py-3 px-3 text-center">
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                            emp.isActive
+                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                              : 'bg-amber-50 text-amber-700'
+                          }`}
+                        >
+                          {emp.isActive ? 'فعال' : 'غیرفعال'} ({employmentTypeLabel(emp.employmentType)})
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-center tabular-nums">
+                        {attRec ? (
+                          <div className="font-bold text-slate-800 dark:text-slate-200">
+                            {toPersianDigits(attRec.actualWorkDays)} روز کارکرد ·{' '}
+                            {toPersianDigits(attRec.scheduledWorkHours ?? attRec.monthlyDutyHours ?? 0)}{' '}
+                            ساعت حضور
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">کارکرد ثبت نشده</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-center">
+                        {isFinalized ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 font-bold text-[11px]">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>ثبت نهایی</span>
+                          </span>
+                        ) : isDraft ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 font-bold text-[11px]">
+                            <FileEdit className="w-3.5 h-3.5" />
+                            <span>ثبت موقت</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400 font-bold text-[11px]">
+                            <span>ثبت‌نشده</span>
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-3 text-center">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectEmployee(emp.id);
+                            setViewStep('form');
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-[#163B6D] hover:bg-[#102C54] text-white font-bold text-[11px] cursor-pointer"
+                        >
+                          ورود به کارکرد
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          {/* نمای کارت موبایل در فهرست پرسنل کارکرد */}
+          <div className="md:hidden space-y-2.5">
+            {displayedListEmployees.map((emp) => {
+              const ws = workshops.find((w) => w.id === emp.workshopId);
+              const attRec = allAttendanceRecords.find(
+                (a) =>
+                  a.employeeId === emp.id &&
+                  a.year === selectedYear &&
+                  a.month === selectedMonth
+              );
+              const finRec = allFinalizedPayslips.find(
+                (f) =>
+                  f.employeeId === emp.id &&
+                  f.year === selectedYear &&
+                  f.month === selectedMonth
+              );
+              const isFinalized = Boolean(
+                finRec || attRec?.status === 'final' || attRec?.isSubmitted
+              );
+              const isDraft = Boolean(attRec && !isFinalized);
+              return (
+                <div
+                  key={emp.id}
+                  onClick={() => {
+                    onSelectEmployee(emp.id);
+                    setViewStep('form');
+                  }}
+                  className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 space-y-2 text-xs cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-extrabold text-slate-900 dark:text-white">
+                        {emp.fullName}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {ws?.name || '—'} · کد: {toPersianDigits(emp.personnelCode)}
+                      </div>
+                    </div>
+                    {isFinalized ? (
+                      <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                        ثبت نهایی
+                      </span>
+                    ) : isDraft ? (
+                      <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[11px] font-bold">
+                        ثبت موقت
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 text-[11px] font-bold">
+                        ثبت‌نشده
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-slate-200 dark:border-slate-700">
+                    <span className="text-slate-600 dark:text-slate-300">
+                      {attRec
+                        ? `${toPersianDigits(attRec.actualWorkDays)} روز کارکرد ثبت‌شده`
+                        : 'بدون کارکرد ثبت‌شده در این ماه'}
+                    </span>
+                    <span className="font-bold text-[#163B6D] dark:text-sky-300">
+                      ثبت / ویرایش کارکرد ←
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // نمای کامل پیش‌نمایش فیش حقوقی در صفحه اصلی (بدون هرگونه کانتینر اسکرول داخلی)
   if (showPayslipPreview) {
@@ -662,6 +989,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
         <PayslipA4View
           payroll={livePayroll}
+          compactPreview
           onFinalizePayslip={!hasUnsavedChanges && !isLocked ? onFinalizePayslip : undefined}
           onEditAttendance={() => setShowPayslipPreview(false)}
         />
@@ -671,15 +999,23 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* نوار انتخاب کارمند، سال مالی و ماه محاسبه */}
+      {/* نوار انتخاب کارمند، سال مالی و ماه محاسبه + دکمه بازگشت به فهرست پرسنل */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setViewStep('list')}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 text-slate-800 dark:text-slate-200 text-xs font-extrabold cursor-pointer"
+          >
+            <ArrowRight className="w-4 h-4 text-[#163B6D] dark:text-sky-400" />
+            <span>بازگشت به فهرست پرسنل</span>
+          </button>
           <div className="w-9 h-9 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
             <Clock className="w-4 h-4" />
           </div>
           <div>
             <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
-              کارکرد، مأموریت و محاسبه زنده حقوق
+              ثبت کارکرد و مأموریت: {selectedEmployee.fullName}
             </h2>
             <p className="text-[11px] text-slate-500">
               خروجی سمت چپ زنده محاسبه می‌شود؛ با «ثبت موقت» پیش‌نویس و با «ثبت نهایی» فیش قطعی ذخیره می‌گردد.
