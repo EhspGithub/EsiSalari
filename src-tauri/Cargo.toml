@@ -1,6 +1,6 @@
 [package]
 name = "nasim-payroll-tauri"
-version = "1.12.0"
+version = "1.12.1"
 description = "اپلیکیشن حقوق و دستمزد نسیم (نسخه دسکتاپ Tauri 2)"
 authors = ["Dr. Eng. Hasanpour"]
 license = "MIT"

@@ -14,13 +14,13 @@ win:
     - target: nsis
       arch:
         - x64
-  artifactName: NasimPayroll-Setup-v${version}.exe
+  artifactName: NasimPayroll-Windows-Electron-v${version}.exe
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: سامانه جامع حقوق و دستمزد نسیم
+  shortcutName: اپلیکیشن حقوق و دستمزد نسیم
 mac:
   target:
     - dmg

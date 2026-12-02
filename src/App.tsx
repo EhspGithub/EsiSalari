@@ -1107,16 +1107,14 @@ export default function App() {
               className="w-full text-right inline-flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-[11px] text-sky-300 font-bold transition-colors cursor-pointer"
               title="مشاهده نسخه نصب‌شده و درباره برنامه"
             >
-              <span>
-                نسخه v{appVersionInfo.versionName} (کد {toPersianDigits(appVersionInfo.versionCode)})
-              </span>
+              <span>نسخه v{appVersionInfo.versionName}</span>
               <span className="inline-flex items-center gap-1 text-[10px] text-sky-200">
                 <Info className="w-3 h-3" />
                 <span>درباره برنامه</span>
               </span>
             </button>
             <div className="text-[10px] text-slate-400/90 pt-0.5">
-              طراحی توسط دکتر (مهندس) حسن‌پور
+              طراحی توسط دکتر مهندس حسن‌پور
             </div>
           </div>
         )}
@@ -1554,10 +1552,10 @@ export default function App() {
               >
                 <span className="inline-flex items-center gap-1.5">
                   <Info className="w-4 h-4 text-blue-600 shrink-0" />
-                  <span>درباره برنامه (About) و نسخه نصب‌شده</span>
+                  <span>درباره برنامه</span>
                 </span>
                 <span className="tabular-nums" dir="ltr">
-                  v{appVersionInfo.versionName} ({appVersionInfo.versionCode})
+                  v{appVersionInfo.versionName}
                 </span>
               </button>
             </div>

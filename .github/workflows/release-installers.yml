@@ -44,7 +44,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: release-standalone-html
-          path: release-builds/NasimPayroll-Standalone-v*.html
+          path: release-builds/NasimPayroll-Web-HTML-v*.html
 
   build-windows-tauri-exe:
     name: Build Windows Tauri 2 Installer (.exe)
@@ -95,15 +95,15 @@ jobs:
             echo "ERROR: Tauri NSIS installer not found!"
             exit 1
           fi
-          cp "$NSIS_EXE" "release-builds/NasimPayroll-Tauri-Setup-v${VERSION}.exe"
-          ls -lh "release-builds/NasimPayroll-Tauri-Setup-v${VERSION}.exe"
-          stat -c "TAURI_EXE_EXACT_BYTES=%s" "release-builds/NasimPayroll-Tauri-Setup-v${VERSION}.exe" || true
+          cp "$NSIS_EXE" "release-builds/NasimPayroll-Windows-Tauri-v${VERSION}.exe"
+          ls -lh "release-builds/NasimPayroll-Windows-Tauri-v${VERSION}.exe"
+          stat -c "TAURI_EXE_EXACT_BYTES=%s" "release-builds/NasimPayroll-Windows-Tauri-v${VERSION}.exe" || true
 
       - name: Upload Windows Tauri 2 EXE Artifact
         uses: actions/upload-artifact@v4
         with:
           name: release-windows-tauri-exe
-          path: release-builds/NasimPayroll-Tauri-Setup-v*.exe
+          path: release-builds/NasimPayroll-Windows-Tauri-v*.exe
 
   build-android-apk:
     name: Build Android Installer (.apk)
@@ -230,11 +230,11 @@ jobs:
         run: |
           VERSION=$(node -p "require('./package.json').version")
           mkdir -p release-builds
-          zip -r "release-builds/NasimPayroll-iOS-v${VERSION}.zip" ios dist capacitor.config.json
-          test -s "release-builds/NasimPayroll-iOS-v${VERSION}.zip"
+          zip -r "release-builds/NasimPayroll-iPhone-iOS-v${VERSION}.zip" ios dist capacitor.config.json
+          test -s "release-builds/NasimPayroll-iPhone-iOS-v${VERSION}.zip"
 
       - name: Upload iOS Artifact
         uses: actions/upload-artifact@v4
         with:
           name: release-ios-package
-          path: release-builds/NasimPayroll-iOS-v*.zip
+          path: release-builds/NasimPayroll-iPhone-iOS-v*.zip

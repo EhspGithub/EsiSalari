@@ -24,6 +24,8 @@ import {
   ShieldCheck,
   Smartphone,
   RefreshCw,
+  Layers,
+  UserCheck,
 } from 'lucide-react';
 import {
   AnnualLaw,
@@ -1856,12 +1858,12 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
         />
       )}
 
-      {/* تب ۵: درباره برنامه (About) — نمایش پویا و بلادرنگ نسخه واقعی APK نصب‌شده و وضعیت به‌روزرسانی مستقیم */}
+      {/* تب ۵: درباره برنامه (About) */}
       {settingsTab === 'about' && (
-        <div className="space-y-5">
-          {/* کارت اصلی معرفی و نسخه واقعی نصب‌شده */}
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-5">
-            <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
+        <div className="space-y-4">
+          {/* کارت ۱: معرفی برنامه و نسخه نصب‌شده */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-3.5">
                 <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#12335D] to-[#2574F5] text-white flex items-center justify-center shadow-md shrink-0">
                   <Smartphone className="w-6 h-6" />
@@ -1880,305 +1882,137 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                 <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-[#163B6D] dark:text-sky-300 text-xs font-extrabold tabular-nums">
                   <span>نسخه نصب‌شده:</span>
                   <span dir="ltr">v{runtimeVersionInfo.versionName}</span>
-                  <span>({toPersianDigits(runtimeVersionInfo.versionName)})</span>
                 </span>
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-extrabold tabular-nums">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  <span>کد ساخت (versionCode): {toPersianDigits(runtimeVersionInfo.versionCode)}</span>
-                </span>
-              </div>
-            </div>
-
-            {/* جدول مشخصات فنی و منشأ خوانش نسخه واقعی */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-1">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  شماره نسخه واقعی (versionName)
-                </div>
-                <div className="text-base font-extrabold text-slate-900 dark:text-white tabular-nums flex items-center gap-2">
-                  <span dir="ltr">v{runtimeVersionInfo.versionName}</span>
-                  <span className="text-xs text-blue-600 dark:text-sky-400">
-                    (نسخه {toPersianDigits(runtimeVersionInfo.versionName)})
-                  </span>
-                </div>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-1">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  کد نسخه عددی اندروید (versionCode)
-                </div>
-                <div className="text-base font-extrabold text-slate-900 dark:text-white tabular-nums">
-                  {toPersianDigits(runtimeVersionInfo.versionCode)}{' '}
-                  <span className="text-[11px] font-normal text-slate-500" dir="ltr">
-                    ({runtimeVersionInfo.versionCode})
-                  </span>
-                </div>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-1">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  شناسه بسته یکتا (Application ID)
-                </div>
-                <div
-                  className="text-xs font-extrabold text-slate-900 dark:text-white font-mono truncate"
-                  dir="ltr"
-                >
-                  {runtimeVersionInfo.packageName}
-                </div>
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 space-y-1">
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  پلتفرم و محیط اجرای فعلی
-                </div>
-                <div className="text-xs font-extrabold text-[#163B6D] dark:text-sky-300">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold">
                   {runtimeVersionInfo.platformLabel}
-                </div>
-              </div>
-            </div>
-
-            <div className="p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 text-xs space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="font-extrabold text-blue-950 dark:text-blue-200 flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" />
-                  <span>منبع استعلام پویا و بلادرنگ شماره نسخه:</span>
-                </div>
-                <span className="px-2.5 py-0.5 rounded-md bg-blue-100 dark:bg-blue-900/70 text-blue-900 dark:text-blue-200 text-[11px] font-bold">
-                  {runtimeVersionInfo.source === 'android_package_manager'
-                    ? 'PackageManager بومی اندروید'
-                    : runtimeVersionInfo.source === 'tauri_package_info'
-                      ? 'هسته بومی Tauri 2'
-                      : runtimeVersionInfo.source === 'electron_app_getversion'
-                        ? 'هسته بومی Electron'
-                        : 'متادیتای زمان ساخت بسته (Build Metadata)'}
                 </span>
               </div>
-              <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
-                {runtimeVersionInfo.sourceLabel}. این شماره نسخه متن ثابت دستی نیست، بلکه در نسخه اندروید مستقیماً از طریق پل بومی{' '}
-                <code className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-800 font-mono text-[11px]" dir="ltr">
-                  NasimAndroidBridge.getInstalledPackageInfoJson()
-                </code>{' '}
-                از اطلاعات واقعی فایل APK نصب‌شده روی سیستم‌عامل اندروید خوانده می‌شود.
-              </p>
+            </div>
 
-              {(runtimeVersionInfo.deviceModel ||
-                runtimeVersionInfo.androidRelease ||
-                runtimeVersionInfo.firstInstallTime ||
-                runtimeVersionInfo.lastUpdateTime) && (
-                <div className="pt-2 border-t border-blue-200/70 dark:border-blue-800/60 grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-slate-700 dark:text-slate-300">
-                  {runtimeVersionInfo.deviceModel && (
-                    <div>
-                      <span className="font-bold">مدل دستگاه اندرویدی: </span>
-                      <span dir="ltr">{runtimeVersionInfo.deviceModel}</span>
-                      {runtimeVersionInfo.androidRelease
-                        ? ` (Android ${runtimeVersionInfo.androidRelease})`
-                        : ''}
-                    </div>
-                  )}
-                  {runtimeVersionInfo.firstInstallTime && (
-                    <div>
-                      <span className="font-bold">زمان اولین نصب APK: </span>
-                      <span>
-                        {new Date(runtimeVersionInfo.firstInstallTime).toLocaleString('fa-IR')}
-                      </span>
-                    </div>
-                  )}
-                  {runtimeVersionInfo.lastUpdateTime && (
-                    <div>
-                      <span className="font-bold">زمان آخرین به‌روزرسانی APK: </span>
-                      <span>
-                        {new Date(runtimeVersionInfo.lastUpdateTime).toLocaleString('fa-IR')}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
+            {/* راهنمای کوتاه و ساده به‌روزرسانی برنامه */}
+            <div className="p-4 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/70 flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0 mt-0.5">
+                <RefreshCw className="w-4 h-4" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-xs sm:text-sm font-extrabold text-emerald-950 dark:text-emerald-200">
+                  به‌روزرسانی برنامه
+                </h4>
+                <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                  با انتشار هر نسخه جدید، می‌توانید فایل نصب جدید را دانلود کرده و مستقیماً روی نسخه قبلی نصب کنید. نیازی به حذف نسخه قبلی نیست و اطلاعات و تنظیمات برنامه نیز حفظ خواهند شد.
+                </p>
+              </div>
             </div>
           </div>
 
-          {/* کارت تضمین به‌روزرسانی مستقیم اندروید (Update بدون نیاز به Uninstall) و حفظ داده‌ها */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-emerald-200 dark:border-emerald-900/70 p-5 space-y-3.5">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 flex items-center justify-center shrink-0">
-                  <RefreshCw className="w-5 h-5" />
-                </div>
-                <div>
-                  <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                    سازوکار دائمی به‌روزرسانی مستقیم اندروید (In-Place APK Update)
-                  </h4>
-                  <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-bold">
-                    نصب نسخه‌های جدید با گزینه Update بدون نیاز به حذف (Uninstall) نسخه قبلی
-                  </p>
-                </div>
+          {/* کارت ۲: طراحی، معماری و معرفی سازنده برنامه */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-3.5">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-[#163B6D] dark:text-sky-300 flex items-center justify-center shrink-0">
+                <UserCheck className="w-5 h-5" />
               </div>
-
-              <ul className="text-xs text-slate-600 dark:text-slate-300 space-y-2 leading-relaxed list-disc list-inside">
-                <li>
-                  <span className="font-bold text-slate-900 dark:text-white">
-                    امضای دیجیتال دائمی و یکسان (Permanent Signing Key):
-                  </span>{' '}
-                  تمامی نسخه‌های APK با کلید امضای اختصاصی و ثابت سامانه نسیم امضا می‌شوند تا اندروید همیشه بسته جدید را ادامه معتبر نسخه قبلی تشخیص دهد.
-                </li>
-                <li>
-                  <span className="font-bold text-slate-900 dark:text-white">
-                    افزایش خودکار کد نسخه (Strictly Increasing versionCode):
-                  </span>{' '}
-                  کد نسخه عددی طبق فرمول{' '}
-                  <code className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[11px]" dir="ltr">
-                    major × 10000 + minor × 100 + patch
-                  </code>{' '}
-                  به‌صورت خودکار از نسخه برنامه محاسبه می‌شود (در این نسخه:{' '}
-                  <span className="font-bold tabular-nums">
-                    {toPersianDigits(runtimeVersionInfo.versionCode)}
-                  </span>
-                  ).
-                </li>
-                <li>
-                  <span className="font-bold text-slate-900 dark:text-white">
-                    شناسه بسته ثابت:
-                  </span>{' '}
-                  شناسه{' '}
-                  <code className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[11px]" dir="ltr">
-                    ir.nasim.payroll
-                  </code>{' '}
-                  در تمام نسخه‌ها ثابت است و هنگام اجرای فایل APK جدید، سیستم‌عامل اندروید مستقیماً دکمه{' '}
-                  <span className="font-extrabold text-emerald-700 dark:text-emerald-400">
-                    Update (به‌روزرسانی)
-                  </span>{' '}
-                  را نمایش می‌دهد.
-                </li>
-              </ul>
-
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[11px] space-y-1">
-                <div className="font-bold text-slate-700 dark:text-slate-300">
-                  اثر انگشت گواهی امضای دائمی APK (SHA-256 Certificate Fingerprint):
-                </div>
-                <div
-                  className="font-mono text-[10px] text-slate-600 dark:text-slate-400 break-all select-all"
-                  dir="ltr"
-                >
-                  {runtimeVersionInfo.signingSha256}
-                </div>
+              <div className="space-y-1.5">
+                <h4 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                  طراحی و معماری سامانه: دکتر مهندس حسن‌پور
+                </h4>
+                <p className="text-xs font-bold text-[#163B6D] dark:text-sky-300">
+                  دکتر حسن‌پور، پزشک و مهندس نرم‌افزار
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  منطبق بر قانون کار، بخشنامه‌های شورای عالی کار، سازمان تأمین اجتماعی و جدول مالیاتی پلکانی
+                </p>
               </div>
-            </div>
-
-            {/* کارت وضعیت پایگاه داده محلی و تضمین حفظ ۱۰۰٪ اطلاعات در به‌روزرسانی‌ها */}
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 flex items-center justify-center shrink-0">
-                    <Database className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                      حفظ خودکار اطلاعات کاربر در به‌روزرسانی‌ها
-                    </h4>
-                    <p className="text-[11px] text-slate-500">
-                      معماری ذخیره‌سازی دوگانه IndexedDB + LocalStorage Mirror
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleExportBackupFile}
-                  className="px-3 py-1.5 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>پشتیبان فوری</span>
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                  <div className="text-[11px] text-slate-500">کارگاه‌های ثبت‌شده</div>
-                  <div className="text-base font-extrabold tabular-nums text-slate-900 dark:text-white mt-0.5">
-                    {toPersianDigits(dbSnapshot.workshops.length)}
-                  </div>
-                </div>
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                  <div className="text-[11px] text-slate-500">پرسنل سامانه</div>
-                  <div className="text-base font-extrabold tabular-nums text-slate-900 dark:text-white mt-0.5">
-                    {toPersianDigits(dbSnapshot.employees.length)}
-                  </div>
-                </div>
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                  <div className="text-[11px] text-slate-500">قراردادهای کاری</div>
-                  <div className="text-base font-extrabold tabular-nums text-slate-900 dark:text-white mt-0.5">
-                    {toPersianDigits(dbSnapshot.contracts.length)}
-                  </div>
-                </div>
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                  <div className="text-[11px] text-slate-500">سوابق کارکرد ماهانه</div>
-                  <div className="text-base font-extrabold tabular-nums text-slate-900 dark:text-white mt-0.5">
-                    {toPersianDigits(dbSnapshot.attendanceRecords.length)}
-                  </div>
-                </div>
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                  <div className="text-[11px] text-slate-500">فیش‌های نهایی‌شده</div>
-                  <div className="text-base font-extrabold tabular-nums text-slate-900 dark:text-white mt-0.5">
-                    {toPersianDigits(dbSnapshot.finalizedPayslips.length)}
-                  </div>
-                </div>
-                <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
-                  <div className="text-[11px] text-slate-500">وام، مساعده و سال مالی</div>
-                  <div className="text-base font-extrabold tabular-nums text-slate-900 dark:text-white mt-0.5">
-                    {toPersianDigits(dbSnapshot.loans.length)} وام ·{' '}
-                    {toPersianDigits(dbSnapshot.fiscalYears.length)} سال
-                  </div>
-                </div>
-              </div>
-
-              {upgradeHistory.length > 0 && (
-                <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-[11px] space-y-1.5">
-                  <div className="font-extrabold text-emerald-900 dark:text-emerald-200">
-                    تاریخچه ارتقا و تأیید حفظ داده‌ها در این دستگاه:
-                  </div>
-                  <div className="space-y-1 max-h-28 overflow-y-auto">
-                    {upgradeHistory.slice(0, 5).map((item, idx) => (
-                      <div
-                        key={`${item.toVersion}-${idx}`}
-                        className="flex flex-wrap items-center justify-between gap-2 text-slate-700 dark:text-slate-300"
-                      >
-                        <span>
-                          {item.fromVersion ? (
-                            <>
-                              ارتقا از <strong dir="ltr">v{item.fromVersion}</strong> به{' '}
-                              <strong dir="ltr">v{item.toVersion}</strong> (کد{' '}
-                              {toPersianDigits(item.toVersionCode)})
-                            </>
-                          ) : (
-                            <>
-                              نصب/تأیید نسخه <strong dir="ltr">v{item.toVersion}</strong> (کد{' '}
-                              {toPersianDigits(item.toVersionCode)})
-                            </>
-                          )}
-                        </span>
-                        <span className="text-emerald-700 dark:text-emerald-400 font-bold">
-                          حفظ کامل ({toPersianDigits(item.preservedWorkshops)} کارگاه،{' '}
-                          {toPersianDigits(item.preservedEmployees)} پرسنل،{' '}
-                          {toPersianDigits(item.preservedAttendance)} کارکرد)
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
           </div>
 
-          {/* شناسنامه طراحی و توسعه */}
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="space-y-0.5">
-              <div className="font-extrabold text-slate-900 dark:text-white">
-                طراحی و معماری سامانه: دکتر (مهندس) حسن‌پور
+          {/* کارت ۳: فناوری‌های توسعه برنامه (مستندسازی واقعی ساختار پروژه) */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
+            <div className="flex items-center gap-2.5 pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-[#163B6D] dark:text-sky-300 flex items-center justify-center shrink-0">
+                <Layers className="w-4 h-4" />
               </div>
-              <div className="text-slate-500">
-                منطبق بر قانون کار جمهوری اسلامی ایران، بخشنامه‌های شورای عالی کار، سازمان تأمین اجتماعی و جدول مالیاتی پلکانی
+              <div>
+                <h4 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                  فناوری‌های توسعه برنامه
+                </h4>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  نسخه‌های دسکتاپ، موبایل و وب از یک هسته رابط کاربری و موتور محاسباتی مشترک استفاده می‌کنند.
+                </p>
               </div>
             </div>
-            <div className="text-[11px] font-bold text-[#163B6D] dark:text-sky-300 tabular-nums" dir="ltr">
-              NasimPayroll v{runtimeVersionInfo.versionName} (Build {runtimeVersionInfo.versionCode})
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs">
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 space-y-1">
+                <div className="font-extrabold text-slate-900 dark:text-white">
+                  رابط کاربری (UI)
+                </div>
+                <div className="text-[#163B6D] dark:text-sky-300 font-bold" dir="ltr">
+                  React 19 · Tailwind CSS 4 · Lucide
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                  پیاده‌سازی رابط کاربری سریع، مدرن و کاملاً واکنش‌گرا برای نمایشگرهای موبایل و دسکتاپ.
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 space-y-1">
+                <div className="font-extrabold text-slate-900 dark:text-white">
+                  زبان‌های برنامه‌نویسی
+                </div>
+                <div className="text-[#163B6D] dark:text-sky-300 font-bold" dir="ltr">
+                  TypeScript · Rust · Java
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                  TypeScript برای هسته مشترک و محاسبات حقوق، Rust برای لایه بومی ویندوز و Java برای پل بومی اندروید.
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 space-y-1">
+                <div className="font-extrabold text-slate-900 dark:text-white">
+                  فناوری نسخه دسکتاپ (ویندوز)
+                </div>
+                <div className="text-[#163B6D] dark:text-sky-300 font-bold" dir="ltr">
+                  Tauri 2 (WebView2) · Electron
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                  ساخت فایل نصب سبک و بومی ویندوز با دسترسی مستقیم به پنجره ذخیره فایل سیستم‌عامل.
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 space-y-1">
+                <div className="font-extrabold text-slate-900 dark:text-white">
+                  فناوری نسخه موبایل (اندروید و آیفون)
+                </div>
+                <div className="text-[#163B6D] dark:text-sky-300 font-bold" dir="ltr">
+                  Capacitor 6 · Android SDK
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                  اجرای هسته مشترک در قالب اپلیکیشن بومی موبایل همراه با ذخیره مستقیم فایل‌ها و چاپ بومی.
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 space-y-1">
+                <div className="font-extrabold text-slate-900 dark:text-white">
+                  مدیریت و ذخیره‌سازی اطلاعات (Database)
+                </div>
+                <div className="text-[#163B6D] dark:text-sky-300 font-bold" dir="ltr">
+                  IndexedDB · LocalStorage
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                  ذخیره‌سازی کاملاً آفلاین و پایدار روی دستگاه کاربر به‌همراه پشتیبان‌گیری و بازیابی JSON.
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/80 space-y-1">
+                <div className="font-extrabold text-slate-900 dark:text-white">
+                  ساخت پروژه و تولید خروجی‌ها
+                </div>
+                <div className="text-[#163B6D] dark:text-sky-300 font-bold" dir="ltr">
+                  Vite 8 · esbuild · jsPDF · html-to-image
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                  کامپایل سریع نسخه وب/آفلاین و تولید دقیق فیش حقوقی در قالب‌های PDF، تصویر PNG، HTML و اکسل.
+                </p>
+              </div>
             </div>
           </div>
         </div>
