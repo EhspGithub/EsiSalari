@@ -10,6 +10,8 @@ export interface WorkshopPayslipAppearance {
   combinedFileName?: string | null;
   /** @deprecated Legacy single alignment preserved for backward compatibility */
   alignment: PayslipStampAlignment;
+  /** جایگاه لوگوی مجموعه در سربرگ فیش حقوقی (پیش‌فرض: بالا، سمت چپ) */
+  logoAlignment?: PayslipStampAlignment;
   /** جایگاه مهر و امضای کارفرما در پاورقی فیش (پیش‌فرض: سمت راست) */
   employerAlignment?: PayslipStampAlignment;
   /** جایگاه امضا و تأیید کارگر در پاورقی فیش (پیش‌فرض: سمت چپ) */

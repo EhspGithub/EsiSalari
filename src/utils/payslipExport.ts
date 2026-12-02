@@ -5,6 +5,8 @@ import { formatToman, getMonthName, toPersianDigits } from './numberToPersianWor
 import { getShiftRotationLabel, splitPersianFullName } from './payrollEngine';
 import { buildUnifiedPayslipNotes } from './payslipHelpers';
 
+export type PayslipSaveStatus = 'saved' | 'cancelled';
+
 export interface PayslipExportResult {
   fileName: string;
   format: 'pdf' | 'html' | 'png';
@@ -12,6 +14,8 @@ export interface PayslipExportResult {
   blob: Blob;
   blobUrl: string;
   dataUrl?: string;
+  status: PayslipSaveStatus;
+  savedPath?: string;
 }
 
 function escapeHtml(raw: string | number | undefined | null): string {
@@ -59,6 +63,190 @@ function triggerBrowserDownload(blobUrl: string, fileName: string): void {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
+}
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const res = String(reader.result || '');
+      const commaIdx = res.indexOf(',');
+      resolve(commaIdx >= 0 ? res.slice(commaIdx + 1) : res);
+    };
+    reader.onerror = () => reject(new Error('خطا در آماده‌سازی داده فایل خروجی.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function isMobileOrCapacitorEnvironment(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const win = window as Window & {
+    Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
+  };
+  if (win.Capacitor && typeof win.Capacitor.isNativePlatform === 'function' && win.Capacitor.isNativePlatform()) {
+    return true;
+  }
+  const ua = navigator.userAgent || '';
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+}
+
+interface NativeSaveDialogResponse {
+  status: 'saved' | 'cancelled' | 'error';
+  savedPath?: string;
+  fileName?: string;
+  error?: string;
+}
+
+/**
+ * ذخیره مستقیم و متناسب با معماری محیط اجرا:
+ * ۱. دسکتاپ ویندوز Tauri 2: باز کردن پنجره استاندارد Save File ویندوز از طریق فرمان امن Rust (`save_payslip_file`)
+ * ۲. دسکتاپ ویندوز Electron: باز کردن پنجره استاندارد Save File ویندوز از طریق IPC (`nasimElectronAPI.savePayslipFile`)
+ * ۳. نسخه موبایل (Android / iOS): دانلود یا اشتراک‌گذاری مستقیم با Share Sheet استاندارد سیستم‌عامل بدون پرسیدن مسیر
+ * ۴. نسخه HTML مستقل و مرورگر دسکتاپ: استفاده از `window.showSaveFilePicker` در صورت پشتیبانی مرورگر، و در غیر این صورت دانلود مستقیم مرورگر
+ */
+async function saveExportedFileCrossPlatform(params: {
+  blob: Blob;
+  blobUrl: string;
+  defaultFileName: string;
+  format: 'pdf' | 'html' | 'png';
+  mimeType: string;
+}): Promise<{ status: PayslipSaveStatus; fileName: string; savedPath?: string }> {
+  const { blob, blobUrl, defaultFileName, format, mimeType } = params;
+  const win = (typeof window !== 'undefined' ? window : {}) as Window & {
+    nasimElectronAPI?: {
+      isElectron?: boolean;
+      savePayslipFile?: (payload: {
+        defaultFileName: string;
+        format: 'pdf' | 'html' | 'png';
+        base64Data: string;
+      }) => Promise<NativeSaveDialogResponse>;
+    };
+    __TAURI__?: {
+      core?: {
+        invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<NativeSaveDialogResponse>;
+      };
+    };
+    __TAURI_INTERNALS__?: {
+      invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<NativeSaveDialogResponse>;
+    };
+    showSaveFilePicker?: (options?: unknown) => Promise<{
+      name?: string;
+      createWritable: () => Promise<{
+        write: (data: Blob) => Promise<void>;
+        close: () => Promise<void>;
+      }>;
+    }>;
+  };
+
+  // ۱. بررسی محیط دسکتاپ Tauri 2
+  const tauriInvoke = win.__TAURI__?.core?.invoke || win.__TAURI_INTERNALS__?.invoke;
+  if (typeof tauriInvoke === 'function') {
+    const base64Data = await blobToBase64(blob);
+    const res = await tauriInvoke('save_payslip_file', {
+      defaultFileName,
+      format,
+      base64Data,
+    });
+    if (res?.status === 'cancelled') {
+      return { status: 'cancelled', fileName: defaultFileName };
+    }
+    if (res?.status === 'error') {
+      throw new Error(res.error || 'خطا در ذخیره فایل در مسیر انتخاب‌شده.');
+    }
+    return {
+      status: 'saved',
+      fileName: res?.fileName || defaultFileName,
+      savedPath: res?.savedPath,
+    };
+  }
+
+  // ۲. بررسی محیط دسکتاپ Electron
+  if (win.nasimElectronAPI && typeof win.nasimElectronAPI.savePayslipFile === 'function') {
+    const base64Data = await blobToBase64(blob);
+    const res = await win.nasimElectronAPI.savePayslipFile({
+      defaultFileName,
+      format,
+      base64Data,
+    });
+    if (res?.status === 'cancelled') {
+      return { status: 'cancelled', fileName: defaultFileName };
+    }
+    if (res?.status === 'error') {
+      throw new Error(res.error || 'خطا در ذخیره فایل در مسیر انتخاب‌شده.');
+    }
+    return {
+      status: 'saved',
+      fileName: res?.fileName || defaultFileName,
+      savedPath: res?.savedPath,
+    };
+  }
+
+  // ۳. بررسی محیط موبایل (Android و iOS) — بدون پرسیدن مسیر، ذخیره یا Share Sheet مستقیم سیستم‌عامل
+  if (isMobileOrCapacitorEnvironment()) {
+    try {
+      const file = new File([blob], defaultFileName, { type: mimeType });
+      const nav = navigator as Navigator & {
+        canShare?: (data?: ShareData) => boolean;
+      };
+      if (typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [file] }))) {
+        await nav.share({
+          title: defaultFileName,
+          text: `فیش حقوقی — ${defaultFileName}`,
+          files: [file],
+        });
+        return { status: 'saved', fileName: defaultFileName };
+      }
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') {
+        return { status: 'cancelled', fileName: defaultFileName };
+      }
+    }
+    triggerBrowserDownload(blobUrl, defaultFileName);
+    return { status: 'saved', fileName: defaultFileName };
+  }
+
+  // ۴. محیط مرورگر دسکتاپ و نسخه HTML مستقل: استفاده از File System Access API (Save As Dialog) در صورت پشتیبانی
+  if (typeof win.showSaveFilePicker === 'function') {
+    try {
+      const acceptMap: Record<'pdf' | 'html' | 'png', Record<string, string[]>> = {
+        pdf: { 'application/pdf': ['.pdf'] },
+        html: { 'text/html': ['.html', '.htm'] },
+        png: { 'image/png': ['.png'] },
+      };
+      const descriptionMap: Record<'pdf' | 'html' | 'png', string> = {
+        pdf: 'فایل PDF فیش حقوقی',
+        html: 'فایل HTML فیش حقوقی',
+        png: 'تصویر PNG فیش حقوقی',
+      };
+      const handle = await win.showSaveFilePicker({
+        suggestedName: defaultFileName,
+        types: [
+          {
+            description: descriptionMap[format],
+            accept: acceptMap[format],
+          },
+        ],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return {
+        status: 'saved',
+        fileName: handle.name || defaultFileName,
+        savedPath: handle.name || defaultFileName,
+      };
+    } catch (err) {
+      const errName = (err as Error)?.name;
+      if (errName === 'AbortError') {
+        return { status: 'cancelled', fileName: defaultFileName };
+      }
+      // اگر مرورگر داخل iframe یا پروتکل file:// اجازه showSaveFilePicker نداد، به دانلود استاندارد مرورگر برگرد
+    }
+  }
+
+  // ۵. دانلود استاندارد مرورگر (Fallback مطمئن)
+  triggerBrowserDownload(blobUrl, defaultFileName);
+  return { status: 'saved', fileName: defaultFileName };
 }
 
 /**
@@ -625,28 +813,58 @@ export function buildStandalonePayslipBodyHtml(
     })
     .join('');
 
-  const logoHtml = resolvedLogoDataUrl
+  const logoAlignment: PayslipStampAlignment =
+    resolvedStampConfig?.logoAlignment ?? 'left';
+
+  const logoBoxHtml = resolvedLogoDataUrl
     ? `<div class="logo-box"><img src="${resolvedLogoDataUrl}" alt="${escapeHtml(workshop.name)}" /></div>`
-    : `<div class="logo-fallback">${escapeHtml(workshop.name)}</div>`;
+    : '';
+
+  const metaBlockHtml = `
+    <div class="header-meta">
+      <div><span class="lbl">شماره فیش:</span> <strong class="c-num">${escapeHtml(toPersianDigits(payroll.payslipNumber))}</strong></div>
+      <div><span class="lbl">تاریخ صدور فیش:</span> <strong class="c-num c-navy">${escapeHtml(toPersianDigits(payroll.issueDate))}</strong></div>
+      <div><span class="lbl">وضعیت فیش:</span> <span class="badge ${statusBadgeClass}">${escapeHtml(statusBadgeText)}</span></div>
+    </div>`;
+
+  const centerTitleBlockHtml = `
+    <div class="header-center">
+      ${logoAlignment === 'center' && logoBoxHtml ? `<div style="display:flex;justify-content:center;margin-bottom:6px;">${logoBoxHtml}</div>` : ''}
+      <div class="header-kicker">صورت‌حساب و فیش حقوق و دستمزد ماهانه</div>
+      <h1 class="header-title">${escapeHtml(workshop.name)}</h1>
+      <div class="header-sub">${escapeHtml(workshop.departmentSubtitle || 'مدیریت منابع انسانی و امور کارکنان')}</div>
+      <div class="header-code c-num">کد کارگاهی بیمه: ${escapeHtml(toPersianDigits(workshop.socialSecurityCode))}</div>
+    </div>`;
+
+  let rightSlotHtml = metaBlockHtml;
+  let leftSlotHtml = '';
+
+  if (logoAlignment === 'right') {
+    if (logoBoxHtml) {
+      rightSlotHtml = `<div style="display:flex;justify-content:flex-start;">${logoBoxHtml}</div>`;
+      leftSlotHtml = `<div style="display:flex;justify-content:flex-end;">${metaBlockHtml}</div>`;
+    } else {
+      rightSlotHtml = metaBlockHtml;
+      leftSlotHtml = '<div></div>';
+    }
+  } else if (logoAlignment === 'center') {
+    rightSlotHtml = metaBlockHtml;
+    leftSlotHtml = '<div></div>';
+  } else {
+    // پیش‌فرض: بالا، سمت چپ
+    rightSlotHtml = metaBlockHtml;
+    leftSlotHtml = logoBoxHtml ? `<div class="header-logo">${logoBoxHtml}</div>` : '<div></div>';
+  }
 
   return `
     <div class="payslip-sheet" dir="rtl" style="direction:rtl;width:1120px;max-width:100%;background:#ffffff;color:#0f172a;">
       <style>${DESKTOP_PAYSLIP_CSS}</style>
       <div class="sheet-inner">
-        <!-- سربرگ -->
+        <!-- سربرگ با پشتیبانی از محل لوگو (بالا، وسط | بالا، سمت راست | بالا، سمت چپ) -->
         <div class="header-grid">
-          <div class="header-meta">
-            <div><span class="lbl">شماره فیش:</span> <strong class="c-num">${escapeHtml(toPersianDigits(payroll.payslipNumber))}</strong></div>
-            <div><span class="lbl">تاریخ صدور فیش:</span> <strong class="c-num c-navy">${escapeHtml(toPersianDigits(payroll.issueDate))}</strong></div>
-            <div><span class="lbl">وضعیت فیش:</span> <span class="badge ${statusBadgeClass}">${escapeHtml(statusBadgeText)}</span></div>
-          </div>
-          <div class="header-center">
-            <div class="header-kicker">صورت‌حساب و فیش حقوق و دستمزد ماهانه</div>
-            <h1 class="header-title">${escapeHtml(workshop.name)}</h1>
-            <div class="header-sub">${escapeHtml(workshop.departmentSubtitle || 'مدیریت منابع انسانی و امور کارکنان')}</div>
-            <div class="header-code c-num">کد کارگاهی بیمه: ${escapeHtml(toPersianDigits(workshop.socialSecurityCode))}</div>
-          </div>
-          <div class="header-logo">${logoHtml}</div>
+          ${rightSlotHtml}
+          ${centerTitleBlockHtml}
+          ${leftSlotHtml}
         </div>
 
         <!-- ۱. مشخصات فردی و سازمانی پرسنل -->
@@ -835,26 +1053,34 @@ export function buildStandalonePayslipHtml(
 }
 
 /**
- * دانلود فایل HTML مستقل و آفلاین فیش حقوقی (با ساختار کامل دسکتاپ)
+ * ذخیره فایل HTML مستقل و آفلاین فیش حقوقی (با پنجره انتخاب مسیر در ویندوز و دانلود/اشتراک مستقیم در موبایل)
  */
-export function downloadPayslipHtml(
+export async function downloadPayslipHtml(
   payroll: CalculatedPayrollResult,
   hasExplicitAttendance: boolean
-): PayslipExportResult {
+): Promise<PayslipExportResult> {
   const html = buildStandalonePayslipHtml(payroll, hasExplicitAttendance, true);
   const mimeType = 'text/html;charset=utf-8';
   const blob = new Blob(['\uFEFF' + html], { type: mimeType });
   const blobUrl = URL.createObjectURL(blob);
-  const fileName = `${getPayslipBaseFileName(payroll)}.html`;
+  const defaultFileName = `${getPayslipBaseFileName(payroll)}.html`;
 
-  triggerBrowserDownload(blobUrl, fileName);
+  const saveRes = await saveExportedFileCrossPlatform({
+    blob,
+    blobUrl,
+    defaultFileName,
+    format: 'html',
+    mimeType: 'text/html',
+  });
 
   return {
-    fileName,
+    fileName: saveRes.fileName,
     format: 'html',
     mimeType: 'text/html',
     blob,
     blobUrl,
+    status: saveRes.status,
+    savedPath: saveRes.savedPath,
   };
 }
 
@@ -1023,32 +1249,40 @@ async function renderDesktopPayslipToPngDataUrl(
 }
 
 /**
- * دانلود تصویر باکیفیت PNG از فیش حقوقی (قالب کامل دسکتاپ)
+ * ذخیره تصویر باکیفیت PNG از فیش حقوقی (با پنجره انتخاب مسیر در ویندوز و دانلود/اشتراک مستقیم در موبایل)
  */
 export async function downloadPayslipPng(
   payroll: CalculatedPayrollResult,
   hasExplicitAttendance: boolean
 ): Promise<PayslipExportResult> {
   const { dataUrl } = await renderDesktopPayslipToPngDataUrl(payroll, hasExplicitAttendance);
-  const fileName = `${getPayslipBaseFileName(payroll)}.png`;
+  const defaultFileName = `${getPayslipBaseFileName(payroll)}.png`;
   const mimeType = 'image/png';
   const blob = dataUrlToBlob(dataUrl);
   const blobUrl = URL.createObjectURL(blob);
 
-  triggerBrowserDownload(blobUrl, fileName);
+  const saveRes = await saveExportedFileCrossPlatform({
+    blob,
+    blobUrl,
+    defaultFileName,
+    format: 'png',
+    mimeType,
+  });
 
   return {
-    fileName,
+    fileName: saveRes.fileName,
     format: 'png',
     mimeType,
     blob,
     blobUrl,
     dataUrl,
+    status: saveRes.status,
+    savedPath: saveRes.savedPath,
   };
 }
 
 /**
- * تولید و دانلود فایل PDF واقعی A4 افقی از فیش حقوقی (با قالب کامل دسکتاپ در موبایل و دسکتاپ)
+ * تولید و ذخیره فایل PDF واقعی A4 افقی از فیش حقوقی (با پنجره انتخاب مسیر در ویندوز و دانلود/اشتراک مستقیم در موبایل)
  */
 export async function downloadPayslipPdf(
   payroll: CalculatedPayrollResult,
@@ -1085,20 +1319,28 @@ export async function downloadPayslipPdf(
   const y = margin;
 
   pdf.addImage(dataUrl, 'PNG', x, y, renderW, renderH, undefined, 'FAST');
-  const fileName = `${getPayslipBaseFileName(payroll)}.pdf`;
+  const defaultFileName = `${getPayslipBaseFileName(payroll)}.pdf`;
   const mimeType = 'application/pdf';
   const arrayBuffer = pdf.output('arraybuffer');
   const blob = new Blob([arrayBuffer], { type: mimeType });
   const blobUrl = URL.createObjectURL(blob);
 
-  triggerBrowserDownload(blobUrl, fileName);
+  const saveRes = await saveExportedFileCrossPlatform({
+    blob,
+    blobUrl,
+    defaultFileName,
+    format: 'pdf',
+    mimeType,
+  });
 
   return {
-    fileName,
+    fileName: saveRes.fileName,
     format: 'pdf',
     mimeType,
     blob,
     blobUrl,
     dataUrl,
+    status: saveRes.status,
+    savedPath: saveRes.savedPath,
   };
 }

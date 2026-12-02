@@ -18,9 +18,6 @@ import {
   Image as ImageIcon,
   FileEdit,
   Loader2,
-  Share2,
-  ExternalLink,
-  X,
 } from 'lucide-react';
 import {
   AttendanceRecord,
@@ -45,9 +42,7 @@ import {
   downloadPayslipHtml,
   downloadPayslipPdf,
   downloadPayslipPng,
-  PayslipExportResult,
   printPayslipDesktopLayout,
-  shareOrOpenExportedPayslip,
 } from '../utils/payslipExport';
 
 interface PayslipA4ViewProps {
@@ -100,18 +95,11 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
     null
   );
   const [busyExport, setBusyExport] = useState<'print' | 'pdf' | 'html' | 'image' | null>(null);
-  const [lastExportResult, setLastExportResult] = useState<PayslipExportResult | null>(null);
 
   useEffect(() => {
     if (payroll) {
       setIssueDateDraft(payroll.issueDate);
     }
-    setLastExportResult((prev) => {
-      if (prev?.blobUrl) {
-        URL.revokeObjectURL(prev.blobUrl);
-      }
-      return null;
-    });
   }, [payroll?.employee.id, payroll?.attendance.year, payroll?.attendance.month, payroll?.issueDate]);
 
   const filteredPayrolls = useMemo(() => {
@@ -171,6 +159,10 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
         resolvedStampConfig.stampImageDataUrl ||
         resolvedStampConfig.signatureImageDataUrl)
   );
+
+  // جایگاه لوگوی مجموعه در سربرگ فیش (پیش‌فرض: بالا، سمت چپ)
+  const logoAlignment: PayslipStampAlignment =
+    resolvedStampConfig?.logoAlignment ?? 'left';
 
   // جایگاه مستقل مهر و امضای کارفرما (پیش‌فرض: راست) و امضای کارگر (پیش‌فرض: چپ)
   const employerAlignment: PayslipStampAlignment =
@@ -270,37 +262,49 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
     }
   };
 
-  const updateExportResult = (result: PayslipExportResult) => {
-    setLastExportResult((prev) => {
-      if (prev?.blobUrl && prev.blobUrl !== result.blobUrl) {
-        URL.revokeObjectURL(prev.blobUrl);
-      }
-      return result;
-    });
-  };
-
   const handleExportPdf = async () => {
     setBusyExport('pdf');
     try {
       const res = await downloadPayslipPdf(payroll, hasExplicitAttendance);
-      updateExportResult(res);
-      showToast(`فایل PDF فیش حقوقی (${res.fileName}) با ساختار کامل دسکتاپ آماده و دانلود شد.`);
-    } catch {
-      showToast('خطا در تولید فایل PDF؛ پنجره چاپ/ذخیره PDF باز شد.', 'error');
-      await printPayslipDesktopLayout(payroll, hasExplicitAttendance);
+      if (res.blobUrl) {
+        setTimeout(() => URL.revokeObjectURL(res.blobUrl), 15000);
+      }
+      if (res.status === 'saved') {
+        showToast(
+          res.savedPath
+            ? `فایل PDF فیش حقوقی (${res.fileName}) با موفقیت ذخیره شد.`
+            : `فایل PDF فیش حقوقی (${res.fileName}) آماده و ذخیره شد.`
+        );
+      }
+    } catch (err) {
+      showToast(
+        (err as Error)?.message || 'خطا در تولید یا ذخیره فایل PDF فیش حقوقی.',
+        'error'
+      );
     } finally {
       setBusyExport(null);
     }
   };
 
-  const handleExportHtml = () => {
+  const handleExportHtml = async () => {
     setBusyExport('html');
     try {
-      const res = downloadPayslipHtml(payroll, hasExplicitAttendance);
-      updateExportResult(res);
-      showToast(`فایل HTML مستقل و آفلاین فیش حقوقی (${res.fileName}) آماده و دانلود شد.`);
-    } catch {
-      showToast('خطا در تولید خروجی HTML فیش حقوقی.', 'error');
+      const res = await downloadPayslipHtml(payroll, hasExplicitAttendance);
+      if (res.blobUrl) {
+        setTimeout(() => URL.revokeObjectURL(res.blobUrl), 15000);
+      }
+      if (res.status === 'saved') {
+        showToast(
+          res.savedPath
+            ? `فایل HTML فیش حقوقی (${res.fileName}) با موفقیت ذخیره شد.`
+            : `فایل HTML فیش حقوقی (${res.fileName}) آماده و ذخیره شد.`
+        );
+      }
+    } catch (err) {
+      showToast(
+        (err as Error)?.message || 'خطا در تولید یا ذخیره فایل HTML فیش حقوقی.',
+        'error'
+      );
     } finally {
       setBusyExport(null);
     }
@@ -310,10 +314,21 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
     setBusyExport('image');
     try {
       const res = await downloadPayslipPng(payroll, hasExplicitAttendance);
-      updateExportResult(res);
-      showToast(`تصویر باکیفیت فیش حقوقی (${res.fileName}) با ساختار کامل دسکتاپ آماده و دانلود شد.`);
-    } catch {
-      showToast('خطا در تولید تصویر فیش حقوقی.', 'error');
+      if (res.blobUrl) {
+        setTimeout(() => URL.revokeObjectURL(res.blobUrl), 15000);
+      }
+      if (res.status === 'saved') {
+        showToast(
+          res.savedPath
+            ? `تصویر فیش حقوقی (${res.fileName}) با موفقیت ذخیره شد.`
+            : `تصویر فیش حقوقی (${res.fileName}) آماده و ذخیره شد.`
+        );
+      }
+    } catch (err) {
+      showToast(
+        (err as Error)?.message || 'خطا در تولید یا ذخیره تصویر فیش حقوقی.',
+        'error'
+      );
     } finally {
       setBusyExport(null);
     }
@@ -784,79 +799,6 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
             </div>
           )}
 
-          {lastExportResult && (
-            <div className="p-3.5 sm:p-4 rounded-2xl bg-[#EEF4FC] dark:bg-slate-900 border-2 border-[#1D4E89]/35 dark:border-sky-800 space-y-3 shadow-xs">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-xs font-extrabold text-[#12335D] dark:text-sky-200 truncate">
-                      فایل خروجی آماده مشاهده، دانلود و اشتراک‌گذاری است
-                    </div>
-                    <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 truncate mt-0.5" dir="rtl">
-                      نام فایل: {lastExportResult.fileName}
-                    </div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setLastExportResult(null)}
-                  title="بستن کادر خروجی"
-                  className="p-1 rounded-lg text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer shrink-0"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <a
-                  href={lastExportResult.blobUrl}
-                  download={lastExportResult.fileName}
-                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-extrabold shadow-xs transition-colors"
-                >
-                  <FileDown className="w-3.5 h-3.5 shrink-0" />
-                  <span>دانلود مستقیم فایل</span>
-                </a>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    shareOrOpenExportedPayslip(lastExportResult);
-                  }}
-                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs transition-colors cursor-pointer"
-                >
-                  <Share2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>ذخیره در گوشی / اشتراک‌گذاری</span>
-                </button>
-
-                <a
-                  href={lastExportResult.blobUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-50 border border-[#B9CEEA] dark:border-slate-700 text-[#163B6D] dark:text-sky-200 text-xs font-extrabold transition-colors"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                  <span>مشاهده و باز کردن فایل</span>
-                </a>
-              </div>
-
-              {lastExportResult.format === 'png' && lastExportResult.dataUrl && (
-                <div className="pt-1 space-y-1.5">
-                  <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                    پیش‌نمایش تصویر تولیدشده (در موبایل می‌توانید روی تصویر نگه دارید و گزینه Save Image را بزنید):
-                  </div>
-                  <div className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white p-2 overflow-x-auto">
-                    <img
-                      src={lastExportResult.dataUrl}
-                      alt={lastExportResult.fileName}
-                      className="w-full max-w-[820px] h-auto mx-auto rounded-lg"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
           {!hasExplicitAttendance && !payroll.isFinalized && (
             <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-bold flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <span className="leading-relaxed">
@@ -890,74 +832,90 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
         dir="rtl"
       >
         <div className={`${compactPreview ? 'p-4 sm:p-5' : 'p-4 sm:p-7'} space-y-4`}>
-          {/* سربرگ فیش (راست: شماره فیش، تاریخ صدور و وضعیت فیش | وسط: نام و عنوان کارگاه | چپ: لوگوی کارگاه) */}
-          <div className="payslip-print-header grid grid-cols-12 items-center pb-4 border-b-2 border-slate-300 gap-4">
-            {/* سمت راست: شماره فیش، تاریخ صدور فیش و وضعیت فیش */}
-            <div className="col-span-12 sm:col-span-4 text-xs space-y-1.5 text-slate-800">
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-slate-500">شماره فیش:</span>
-                <span className="font-extrabold tabular-nums text-slate-900">
-                  {toPersianDigits(payroll.payslipNumber)}
-                </span>
+          {/* سربرگ فیش با پشتیبانی از محل لوگو (بالا، وسط | بالا، سمت راست | بالا، سمت چپ) */}
+          {(() => {
+            const logoBoxNode = resolvedLogoDataUrl ? (
+              <div className="h-16 max-w-[150px] flex items-center justify-center p-1 border border-slate-200 rounded-xl bg-white">
+                <img
+                  src={resolvedLogoDataUrl}
+                  alt={`لوگوی ${workshop.name}`}
+                  className="max-h-14 max-w-[140px] w-auto h-auto object-contain"
+                />
               </div>
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-slate-500">تاریخ صدور فیش:</span>
-                <span className="font-extrabold tabular-nums text-[#102C54]">
-                  {toPersianDigits(payroll.issueDate)}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="font-semibold text-slate-500">وضعیت فیش:</span>
-                <span
-                  className={`px-2 py-0.5 rounded text-[11px] font-extrabold ${
-                    payroll.isFinalized
-                      ? 'bg-emerald-100 text-emerald-800'
-                      : 'bg-amber-100 text-amber-800'
-                  }`}
-                >
-                  {payroll.isFinalized
-                    ? 'قطعی و نهایی‌شده'
-                    : hasExplicitAttendance
-                    ? 'ثبت موقت (قابل ویرایش)'
-                    : 'پیش‌نویس محاسباتی'}
-                </span>
-              </div>
-            </div>
+            ) : null;
 
-            {/* وسط: نام و عنوان کارگاه */}
-            <div className="col-span-12 sm:col-span-4 text-center space-y-1">
-              <div className="text-[11px] font-bold text-[#163B6D]">
-                صورت‌حساب و فیش حقوق و دستمزد ماهانه
+            const metaBlockNode = (
+              <div className="text-xs space-y-1.5 text-slate-800">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-slate-500">شماره فیش:</span>
+                  <span className="font-extrabold tabular-nums text-slate-900">
+                    {toPersianDigits(payroll.payslipNumber)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-slate-500">تاریخ صدور فیش:</span>
+                  <span className="font-extrabold tabular-nums text-[#102C54]">
+                    {toPersianDigits(payroll.issueDate)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-slate-500">وضعیت فیش:</span>
+                  <span
+                    className={`px-2 py-0.5 rounded text-[11px] font-extrabold ${
+                      payroll.isFinalized
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {payroll.isFinalized
+                      ? 'قطعی و نهایی‌شده'
+                      : hasExplicitAttendance
+                      ? 'ثبت موقت (قابل ویرایش)'
+                      : 'پیش‌نویس محاسباتی'}
+                  </span>
+                </div>
               </div>
-              <h2 className="text-lg sm:text-xl font-extrabold text-[#102C54] tracking-tight">
-                {workshop.name}
-              </h2>
-              <p className="text-xs font-medium text-slate-600">
-                {workshop.departmentSubtitle || 'مدیریت منابع انسانی و امور کارکنان'}
-              </p>
-              <p className="text-[11px] text-slate-500 tabular-nums">
-                کد کارگاهی بیمه: {toPersianDigits(workshop.socialSecurityCode)}
-              </p>
-            </div>
+            );
 
-            {/* سمت چپ: لوگوی کارگاه */}
-            <div className="col-span-12 sm:col-span-4 flex justify-center sm:justify-end">
-              {resolvedLogoDataUrl ? (
-                <div className="h-16 max-w-[150px] flex items-center justify-center p-1 border border-slate-200 rounded-xl bg-white">
-                  <img
-                    src={resolvedLogoDataUrl}
-                    alt={`لوگوی ${workshop.name}`}
-                    className="max-h-14 max-w-[140px] w-auto h-auto object-contain"
-                  />
+            return (
+              <div className="payslip-print-header grid grid-cols-12 items-center pb-4 border-b-2 border-slate-300 gap-4">
+                {/* ستون سمت راست */}
+                <div className="col-span-12 sm:col-span-4 flex items-center justify-start">
+                  {logoAlignment === 'right' ? (logoBoxNode || metaBlockNode) : metaBlockNode}
                 </div>
-              ) : (
-                <div className="h-16 px-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 flex items-center justify-center gap-2 text-slate-500 text-[11px] font-bold">
-                  <Building2 className="w-4 h-4 text-[#163B6D]" />
-                  <span>{workshop.name}</span>
+
+                {/* ستون وسط: عنوان کارگاه (و لوگو در حالت بالا، وسط) */}
+                <div className="col-span-12 sm:col-span-4 text-center space-y-1">
+                  {logoAlignment === 'center' && logoBoxNode && (
+                    <div className="flex justify-center mb-1.5">{logoBoxNode}</div>
+                  )}
+                  <div className="text-[11px] font-bold text-[#163B6D]">
+                    صورت‌حساب و فیش حقوق و دستمزد ماهانه
+                  </div>
+                  <h2 className="text-lg sm:text-xl font-extrabold text-[#102C54] tracking-tight">
+                    {workshop.name}
+                  </h2>
+                  <p className="text-xs font-medium text-slate-600">
+                    {workshop.departmentSubtitle || 'مدیریت منابع انسانی و امور کارکنان'}
+                  </p>
+                  <p className="text-[11px] text-slate-500 tabular-nums">
+                    کد کارگاهی بیمه: {toPersianDigits(workshop.socialSecurityCode)}
+                  </p>
                 </div>
-              )}
-            </div>
-          </div>
+
+                {/* ستون سمت چپ */}
+                <div className="col-span-12 sm:col-span-4 flex items-center justify-center sm:justify-end">
+                  {logoAlignment === 'right'
+                    ? logoBoxNode
+                      ? metaBlockNode
+                      : null
+                    : logoAlignment === 'left'
+                    ? logoBoxNode
+                    : null}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* بخش ۲: مشخصات پرسنل (نام، نام خانوادگی، سمت شغلی، کد ملی، واحد سازمانی، شماره پرسنلی، تاریخ استخدام، نوع استخدام، ماه و سال مربوط به فیش) */}
           <div className="rounded-xl border border-slate-300 bg-slate-50/80 p-3.5">
