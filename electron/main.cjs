@@ -30,10 +30,14 @@ ipcMain.handle('nasim:save-payslip-file', async (event, payload) => {
 
     const filters =
       format === 'pdf'
-        ? [{ name: 'فایل PDF فیش حقوقی (*.pdf)', extensions: ['pdf'] }]
+        ? [{ name: 'فایل PDF (*.pdf)', extensions: ['pdf'] }]
         : format === 'html'
-        ? [{ name: 'فایل HTML فیش حقوقی (*.html)', extensions: ['html', 'htm'] }]
-        : [{ name: 'تصویر PNG فیش حقوقی (*.png)', extensions: ['png'] }];
+        ? [{ name: 'فایل HTML (*.html)', extensions: ['html', 'htm'] }]
+        : format === 'csv'
+        ? [{ name: 'فایل اکسل / CSV (*.csv)', extensions: ['csv'] }]
+        : format === 'json'
+        ? [{ name: 'فایل پشتیبان JSON (*.json)', extensions: ['json'] }]
+        : [{ name: 'تصویر PNG (*.png)', extensions: ['png'] }];
 
     const result = await dialog.showSaveDialog(win || undefined, {
       title: 'انتخاب محل ذخیره فایل فیش حقوقی',
@@ -62,7 +66,7 @@ ipcMain.handle('nasim:save-payslip-file', async (event, payload) => {
 
 ipcMain.handle('nasim:get-app-info', () => {
   const versionName = app.getVersion();
-  const parts = String(versionName || '1.11.0')
+  const parts = String(versionName || '1.12.1')
     .split('.')
     .map((n) => parseInt(n, 10) || 0);
   const versionCode = (parts[0] || 1) * 10000 + (parts[1] || 0) * 100 + (parts[2] || 0);

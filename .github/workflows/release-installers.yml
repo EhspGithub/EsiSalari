@@ -45,7 +45,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: release-standalone-html
-          path: release-builds/NasimPayroll-Standalone-v*.html
+          path: release-builds/NasimPayroll-Web-HTML-v*.html
 
   build-windows-exe:
     name: Build Windows Electron Installer (.exe)
@@ -84,7 +84,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: release-windows-exe
-          path: release-builds/NasimPayroll-Setup-v*.exe
+          path: release-builds/NasimPayroll-Windows-Electron-v*.exe
 
   build-android-apk:
     name: Build Android Installer (.apk)
@@ -211,14 +211,14 @@ jobs:
         run: |
           VERSION=$(node -p "require('./package.json').version")
           mkdir -p release-builds
-          zip -r "release-builds/NasimPayroll-iOS-v${VERSION}.zip" ios dist capacitor.config.json
-          test -s "release-builds/NasimPayroll-iOS-v${VERSION}.zip"
+          zip -r "release-builds/NasimPayroll-iPhone-iOS-v${VERSION}.zip" ios dist capacitor.config.json
+          test -s "release-builds/NasimPayroll-iPhone-iOS-v${VERSION}.zip"
 
       - name: Upload iOS Artifact
         uses: actions/upload-artifact@v4
         with:
           name: release-ios-package
-          path: release-builds/NasimPayroll-iOS-v*.zip
+          path: release-builds/NasimPayroll-iPhone-iOS-v*.zip
 
   publish-github-release:
     name: Publish GitHub Release with All Installers
@@ -254,7 +254,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: "سامانه جامع حقوق و دستمزد نسیم — نسخه ${{ steps.meta.outputs.tag }}"
+          name: "اپلیکیشن حقوق و دستمزد نسیم — نسخه ${{ steps.meta.outputs.tag }}"
           draft: false
           prerelease: false
           generate_release_notes: true
