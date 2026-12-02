@@ -44,6 +44,7 @@ import {
   PERSIAN_MONTHS,
   toPersianDigits,
 } from '../utils/numberToPersianWords';
+import { downloadDataFileCrossPlatform } from '../utils/payslipExport';
 
 interface LoansAndAdvancesViewProps {
   employees: Employee[];
@@ -792,13 +793,25 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
       [headers.join(','), ...rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))].join(
         '\n'
       );
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Loans-Report-${reportKind}-${selectedYear}-${selectedMonth}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const defaultFileName = `Loans-Report-${reportKind}-${selectedYear}-${selectedMonth}.csv`;
+    downloadDataFileCrossPlatform({
+      content: csv,
+      defaultFileName,
+      format: 'csv',
+      mimeType: 'text/csv;charset=utf-8;',
+    })
+      .then((res) => {
+        if (res.status === 'saved') {
+          notify(
+            res.savedPath
+              ? `فایل اکسل گزارش وام و مساعده با موفقیت در «${res.savedPath}» ذخیره شد.`
+              : `فایل اکسل گزارش وام و مساعده (${res.fileName}) با موفقیت دانلود شد.`
+          );
+        }
+      })
+      .catch(() => {
+        notify('خطا در ذخیره فایل اکسل گزارش وام و مساعده.');
+      });
   };
 
   // =========================================================================

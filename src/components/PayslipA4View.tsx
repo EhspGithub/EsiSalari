@@ -560,8 +560,8 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
       if (res.status === 'saved') {
         showToast(
           res.savedPath
-            ? `فایل PDF فیش حقوقی (${res.fileName}) با موفقیت ذخیره شد.`
-            : `فایل PDF فیش حقوقی (${res.fileName}) آماده و ذخیره شد.`
+            ? `فایل PDF فیش حقوقی با موفقیت در «${res.savedPath}» ذخیره شد.`
+            : `فایل PDF فیش حقوقی (${res.fileName}) با موفقیت ذخیره شد.`
         );
       }
     } catch (err) {
@@ -584,8 +584,8 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
       if (res.status === 'saved') {
         showToast(
           res.savedPath
-            ? `فایل HTML فیش حقوقی (${res.fileName}) با موفقیت ذخیره شد.`
-            : `فایل HTML فیش حقوقی (${res.fileName}) آماده و ذخیره شد.`
+            ? `فایل HTML فیش حقوقی با موفقیت در «${res.savedPath}» ذخیره شد.`
+            : `فایل HTML فیش حقوقی (${res.fileName}) با موفقیت ذخیره شد.`
         );
       }
     } catch (err) {
@@ -608,8 +608,8 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
       if (res.status === 'saved') {
         showToast(
           res.savedPath
-            ? `تصویر فیش حقوقی (${res.fileName}) با موفقیت ذخیره شد.`
-            : `تصویر فیش حقوقی (${res.fileName}) آماده و ذخیره شد.`
+            ? `تصویر فیش حقوقی با موفقیت در «${res.savedPath}» ذخیره شد.`
+            : `تصویر فیش حقوقی (${res.fileName}) با موفقیت ذخیره شد.`
         );
       }
     } catch (err) {

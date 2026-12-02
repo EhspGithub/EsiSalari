@@ -1048,7 +1048,7 @@ export default function App() {
             {!sidebarCollapsed && (
               <div className="leading-tight">
                 <div className="font-extrabold text-[13px] text-white whitespace-nowrap">
-                  سامانه حقوق و دستمزد
+                  اپلیکیشن حقوق و دستمزد
                 </div>
                 <div className="font-extrabold text-sm text-sky-300 whitespace-nowrap">
                   نسیم
@@ -1097,7 +1097,7 @@ export default function App() {
 
         {!sidebarCollapsed && (
           <div className="px-4 py-3 border-t border-white/10 text-[11px] text-slate-300 space-y-1">
-            <div className="font-bold text-slate-100">سامانه حقوق و دستمزد نسیم</div>
+            <div className="font-bold text-slate-100">اپلیکیشن حقوق و دستمزد نسیم</div>
             <button
               type="button"
               onClick={() => {
@@ -1262,7 +1262,7 @@ export default function App() {
                   <Calculator className="w-5 h-5 text-sky-200" />
                 </div>
                 <h1 className="text-sm sm:text-base font-extrabold tracking-tight text-white whitespace-nowrap truncate">
-                  سامانه حقوق و دستمزد نسیم
+                  اپلیکیشن حقوق و دستمزد نسیم
                 </h1>
               </div>
 

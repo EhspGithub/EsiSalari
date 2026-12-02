@@ -119,18 +119,27 @@ if (!gradleContent.includes('nasimPermanent')) {
 fs.writeFileSync(buildGradlePath, gradleContent, 'utf8');
 console.log(`  Updated ${buildGradlePath} with versionCode=${versionCode}, versionName="${versionName}" and permanent signingConfig.`);
 
-// ۳. اطمینان از فعال بودن allowBackup در AndroidManifest.xml جهت حفظ کامل داده‌های کاربر
+// ۳. اطمینان از فعال بودن allowBackup و مجوز ذخیره فایل در AndroidManifest.xml
 const manifestPath = path.join(androidAppDir, 'src', 'main', 'AndroidManifest.xml');
 if (fs.existsSync(manifestPath)) {
   let manifest = fs.readFileSync(manifestPath, 'utf8');
   if (manifest.includes('android:allowBackup="false"')) {
     manifest = manifest.replace('android:allowBackup="false"', 'android:allowBackup="true"');
-    fs.writeFileSync(manifestPath, manifest, 'utf8');
   }
-  console.log(`  Verified AndroidManifest.xml allowBackup=true.`);
+  if (!manifest.includes('WRITE_EXTERNAL_STORAGE')) {
+    manifest = manifest.replace(
+      '<application',
+      '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />\n    <application'
+    );
+  }
+  fs.writeFileSync(manifestPath, manifest, 'utf8');
+  console.log(`  Verified AndroidManifest.xml allowBackup=true and storage permissions.`);
 }
 
-// ۴. تزریق پل بومی (NasimAndroidBridge) در MainActivity.java برای خوانش مستقیم نسخه واقعی APK از PackageManager اندروید
+// ۴. تزریق پل بومی (NasimAndroidBridge) در MainActivity.java برای:
+//    - خوانش مستقیم نسخه واقعی APK از PackageManager اندروید
+//    - ذخیره مستقیم فایل‌ها (PDF, PNG, HTML, CSV, JSON) در پوشه عمومی Downloads گوشی (Download/NasimPayroll) + باز کردن پنجره اشتراک‌گذاری/مشاهده
+//    - چاپ بومی اسناد HTML از طریق Android PrintManager
 const mainActivityDir = path.join(
   androidAppDir,
   'src',
@@ -145,17 +154,36 @@ const mainActivityPath = path.join(mainActivityDir, 'MainActivity.java');
 
 const mainActivityJava = `package ir.nasim.payroll;
 
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.print.PrintAttributes;
+import android.print.PrintDocumentAdapter;
+import android.print.PrintManager;
+import android.provider.MediaStore;
+import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
+import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
+    private WebView printWebView;
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -192,6 +220,164 @@ public class MainActivity extends BridgeActivity {
                 return obj.toString();
             } catch (Exception e) {
                 return "{}";
+            }
+        }
+
+        @JavascriptInterface
+        public String saveBase64FileToDownloads(String base64Data, String fileName, String mimeType, boolean openOrShareAfterSave) {
+            JSONObject result = new JSONObject();
+            try {
+                String cleanBase64 = base64Data != null ? base64Data : "";
+                int commaIndex = cleanBase64.indexOf(',');
+                if (commaIndex >= 0) {
+                    cleanBase64 = cleanBase64.substring(commaIndex + 1);
+                }
+                byte[] bytes = Base64.decode(cleanBase64, Base64.DEFAULT);
+
+                String safeFileName = (fileName != null && !fileName.trim().isEmpty())
+                    ? fileName.trim().replaceAll("[\\\\\\\\/:*?\\"<>|]+", "_")
+                    : ("NasimPayroll_" + System.currentTimeMillis());
+                String resolvedMime = (mimeType != null && !mimeType.trim().isEmpty())
+                    ? mimeType.trim()
+                    : "application/octet-stream";
+
+                Uri savedUri = null;
+                String displayPath = "پوشه دانلودهای گوشی (Download/NasimPayroll/" + safeFileName + ")";
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ContentResolver resolver = getContentResolver();
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.MediaColumns.DISPLAY_NAME, safeFileName);
+                    values.put(MediaStore.MediaColumns.MIME_TYPE, resolvedMime);
+                    values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/NasimPayroll");
+                    savedUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (savedUri != null) {
+                        try (OutputStream os = resolver.openOutputStream(savedUri)) {
+                            if (os != null) {
+                                os.write(bytes);
+                                os.flush();
+                            }
+                        }
+                    }
+                } else {
+                    File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                    File nasimDir = new File(downloadsDir, "NasimPayroll");
+                    if (!nasimDir.exists()) {
+                        nasimDir.mkdirs();
+                    }
+                    File outFile = new File(nasimDir, safeFileName);
+                    try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                        fos.write(bytes);
+                        fos.flush();
+                    }
+                    try {
+                        savedUri = FileProvider.getUriForFile(
+                            MainActivity.this,
+                            getPackageName() + ".fileprovider",
+                            outFile
+                        );
+                    } catch (Exception ignored) {
+                        savedUri = null;
+                    }
+                }
+
+                // Fallback copy in app cache for reliable Intent sharing if MediaStore URI isn't present
+                if (savedUri == null) {
+                    File exportCacheDir = new File(getCacheDir(), "exports");
+                    if (!exportCacheDir.exists()) {
+                        exportCacheDir.mkdirs();
+                    }
+                    File cacheFile = new File(exportCacheDir, safeFileName);
+                    try (FileOutputStream fos = new FileOutputStream(cacheFile)) {
+                        fos.write(bytes);
+                        fos.flush();
+                    }
+                    try {
+                        savedUri = FileProvider.getUriForFile(
+                            MainActivity.this,
+                            getPackageName() + ".fileprovider",
+                            cacheFile
+                        );
+                    } catch (Exception ignored) {
+                        savedUri = null;
+                    }
+                }
+
+                final Uri finalUri = savedUri;
+                final String finalFileName = safeFileName;
+                final String finalMime = resolvedMime;
+                final String finalDisplayPath = displayPath;
+
+                runOnUiThread(() -> {
+                    Toast.makeText(
+                        MainActivity.this,
+                        "ذخیره شد در: " + finalDisplayPath,
+                        Toast.LENGTH_LONG
+                    ).show();
+
+                    if (openOrShareAfterSave && finalUri != null) {
+                        try {
+                            Intent shareIntent = new Intent(Intent.ACTION_SEND);
+                            shareIntent.setType(finalMime);
+                            shareIntent.putExtra(Intent.EXTRA_STREAM, finalUri);
+                            shareIntent.putExtra(Intent.EXTRA_TITLE, finalFileName);
+                            shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            Intent chooser = Intent.createChooser(shareIntent, "باز کردن یا اشتراک‌گذاری فایل: " + finalFileName);
+                            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            startActivity(chooser);
+                        } catch (Exception ignored) {
+                        }
+                    }
+                });
+
+                result.put("status", "saved");
+                result.put("fileName", safeFileName);
+                result.put("savedPath", displayPath);
+                if (savedUri != null) {
+                    result.put("uri", savedUri.toString());
+                }
+                return result.toString();
+            } catch (Exception e) {
+                try {
+                    result.put("status", "error");
+                    result.put("error", e.getMessage() != null ? e.getMessage() : "خطا در ذخیره فایل در حافظه گوشی");
+                } catch (Exception ignored) {
+                }
+                return result.toString();
+            }
+        }
+
+        @JavascriptInterface
+        public boolean printHtmlDocument(String htmlContent, String jobTitle) {
+            try {
+                final String safeTitle = (jobTitle != null && !jobTitle.trim().isEmpty())
+                    ? jobTitle.trim()
+                    : "NasimPayroll_Document";
+                runOnUiThread(() -> {
+                    try {
+                        WebView webView = new WebView(MainActivity.this);
+                        webView.getSettings().setJavaScriptEnabled(false);
+                        webView.setWebViewClient(new WebViewClient() {
+                            @Override
+                            public void onPageFinished(WebView view, String url) {
+                                PrintManager printManager = (PrintManager) getSystemService(Context.PRINT_SERVICE);
+                                if (printManager != null) {
+                                    PrintDocumentAdapter adapter = view.createPrintDocumentAdapter(safeTitle);
+                                    PrintAttributes.Builder builder = new PrintAttributes.Builder();
+                                    builder.setMediaSize(PrintAttributes.MediaSize.ISO_A4);
+                                    printManager.print(safeTitle, adapter, builder.build());
+                                }
+                                printWebView = null;
+                            }
+                        });
+                        printWebView = webView;
+                        webView.loadDataWithBaseURL("file:///android_asset/", htmlContent, "text/html", "UTF-8", null);
+                    } catch (Exception ignored) {
+                    }
+                });
+                return true;
+            } catch (Exception e) {
+                return false;
             }
         }
     }
