@@ -758,13 +758,13 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
 
   return (
     <div className="space-y-4">
-      {/* کارت عنوان متمایز و کم‌ارتفاع تنظیمات حقوق */}
-      <div className="bg-[#EEF4FC] dark:bg-slate-800/85 rounded-2xl border border-[#CFDEF2] dark:border-slate-700 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      {/* کارت عنوان متمایز و کم‌ارتفاع تنظیمات حقوق (هماهنگ با کارت عنوان صفحه اصلی) */}
+      <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+          <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
             <Sliders className="w-4 h-4" />
           </div>
-          <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+          <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
             تنظیمات حقوق و مزایا (آیتم‌های سفارشی، فردی و دوره‌ای)
           </h2>
         </div>
@@ -773,7 +773,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
           <button
             type="button"
             onClick={openCreateItemModal}
-            className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] sm:text-xs font-bold shadow-sm transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white border border-emerald-400/30 text-[11px] sm:text-xs font-bold shadow-sm transition-colors cursor-pointer whitespace-nowrap"
           >
             <Plus className="w-4 h-4 shrink-0" />
             <span className="truncate">افزودن آیتم حقوقی</span>
@@ -784,8 +784,8 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
             onClick={() => setShowMatrixView((v) => !v)}
             className={`inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl border text-[11px] sm:text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ${
               showMatrixView
-                ? 'bg-blue-50 dark:bg-blue-950/50 border-blue-400 text-blue-800 dark:text-blue-200'
-                : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800'
+                ? 'bg-white text-[#12335D] border-white shadow-xs'
+                : 'border-white/25 bg-white/15 text-white hover:bg-white/25'
             }`}
           >
             <Users className="w-3.5 h-3.5 shrink-0" />
@@ -795,16 +795,16 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
           <button
             type="button"
             onClick={() => setShowAuditLog((v) => !v)}
-            className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl border border-white/25 bg-white/15 hover:bg-white/25 text-white text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap"
           >
-            <History className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            <History className="w-3.5 h-3.5 text-sky-200 shrink-0" />
             <span className="truncate">تاریخچه ({toPersianDigits(auditLogs.length)})</span>
           </button>
 
           <button
             type="button"
             onClick={handleResetRecommendedPolicy}
-            className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white border border-rose-700 shadow-xs text-[11px] sm:text-xs font-bold cursor-pointer transition-colors whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white border border-rose-400/40 shadow-xs text-[11px] sm:text-xs font-bold cursor-pointer transition-colors whitespace-nowrap"
           >
             <RotateCcw className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">بازنشانی ضرایب</span>

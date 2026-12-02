@@ -1445,13 +1445,13 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
         </div>
       )}
 
-      {/* کارت عنوان متمایز و کم‌ارتفاع «مساعده‌ها و وام‌ها» (۳ دکمه در یک ردیف در موبایل و دسکتاپ) */}
-      <div className="bg-[#EEF4FC] dark:bg-slate-800/85 rounded-2xl border border-[#CFDEF2] dark:border-slate-700 px-4 py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
+      {/* کارت عنوان متمایز و کم‌ارتفاع «مساعده‌ها و وام‌ها» (هماهنگ با کارت عنوان صفحه اصلی) */}
+      <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+          <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
             <Wallet className="w-4 h-4" />
           </div>
-          <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white whitespace-nowrap truncate">
+          <h2 className="text-sm sm:text-base font-extrabold text-white whitespace-nowrap truncate">
             مساعده‌ها و وام‌ها
           </h2>
         </div>
@@ -1462,8 +1462,8 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
             onClick={() => setViewMode('manage')}
             className={`inline-flex items-center justify-center h-9 px-2 sm:px-3.5 rounded-xl text-[11px] sm:text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap min-w-0 ${
               viewMode === 'manage'
-                ? 'bg-white dark:bg-slate-900 text-[#163B6D] dark:text-white border border-[#B9CEEA] dark:border-slate-700 shadow-xs'
-                : 'bg-white/60 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 hover:bg-white border border-transparent'
+                ? 'bg-white text-[#12335D] border border-white shadow-xs'
+                : 'bg-white/15 text-white hover:bg-white/25 border border-white/20'
             }`}
           >
             <span className="truncate">مدیریت تسهیلات</span>
@@ -1473,8 +1473,8 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
             onClick={() => setViewMode('reports')}
             className={`inline-flex items-center justify-center h-9 px-2 sm:px-3.5 rounded-xl text-[11px] sm:text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap min-w-0 ${
               viewMode === 'reports'
-                ? 'bg-white dark:bg-slate-900 text-[#163B6D] dark:text-white border border-[#B9CEEA] dark:border-slate-700 shadow-xs'
-                : 'bg-white/60 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 hover:bg-white border border-transparent'
+                ? 'bg-white text-[#12335D] border border-white shadow-xs'
+                : 'bg-white/15 text-white hover:bg-white/25 border border-white/20'
             }`}
           >
             <span className="truncate">گزارش‌های تحلیلی</span>
@@ -1483,7 +1483,7 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
             type="button"
             onClick={openCreateModal}
             disabled={employees.length === 0}
-            className="inline-flex items-center justify-center gap-1 h-9 px-2 sm:px-4 rounded-xl bg-[#163B6D] hover:bg-[#102C54] disabled:opacity-50 text-white text-[11px] sm:text-xs font-extrabold cursor-pointer whitespace-nowrap min-w-0 shadow-xs"
+            className="inline-flex items-center justify-center gap-1 h-9 px-2 sm:px-4 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white border border-emerald-400/30 text-[11px] sm:text-xs font-extrabold cursor-pointer whitespace-nowrap min-w-0 shadow-xs"
           >
             <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
             <span className="truncate">ثبت تسهیلات جدید</span>

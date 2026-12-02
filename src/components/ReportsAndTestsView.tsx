@@ -441,17 +441,17 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
 
     return (
       <div className="space-y-4">
-        <div className="bg-[#EEF4FC] dark:bg-slate-800/85 rounded-2xl border border-[#CFDEF2] dark:border-slate-700 px-4 py-3 space-y-3">
+        <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
                 <FileSpreadsheet className="w-4 h-4" />
               </div>
               <div className="min-w-0">
-                <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+                <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
                   گزارش لیست حقوق، بیمه و مالیات ({periodReport.periodLabel})
                 </h2>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                <p className="text-[11px] text-sky-100/85">
                   فیلتر مستقل سال مالی، کارگاه و بازه ماهانه ({toPersianDigits(periodReport.rows.length)} نفر)
                 </p>
               </div>
@@ -462,7 +462,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                 type="button"
                 onClick={handleExportExcelCsv}
                 disabled={periodReport.rows.length === 0}
-                className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white border border-emerald-400/30 text-xs font-bold cursor-pointer whitespace-nowrap"
               >
                 <FileSpreadsheet className="w-4 h-4 shrink-0" />
                 <span>خروجی Excel (CSV)</span>
@@ -471,7 +471,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                 type="button"
                 onClick={() => window.print()}
                 disabled={periodReport.rows.length === 0}
-                className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl bg-[#163B6D] hover:bg-[#102C54] disabled:opacity-50 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-50 text-white border border-white/25 text-xs font-bold cursor-pointer whitespace-nowrap"
               >
                 <Printer className="w-4 h-4 shrink-0" />
                 <span>چاپ گزارش</span>
@@ -480,15 +480,15 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
           </div>
 
           {/* نوار فیلترهای مستقل گزارش‌گیری (کارگاه، سال مالی، نوع دوره و ماه / بازه ماه) */}
-          <div className="grid grid-cols-2 lg:flex lg:flex-wrap items-end gap-2 sm:gap-2.5 pt-2.5 border-t border-[#C6D7EE]/70 dark:border-slate-700">
+          <div className="grid grid-cols-2 lg:flex lg:flex-wrap items-end gap-2 sm:gap-2.5 pt-2.5 border-t border-white/15">
             <div className="min-w-0 lg:min-w-[180px]">
-              <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+              <label className="block text-[10px] font-bold text-sky-100 mb-1">
                 کارگاه
               </label>
               <select
                 value={workshopFilter}
                 onChange={(e) => setWorkshopFilter(e.target.value)}
-                className="w-full px-2.5 h-9 rounded-xl border border-[#C6D7EE] dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                className="w-full px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
               >
                 <option value="all">همه کارگاه‌ها ({toPersianDigits(workshops.length)})</option>
                 {workshops.map((w) => (
@@ -500,13 +500,13 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
             </div>
 
             <div className="min-w-0 lg:min-w-[115px]">
-              <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+              <label className="block text-[10px] font-bold text-sky-100 mb-1">
                 سال مالی گزارش
               </label>
               <select
                 value={reportYear}
                 onChange={(e) => setReportYear(Number(e.target.value))}
-                className="w-full px-2.5 h-9 rounded-xl border border-[#C6D7EE] dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                className="w-full px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
               >
                 {reportYearOptions.map((yr) => (
                   <option key={yr} value={yr}>
@@ -517,10 +517,10 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
             </div>
 
             <div className="col-span-2 sm:col-span-1 lg:w-auto">
-              <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+              <label className="block text-[10px] font-bold text-sky-100 mb-1">
                 نوع بازه زمانی
               </label>
-              <div className="grid grid-cols-2 p-0.5 h-9 rounded-xl border border-[#C6D7EE] dark:border-slate-700 bg-white dark:bg-slate-900">
+              <div className="grid grid-cols-2 p-0.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900">
                 <button
                   type="button"
                   onClick={() => setReportPeriodMode('single')}
@@ -548,13 +548,13 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
 
             {reportPeriodMode === 'single' ? (
               <div className="col-span-2 sm:col-span-1 lg:min-w-[140px]">
-                <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                <label className="block text-[10px] font-bold text-sky-100 mb-1">
                   ماه گزارش
                 </label>
                 <select
                   value={reportMonth}
                   onChange={(e) => setReportMonth(Number(e.target.value))}
-                  className="w-full px-2.5 h-9 rounded-xl border border-[#C6D7EE] dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                  className="w-full px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
                 >
                   {PERSIAN_MONTHS.map((m) => (
                     <option key={m.id} value={m.id}>
@@ -566,7 +566,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
             ) : (
               <>
                 <div className="min-w-0 lg:min-w-[130px]">
-                  <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                  <label className="block text-[10px] font-bold text-sky-100 mb-1">
                     از ماه
                   </label>
                   <select
@@ -578,7 +578,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                         setReportToMonth(nextFrom);
                       }
                     }}
-                    className="w-full px-2.5 h-9 rounded-xl border border-[#C6D7EE] dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                    className="w-full px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
                   >
                     {PERSIAN_MONTHS.map((m) => (
                       <option key={m.id} value={m.id}>
@@ -589,7 +589,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                 </div>
 
                 <div className="min-w-0 lg:min-w-[130px]">
-                  <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                  <label className="block text-[10px] font-bold text-sky-100 mb-1">
                     تا ماه
                   </label>
                   <select
@@ -601,7 +601,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                         setReportFromMonth(nextTo);
                       }
                     }}
-                    className="w-full px-2.5 h-9 rounded-xl border border-[#C6D7EE] dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                    className="w-full px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
                   >
                     {PERSIAN_MONTHS.map((m) => (
                       <option key={m.id} value={m.id}>
@@ -614,8 +614,8 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
             )}
 
             <div className="col-span-2 lg:mr-auto flex items-center justify-between lg:justify-end gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 h-9 rounded-xl bg-white/80 dark:bg-slate-900/70 border border-[#C6D7EE] dark:border-slate-700 text-[11px] font-bold text-[#163B6D] dark:text-sky-300">
-                <CalendarRange className="w-3.5 h-3.5 shrink-0" />
+              <span className="inline-flex items-center gap-1.5 px-2.5 h-9 rounded-xl bg-white/15 border border-white/20 text-[11px] font-bold text-white">
+                <CalendarRange className="w-3.5 h-3.5 text-sky-200 shrink-0" />
                 <span>دوره فعال: {periodReport.periodLabel}</span>
               </span>
             </div>
@@ -804,15 +804,24 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
   // حالت ۲: منوی یکپارچه «تنظیمات و راهنما» (۴ تب منظم: پشتیبانی و پاکسازی، سال مالی، تنظیمات ظاهر فیش حقوقی، راهنما و آموزش)
   return (
     <div className="space-y-4">
-      <div className="bg-[#EEF4FC] dark:bg-slate-800/85 rounded-2xl border border-[#CFDEF2] dark:border-slate-700 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 p-1 bg-white/80 dark:bg-slate-900 rounded-xl border border-[#C6D7EE] dark:border-slate-700 w-full sm:w-auto">
+      <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
+            <BookOpen className="w-4 h-4" />
+          </div>
+          <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
+            تنظیمات و راهنما
+          </h2>
+        </div>
+
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 p-1 bg-white/10 rounded-xl border border-white/15 w-full lg:w-auto">
           <button
             type="button"
             onClick={() => setSettingsTab('backup')}
             className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
               settingsTab === 'backup'
-                ? 'bg-[#163B6D] text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                ? 'bg-white text-[#12335D] shadow-xs'
+                : 'text-white/90 hover:bg-white/15'
             }`}
           >
             <Database className="w-4 h-4 shrink-0" />
@@ -824,8 +833,8 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
             onClick={() => setSettingsTab('fiscal_years')}
             className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
               settingsTab === 'fiscal_years'
-                ? 'bg-[#163B6D] text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                ? 'bg-white text-[#12335D] shadow-xs'
+                : 'text-white/90 hover:bg-white/15'
             }`}
           >
             <CalendarRange className="w-4 h-4 shrink-0" />
@@ -837,8 +846,8 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
             onClick={() => setSettingsTab('payslip_appearance')}
             className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
               settingsTab === 'payslip_appearance'
-                ? 'bg-[#163B6D] text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                ? 'bg-white text-[#12335D] shadow-xs'
+                : 'text-white/90 hover:bg-white/15'
             }`}
           >
             <Stamp className="w-4 h-4 shrink-0" />
@@ -850,8 +859,8 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
             onClick={() => setSettingsTab('guide')}
             className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
               settingsTab === 'guide'
-                ? 'bg-[#163B6D] text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                ? 'bg-white text-[#12335D] shadow-xs'
+                : 'text-white/90 hover:bg-white/15'
             }`}
           >
             <BookOpen className="w-4 h-4 shrink-0" />

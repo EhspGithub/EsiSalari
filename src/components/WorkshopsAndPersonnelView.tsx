@@ -625,21 +625,21 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
 
   return (
     <div className="space-y-4">
-      {/* کارت عنوان متمایز و کم‌ارتفاع منوی پرسنل یا کارگاه‌ها */}
-      <div className="bg-[#EEF4FC] dark:bg-slate-800/85 rounded-2xl border border-[#CFDEF2] dark:border-slate-700 px-4 py-3 flex items-center justify-between gap-3">
+      {/* کارت عنوان متمایز و کم‌ارتفاع منوی پرسنل یا کارگاه‌ها (هماهنگ با کارت عنوان صفحه اصلی) */}
+      <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 flex items-center justify-between gap-3">
         {activeSubTab === 'personnel' ? (
           <>
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
                 <Users className="w-4 h-4" />
               </div>
-              <h2 className="text-xs sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+              <h2 className="text-xs sm:text-base font-extrabold text-white truncate">
                 مدیریت پرسنل و تاریخچه قراردادها ({toPersianDigits(employees.length)} نفر)
               </h2>
             </div>
             <button
               onClick={openNewEmployeeForm}
-              className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 h-9 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white border border-emerald-400/30 text-xs font-bold shadow-xs transition-colors cursor-pointer shrink-0 whitespace-nowrap"
             >
               <UserPlus className="w-4 h-4" />
               <span>ثبت کارمند جدید</span>
@@ -647,10 +647,10 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
           </>
         ) : (
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
               <Building2 className="w-4 h-4" />
             </div>
-            <h2 className="text-xs sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+            <h2 className="text-xs sm:text-base font-extrabold text-white truncate">
               مدیریت کارگاه‌ها و شرکت‌ها ({toPersianDigits(workshops.length)} کارگاه)
             </h2>
           </div>

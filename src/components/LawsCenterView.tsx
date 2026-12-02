@@ -158,21 +158,21 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* کارت عنوان متمایز و کم‌ارتفاع بیمه، مالیات و قوانین */}
-      <div className="bg-[#EEF4FC] dark:bg-slate-800/85 rounded-2xl border border-[#CFDEF2] dark:border-slate-700 px-4 py-3 space-y-3">
+      {/* کارت عنوان متمایز و کم‌ارتفاع بیمه، مالیات و قوانین (هماهنگ با کارت عنوان صفحه اصلی) */}
+      <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
               <ShieldCheck className="w-4 h-4" />
             </div>
-            <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+            <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
               بیمه، مالیات و قوانین سالانه حقوق و دستمزد
             </h2>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
             {/* انتخاب پویا سال مالی به‌صورت Dropdown */}
-            <div className="inline-flex items-center gap-2 px-2.5 h-9 bg-white dark:bg-slate-900 rounded-xl border border-[#C6D7EE] dark:border-slate-700 w-full sm:w-auto">
+            <div className="inline-flex items-center gap-2 px-2.5 h-9 bg-white dark:bg-slate-900 rounded-xl border border-white/25 w-full sm:w-auto">
               <label
                 htmlFor="laws-fiscal-year-select"
                 className="text-[11px] font-extrabold text-slate-600 dark:text-slate-300 whitespace-nowrap"
@@ -197,9 +197,9 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
               <button
                 type="button"
                 onClick={handleCopyFromPreviousYear}
-                className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer whitespace-nowrap flex-1 sm:flex-none"
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl border border-white/25 bg-white/15 hover:bg-white/25 text-xs font-bold text-white transition-colors cursor-pointer whitespace-nowrap flex-1 sm:flex-none"
               >
-                <Copy className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                <Copy className="w-3.5 h-3.5 text-sky-200 shrink-0" />
                 <span>کپی از سال {toPersianDigits(selectedYear - 1)}</span>
               </button>
             )}
@@ -208,7 +208,7 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
               type="button"
               onClick={handleCheckOnlineUpdates}
               disabled={isCheckingOnline}
-              className="inline-flex items-center justify-center gap-2 h-9 px-3.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-bold shadow-sm transition-colors cursor-pointer whitespace-nowrap w-full sm:w-auto"
+              className="inline-flex items-center justify-center gap-2 h-9 px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white border border-emerald-400/30 text-xs font-bold shadow-sm transition-colors cursor-pointer whitespace-nowrap w-full sm:w-auto"
             >
               <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isCheckingOnline ? 'animate-spin' : ''}`} />
               <span>

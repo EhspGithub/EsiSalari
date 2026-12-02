@@ -972,7 +972,7 @@ export default function App() {
 
   return (
     <div
-      className="min-h-screen md:h-screen md:overflow-hidden flex bg-[#F4F7FB] dark:bg-slate-950 text-slate-900 dark:text-slate-100 overflow-x-hidden"
+      className="h-[100dvh] md:h-screen overflow-hidden flex bg-[#F4F7FB] dark:bg-slate-950 text-slate-900 dark:text-slate-100"
       dir="rtl"
     >
       {/* سایدبار اصلی سمت راست (ثابت در نسخه دسکتاپ و ویندوز) */}
@@ -1042,7 +1042,7 @@ export default function App() {
         {!sidebarCollapsed && (
           <div className="px-4 py-3 border-t border-white/10 text-[11px] text-slate-300 space-y-0.5">
             <div className="font-bold text-slate-100">سامانه حقوق و دستمزد نسیم</div>
-            <div className="text-[11px] text-sky-300/90 font-medium">نسخه وب v1.8.0</div>
+            <div className="text-[11px] text-sky-300/90 font-medium">نسخه وب v1.9.0</div>
             <div className="text-[10px] text-slate-400/90 pt-0.5">
               طراحی توسط دکتر (مهندس) حسن‌پور
             </div>
@@ -1050,10 +1050,10 @@ export default function App() {
         )}
       </aside>
 
-      {/* بخش محتوای اصلی با هدر ثابت و یکپارچه در تمام منوها */}
-      <div className="flex-1 flex flex-col min-w-0 md:h-screen md:overflow-hidden pb-16 md:pb-0">
-        {/* هدر یکپارچه با پس‌زمینه ملایم غیرسفید (ثابت در تمام صفحات) */}
-        <header className="bg-[#E5EEF9] dark:bg-slate-900 border-b border-[#C6D7EE] dark:border-slate-800 px-3 sm:px-5 py-2.5 shrink-0 z-30 no-print">
+      {/* بخش محتوای اصلی با هدر ثابت و یکپارچه در تمام منوها (موبایل و دسکتاپ) */}
+      <div className="flex-1 flex flex-col min-w-0 h-[100dvh] md:h-screen overflow-hidden pb-16 md:pb-0">
+        {/* هدر یکپارچه با پس‌زمینه ملایم غیرسفید (ثابت در بالای صفحه در موبایل و دسکتاپ هنگام اسکرول) */}
+        <header className="sticky top-0 bg-[#E5EEF9] dark:bg-slate-900 border-b border-[#C6D7EE] dark:border-slate-800 px-3 sm:px-5 py-2.5 shrink-0 z-40 no-print">
           {/* هدر دسکتاپ */}
           <div className="hidden md:flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 shrink-0">
@@ -1061,11 +1061,7 @@ export default function App() {
                 type="button"
                 onClick={() => setActiveTab('dashboard')}
                 title="صفحه اصلی (درگاه منوها)"
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${
-                  activeTab === 'dashboard'
-                    ? 'bg-[#163B6D] text-white shadow-xs'
-                    : 'bg-white/80 dark:bg-slate-800 text-[#163B6D] dark:text-slate-200 hover:bg-white border border-[#C6D7EE] dark:border-slate-700'
-                }`}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition-colors cursor-pointer bg-[#163B6D] hover:bg-[#102C54] text-white shadow-xs"
               >
                 <Home className="w-4 h-4" />
                 <span>خانه</span>
@@ -1183,8 +1179,8 @@ export default function App() {
           </div>
         </header>
 
-        {/* محتوای صفحه بر اساس تب فعال — تنها ناحیه اسکرول‌شونده در دسکتاپ */}
-        <main className="flex-1 md:overflow-y-auto overflow-x-hidden">
+        {/* محتوای صفحه بر اساس تب فعال — ناحیه اسکرول‌شونده مستقل زیر هدر ثابت در موبایل و دسکتاپ */}
+        <main className="flex-1 overflow-y-auto overflow-x-hidden">
           <div className="p-3 sm:p-5 max-w-[1440px] w-full mx-auto space-y-4">
           {/* صفحه اصلی («خانه»): کارت عنوان باریک و متمایز + شبکه ۴ ستونه دسکتاپ / ۳ ستونه موبایل */}
           {activeTab === 'dashboard' && (

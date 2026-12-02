@@ -5,6 +5,15 @@ import { formatToman, getMonthName, toPersianDigits } from './numberToPersianWor
 import { getShiftRotationLabel, splitPersianFullName } from './payrollEngine';
 import { buildUnifiedPayslipNotes } from './payslipHelpers';
 
+export interface PayslipExportResult {
+  fileName: string;
+  format: 'pdf' | 'html' | 'png';
+  mimeType: string;
+  blob: Blob;
+  blobUrl: string;
+  dataUrl?: string;
+}
+
 function escapeHtml(raw: string | number | undefined | null): string {
   const s = String(raw ?? '');
   return s
@@ -15,11 +24,403 @@ function escapeHtml(raw: string | number | undefined | null): string {
     .replace(/'/g, '&#39;');
 }
 
-function getPayslipBaseFileName(payroll: CalculatedPayrollResult): string {
+/**
+ * تولید نام فایل معنادار و استاندارد شامل نام پرسنل، کد پرسنلی، ماه و سال
+ */
+export function getPayslipBaseFileName(payroll: CalculatedPayrollResult): string {
+  const safeName = (payroll.employee.fullName || 'پرسنل')
+    .trim()
+    .replace(/[\\/:*?"<>|]+/g, '')
+    .replace(/\s+/g, '-');
   const code = (payroll.employee.personnelCode || payroll.employee.id).replace(/[^a-zA-Z0-9_-]/g, '');
-  const monthStr = String(payroll.attendance.month).padStart(2, '0');
-  return `Payslip-${code}-${payroll.attendance.year}-${monthStr}`;
+  const monthName = getMonthName(payroll.attendance.month).replace(/\s+/g, '-');
+  return `فیش-حقوقی-${safeName}-${code}-${monthName}-${payroll.attendance.year}`;
 }
+
+function dataUrlToBlob(dataUrl: string): Blob {
+  const parts = dataUrl.split(',');
+  const mimeMatch = parts[0]?.match(/:(.*?);/);
+  const mime = mimeMatch ? mimeMatch[1] : 'image/png';
+  const binary = atob(parts[1] || '');
+  const len = binary.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mime });
+}
+
+function triggerBrowserDownload(blobUrl: string, fileName: string): void {
+  const a = document.createElement('a');
+  a.href = blobUrl;
+  a.download = fileName;
+  a.rel = 'noopener';
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+/**
+ * اشتراک‌گذاری یا ذخیره مستقیم فایل در دستگاه (به‌ویژه در موبایل از طریق Web Share API)
+ */
+export async function shareOrOpenExportedPayslip(result: PayslipExportResult): Promise<boolean> {
+  try {
+    const file = new File([result.blob], result.fileName, { type: result.mimeType });
+    const nav = navigator as Navigator & {
+      canShare?: (data?: ShareData) => boolean;
+    };
+    if (typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [file] }))) {
+      await nav.share({
+        title: result.fileName,
+        text: `فیش حقوقی — ${result.fileName}`,
+        files: [file],
+      });
+      return true;
+    }
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') {
+      return true;
+    }
+  }
+  triggerBrowserDownload(result.blobUrl, result.fileName);
+  return false;
+}
+
+export const DESKTOP_PAYSLIP_CSS = `
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #f1f5f9;
+    color: #0f172a;
+    font-family: 'Vazirmatn', Tahoma, 'Segoe UI', system-ui, sans-serif;
+    direction: rtl;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .standalone-toolbar {
+    max-width: 1120px;
+    margin: 14px auto 0;
+    padding: 10px 16px;
+    background: #163B6D;
+    color: #fff;
+    border-radius: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+    font-weight: 700;
+    direction: rtl;
+  }
+  .standalone-toolbar button {
+    background: #fff;
+    color: #163B6D;
+    border: none;
+    border-radius: 8px;
+    padding: 6px 14px;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 800;
+    cursor: pointer;
+  }
+  .payslip-page-wrap {
+    max-width: 1120px;
+    margin: 14px auto 24px;
+    padding: 0 8px;
+    direction: rtl;
+  }
+  .payslip-sheet {
+    width: 100%;
+    background: #ffffff;
+    color: #0f172a;
+    border: 2px solid #cbd5e1;
+    border-radius: 14px;
+    overflow: hidden;
+    direction: rtl;
+    text-align: right;
+    font-family: 'Vazirmatn', Tahoma, 'Segoe UI', system-ui, sans-serif;
+  }
+  .sheet-inner {
+    padding: 18px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    direction: rtl;
+  }
+  .c-num { font-variant-numeric: tabular-nums; }
+  .c-center { text-align: center; }
+  .c-right { text-align: right; }
+  .c-bold { font-weight: 700; }
+  .c-navy { color: #163B6D; }
+  .c-rose { color: #be123c; }
+  .c-green { color: #047857; }
+  .c-muted { color: #64748b; }
+
+  .header-grid {
+    display: grid;
+    grid-template-columns: 1fr 1.2fr 1fr;
+    align-items: center;
+    gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 2px solid #cbd5e1;
+    direction: rtl;
+  }
+  .header-meta {
+    font-size: 11px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    text-align: right;
+  }
+  .header-meta .lbl { color: #64748b; font-weight: 600; }
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 5px;
+    font-size: 10px;
+    font-weight: 800;
+  }
+  .badge-final { background: #d1fae5; color: #065f46; }
+  .badge-draft { background: #fef3c7; color: #92400e; }
+  .header-center { text-align: center; }
+  .header-kicker { font-size: 10.5px; font-weight: 700; color: #163B6D; }
+  .header-title { margin: 2px 0; font-size: 18px; font-weight: 800; color: #102C54; }
+  .header-sub { font-size: 11px; color: #475569; }
+  .header-code { font-size: 10.5px; color: #64748b; margin-top: 2px; }
+  .header-logo { display: flex; justify-content: flex-end; }
+  .logo-box {
+    height: 60px;
+    max-width: 145px;
+    padding: 4px 8px;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #fff;
+  }
+  .logo-box img { max-height: 50px; max-width: 130px; object-fit: contain; }
+  .logo-fallback {
+    height: 54px;
+    padding: 0 14px;
+    border: 1px dashed #cbd5e1;
+    border-radius: 10px;
+    background: #f8fafc;
+    display: flex;
+    align-items: center;
+    font-size: 11px;
+    font-weight: 700;
+    color: #475569;
+  }
+
+  .info-box {
+    border-radius: 10px;
+    padding: 10px 12px;
+    font-size: 11px;
+    direction: rtl;
+  }
+  .box-neutral { border: 1px solid #cbd5e1; background: #f8fafc; }
+  .box-blue { border: 1px solid #c6daf2; background: #eff5fc; }
+  .box-title, .box-title-row {
+    font-size: 11.5px;
+    font-weight: 800;
+    color: #102C54;
+    padding-bottom: 6px;
+    margin-bottom: 8px;
+    border-bottom: 1px solid #dbe4f0;
+  }
+  .box-title-row { display: flex; align-items: center; justify-content: space-between; }
+  .f-lbl { display: block; font-size: 10px; color: #64748b; margin-bottom: 1px; }
+  .grid-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; direction: rtl; }
+  .grid-7 { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; direction: rtl; }
+  .span-2 { grid-column: span 2; }
+  .span-3 { grid-column: span 3; }
+
+  /* چیدمان متقارن دو ستونی (۷ واحد سمت راست + ۵ واحد سمت چپ) برای هر دو ردیف جداول */
+  .tables-row, .bottom-row {
+    display: flex;
+    flex-direction: row;
+    direction: rtl;
+    gap: 12px;
+    align-items: flex-start;
+    width: 100%;
+  }
+  .col-7 {
+    width: calc(58.3333% - 6px);
+    flex: 0 0 calc(58.3333% - 6px);
+    min-width: 0;
+  }
+  .col-5 {
+    width: calc(41.6667% - 6px);
+    flex: 0 0 calc(41.6667% - 6px);
+    min-width: 0;
+  }
+  .table-card {
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    overflow: hidden;
+    direction: rtl;
+  }
+  .table-head-bar {
+    background: #133863;
+    color: #ffffff;
+    text-align: center;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .bar-flex {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    text-align: right;
+  }
+  .bar-sub { font-size: 10.5px; font-weight: 500; color: #bae6fd; }
+  .data-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11px;
+    table-layout: fixed;
+    direction: rtl;
+  }
+  .data-table th {
+    background: #e6eef8;
+    color: #1e293b;
+    font-weight: 700;
+    padding: 6px 6px;
+    border-bottom: 1px solid #cbd5e1;
+    border-left: 1px solid #cbd5e1;
+    text-align: center;
+  }
+  .data-table th:last-child, .data-table td:last-child { border-left: none; }
+  .data-table td {
+    padding: 5.5px 6px;
+    border-bottom: 1px solid #e2e8f0;
+    border-left: 1px solid #cbd5e1;
+    vertical-align: middle;
+    word-break: break-word;
+  }
+  .data-table tr:last-child td { border-bottom: none; }
+  .c-calc {
+    line-height: 1.45;
+  }
+  .calc-base-line {
+    display: block;
+    font-size: 10.8px;
+    font-weight: 700;
+    color: #0f172a;
+  }
+  .calc-coeff-line {
+    display: block;
+    font-size: 9.8px;
+    font-weight: 600;
+    color: #4338ca;
+    margin-top: 1px;
+  }
+  .total-row td {
+    background: #d5e3f5;
+    font-weight: 800;
+    color: #0f172a;
+    border-top: 1px solid #cbd5e1;
+    padding: 7px;
+  }
+
+  .work-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 1px;
+    background: #e2e8f0;
+    font-size: 10.8px;
+    direction: rtl;
+  }
+  .work-grid > div {
+    background: #ffffff;
+    padding: 7px 8px;
+  }
+
+  .summary-table .s-lbl {
+    background: #f8fafc;
+    text-align: right;
+    font-weight: 600;
+    width: 62%;
+  }
+  .summary-table .net-row td { background: #ecfdf5; padding: 8px 7px; }
+  .summary-table .net-val { font-size: 13px; font-weight: 800; color: #102C54; }
+  .words-box {
+    background: #d5e3f5;
+    padding: 7px 10px;
+    text-align: center;
+    border-top: 1px solid #cbd5e1;
+  }
+  .words-lbl { font-size: 9.5px; color: #334155; font-weight: 600; }
+  .words-val { font-size: 11px; font-weight: 800; color: #102C54; margin-top: 2px; }
+
+  .footer-section {
+    padding-top: 10px;
+    border-top: 2px solid #cbd5e1;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    direction: rtl;
+  }
+  .notes-box {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 9px 12px;
+  }
+  .notes-title { font-size: 11.5px; font-weight: 800; color: #102C54; margin-bottom: 5px; }
+  .notes-list {
+    margin: 0;
+    padding-right: 18px;
+    font-size: 10.5px;
+    line-height: 1.75;
+    color: #334155;
+  }
+  .notes-list .note-manual { font-weight: 700; color: #0f172a; }
+
+  .sig-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    align-items: end;
+    padding-top: 6px;
+    direction: rtl;
+  }
+  .sig-slot { display: flex; flex-direction: column; justify-content: flex-end; }
+  .sig-slot-right { align-items: flex-start; }
+  .sig-slot-center { align-items: center; }
+  .sig-slot-left { align-items: flex-end; }
+  .sig-block {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    min-height: 70px;
+    padding: 4px 8px;
+  }
+  .sig-imgs { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 4px; }
+  .sig-title { font-size: 11px; font-weight: 800; color: #0f172a; }
+  .sig-sub { font-size: 9.5px; color: #64748b; }
+
+  .bottom-accent {
+    height: 10px;
+    width: 100%;
+    background: linear-gradient(to left, #102C54, #1D4ED8, #38BDF8);
+  }
+
+  @media print {
+    @page {
+      size: A4 landscape;
+      margin: 7mm;
+    }
+    html, body { background: #ffffff !important; }
+    .standalone-toolbar { display: none !important; }
+    .payslip-page-wrap { max-width: none; width: 100%; margin: 0; padding: 0; }
+    .payslip-sheet { border: 1px solid #cbd5e1; border-radius: 6px; }
+  }
+`;
 
 /**
  * تولید HTML کامل و مستقل فیش حقوقی با ساختار استاندارد دسکتاپ A4
@@ -124,13 +525,14 @@ export function buildStandalonePayslipBodyHtml(
 
   const earningsRowsHtml = payroll.earnings
     .map((item, idx) => {
-      const coeffText = item.coefficientLabel || 'ضریب: ۱۰۰٪';
+      const coeffText = item.coefficientLabel || 'ضریب کارکرد: ۱۰۰٪';
       return `
         <tr>
           <td class="c-center c-num">${escapeHtml(toPersianDigits(idx + 1))}</td>
           <td class="c-right c-bold">${escapeHtml(item.title)}</td>
           <td class="c-right c-calc">
-            <span class="calc-inline">مبنا: <strong>${escapeHtml(formatToman(item.baseAmount))}</strong> ت · ${escapeHtml(coeffText)}</span>
+            <div class="calc-base-line">مبلغ مبنا: <span class="c-num">${escapeHtml(formatToman(item.baseAmount))}</span></div>
+            <div class="calc-coeff-line">(${escapeHtml(coeffText)})</div>
           </td>
           <td class="c-center c-num c-bold">${escapeHtml(formatToman(item.amount))}</td>
         </tr>`;
@@ -228,7 +630,8 @@ export function buildStandalonePayslipBodyHtml(
     : `<div class="logo-fallback">${escapeHtml(workshop.name)}</div>`;
 
   return `
-    <div class="payslip-sheet" dir="rtl">
+    <div class="payslip-sheet" dir="rtl" style="direction:rtl;width:1120px;max-width:100%;background:#ffffff;color:#0f172a;">
+      <style>${DESKTOP_PAYSLIP_CSS}</style>
       <div class="sheet-inner">
         <!-- سربرگ -->
         <div class="header-grid">
@@ -278,17 +681,17 @@ export function buildStandalonePayslipBodyHtml(
           </div>
         </div>
 
-        <!-- ۳ و ۴. جدول حقوق و مزایا و جدول کسورات -->
-        <div class="tables-row">
-          <div class="table-card col-7">
+        <!-- ۳ و ۴. جدول حقوق و مزایا (۷ واحد) و جدول کسورات (۵ واحد) -->
+        <div class="tables-row" dir="rtl" style="display:flex;flex-direction:row;direction:rtl;gap:12px;align-items:flex-start;">
+          <div class="table-card col-7" style="width:calc(58.3333% - 6px);flex:0 0 calc(58.3333% - 6px);">
             <div class="table-head-bar">جدول حقوق و مزایا (مبنا، ضرایب اعمال‌شده و مبلغ نهایی)</div>
             <table class="data-table">
               <thead>
                 <tr>
-                  <th style="width:36px;">ردیف</th>
-                  <th class="c-right" style="width:25%;">شرح آیتم حقوقی</th>
-                  <th class="c-right" style="width:48%;">مبلغ مبنا و ضریب / نحوه محاسبه</th>
-                  <th style="width:18%;">مبلغ نهایی (تومان)</th>
+                  <th style="width:32px;">ردیف</th>
+                  <th class="c-right" style="width:31%;">شرح آیتم حقوقی</th>
+                  <th class="c-right" style="width:43%;">مبلغ مبنا و نحوه محاسبه</th>
+                  <th style="width:20%;">مبلغ نهایی (تومان)</th>
                 </tr>
               </thead>
               <tbody>
@@ -302,12 +705,12 @@ export function buildStandalonePayslipBodyHtml(
             </table>
           </div>
 
-          <div class="table-card col-5">
+          <div class="table-card col-5" style="width:calc(41.6667% - 6px);flex:0 0 calc(41.6667% - 6px);">
             <div class="table-head-bar">جدول کسورات قانونی و قراردادی</div>
             <table class="data-table">
               <thead>
                 <tr>
-                  <th style="width:36px;">ردیف</th>
+                  <th style="width:32px;">ردیف</th>
                   <th class="c-right">شرح کسور</th>
                   <th style="width:30%;">مبلغ (تومان)</th>
                 </tr>
@@ -334,11 +737,11 @@ export function buildStandalonePayslipBodyHtml(
             <thead>
               <tr>
                 <th style="width:38px;">ردیف</th>
-                <th>نوع کسر (مساعده یا قسط وام)</th>
+                <th style="width:18%;">نوع کسر (مساعده یا قسط وام)</th>
                 <th class="c-right">شرح</th>
-                <th>مبلغ بدهی یا قسط (تومان)</th>
-                <th>مبلغ کسرشده از حقوق (تومان)</th>
-                <th>مانده بدهی پس از کسر (تومان)</th>
+                <th style="width:18%;">مبلغ بدهی یا قسط (تومان)</th>
+                <th style="width:19%;">مبلغ کسرشده از حقوق (تومان)</th>
+                <th style="width:18%;">مانده بدهی پس از کسر (تومان)</th>
               </tr>
             </thead>
             <tbody>
@@ -347,9 +750,9 @@ export function buildStandalonePayslipBodyHtml(
           </table>
         </div>
 
-        <!-- ۶ و ۷. جدول مستقل گزارش کارکرد ماهانه و جدول خلاصه پرداخت -->
-        <div class="bottom-row">
-          <div class="table-card col-8">
+        <!-- ۶ و ۷. جدول مستقل گزارش کارکرد ماهانه (۷ واحد هم‌عرض حقوق و مزایا) و جدول خلاصه پرداخت (۵ واحد هم‌عرض کسورات) -->
+        <div class="bottom-row" dir="rtl" style="display:flex;flex-direction:row;direction:rtl;gap:12px;align-items:flex-start;">
+          <div class="table-card col-7" style="width:calc(58.3333% - 6px);flex:0 0 calc(58.3333% - 6px);">
             <div class="table-head-bar">جدول مستقل گزارش کارکرد ماهانه</div>
             <div class="work-grid">
               <div><span class="f-lbl">۱. روزهای دوره محاسبه:</span><strong class="c-num">${escapeHtml(toPersianDigits(attendance.standardMonthDays))} روز</strong></div>
@@ -369,14 +772,14 @@ export function buildStandalonePayslipBodyHtml(
             </div>
           </div>
 
-          <div class="table-card col-4">
+          <div class="table-card col-5" style="width:calc(41.6667% - 6px);flex:0 0 calc(41.6667% - 6px);">
             <div class="table-head-bar">خلاصه پرداخت</div>
             <table class="data-table summary-table">
               <tbody>
                 <tr><td class="s-lbl">جمع حقوق و مزایا</td><td class="c-center c-num c-bold">${escapeHtml(formatToman(payroll.grossSalary))}</td></tr>
-                <tr><td class="s-lbl">کسورات قانونی (بیمه و مالیات)</td><td class="c-center c-num c-rose">${escapeHtml(formatToman(statutoryDeductionsTotal))}</td></tr>
-                <tr><td class="s-lbl">سایر کسورات (کسر کار و غیره)</td><td class="c-center c-num c-rose">${escapeHtml(formatToman(otherDeductionsTotal))}</td></tr>
-                <tr><td class="s-lbl">مساعده و اقساط کسرشده</td><td class="c-center c-num c-rose">${escapeHtml(formatToman(facilityAndAdvanceDeductionsTotal))}</td></tr>
+                <tr><td class="s-lbl">جمع کسورات قانونی (بیمه و مالیات)</td><td class="c-center c-num c-rose">${escapeHtml(formatToman(statutoryDeductionsTotal))}</td></tr>
+                <tr><td class="s-lbl">جمع سایر کسورات (کسر کار و غیره)</td><td class="c-center c-num c-rose">${escapeHtml(formatToman(otherDeductionsTotal))}</td></tr>
+                <tr><td class="s-lbl">مبلغ مساعده و اقساط کسرشده</td><td class="c-center c-num c-rose">${escapeHtml(formatToman(facilityAndAdvanceDeductionsTotal))}</td></tr>
                 <tr class="net-row"><td class="s-lbl c-bold">خالص پرداختی</td><td class="c-center c-num net-val">${escapeHtml(formatToman(payroll.netPayable))}</td></tr>
               </tbody>
             </table>
@@ -399,309 +802,6 @@ export function buildStandalonePayslipBodyHtml(
       <div class="bottom-accent"></div>
     </div>`;
 }
-
-export const DESKTOP_PAYSLIP_CSS = `
-  * { box-sizing: border-box; }
-  html, body {
-    margin: 0;
-    padding: 0;
-    background: #f1f5f9;
-    color: #0f172a;
-    font-family: 'Vazirmatn', Tahoma, 'Segoe UI', system-ui, sans-serif;
-    direction: rtl;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-  }
-  .standalone-toolbar {
-    max-width: 1120px;
-    margin: 14px auto 0;
-    padding: 10px 16px;
-    background: #163B6D;
-    color: #fff;
-    border-radius: 12px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: 12px;
-    font-weight: 700;
-  }
-  .standalone-toolbar button {
-    background: #fff;
-    color: #163B6D;
-    border: none;
-    border-radius: 8px;
-    padding: 6px 14px;
-    font-family: inherit;
-    font-size: 12px;
-    font-weight: 800;
-    cursor: pointer;
-  }
-  .payslip-page-wrap {
-    max-width: 1120px;
-    margin: 14px auto 24px;
-    padding: 0 8px;
-  }
-  .payslip-sheet {
-    width: 100%;
-    background: #ffffff;
-    color: #0f172a;
-    border: 2px solid #cbd5e1;
-    border-radius: 14px;
-    overflow: hidden;
-  }
-  .sheet-inner {
-    padding: 18px 22px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-  .c-num { font-variant-numeric: tabular-nums; }
-  .c-center { text-align: center; }
-  .c-right { text-align: right; }
-  .c-bold { font-weight: 700; }
-  .c-navy { color: #163B6D; }
-  .c-rose { color: #be123c; }
-  .c-green { color: #047857; }
-  .c-muted { color: #64748b; }
-
-  .header-grid {
-    display: grid;
-    grid-template-columns: 1fr 1.2fr 1fr;
-    align-items: center;
-    gap: 12px;
-    padding-bottom: 12px;
-    border-bottom: 2px solid #cbd5e1;
-  }
-  .header-meta {
-    font-size: 11px;
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-  }
-  .header-meta .lbl { color: #64748b; font-weight: 600; }
-  .badge {
-    display: inline-block;
-    padding: 2px 8px;
-    border-radius: 5px;
-    font-size: 10px;
-    font-weight: 800;
-  }
-  .badge-final { background: #d1fae5; color: #065f46; }
-  .badge-draft { background: #fef3c7; color: #92400e; }
-  .header-center { text-align: center; }
-  .header-kicker { font-size: 10.5px; font-weight: 700; color: #163B6D; }
-  .header-title { margin: 2px 0; font-size: 18px; font-weight: 800; color: #102C54; }
-  .header-sub { font-size: 11px; color: #475569; }
-  .header-code { font-size: 10.5px; color: #64748b; margin-top: 2px; }
-  .header-logo { display: flex; justify-content: flex-end; }
-  .logo-box {
-    height: 60px;
-    max-width: 145px;
-    padding: 4px 8px;
-    border: 1px solid #e2e8f0;
-    border-radius: 10px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: #fff;
-  }
-  .logo-box img { max-height: 50px; max-width: 130px; object-fit: contain; }
-  .logo-fallback {
-    height: 54px;
-    padding: 0 14px;
-    border: 1px dashed #cbd5e1;
-    border-radius: 10px;
-    background: #f8fafc;
-    display: flex;
-    align-items: center;
-    font-size: 11px;
-    font-weight: 700;
-    color: #475569;
-  }
-
-  .info-box {
-    border-radius: 10px;
-    padding: 10px 12px;
-    font-size: 11px;
-  }
-  .box-neutral { border: 1px solid #cbd5e1; background: #f8fafc; }
-  .box-blue { border: 1px solid #c6daf2; background: #eff5fc; }
-  .box-title, .box-title-row {
-    font-size: 11.5px;
-    font-weight: 800;
-    color: #102C54;
-    padding-bottom: 6px;
-    margin-bottom: 8px;
-    border-bottom: 1px solid #dbe4f0;
-  }
-  .box-title-row { display: flex; align-items: center; justify-content: space-between; }
-  .f-lbl { display: block; font-size: 10px; color: #64748b; margin-bottom: 1px; }
-  .grid-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
-  .grid-7 { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; }
-  .span-2 { grid-column: span 2; }
-  .span-3 { grid-column: span 3; }
-
-  .tables-row {
-    display: grid;
-    grid-template-columns: 7fr 5fr;
-    gap: 12px;
-    align-items: start;
-  }
-  .bottom-row {
-    display: grid;
-    grid-template-columns: 8fr 4fr;
-    gap: 12px;
-    align-items: start;
-  }
-  .table-card {
-    border: 1px solid #cbd5e1;
-    border-radius: 10px;
-    overflow: hidden;
-  }
-  .table-head-bar {
-    background: #133863;
-    color: #ffffff;
-    text-align: center;
-    padding: 6px 12px;
-    font-size: 12px;
-    font-weight: 700;
-  }
-  .bar-flex {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    text-align: right;
-  }
-  .bar-sub { font-size: 10.5px; font-weight: 500; color: #bae6fd; }
-  .data-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 11px;
-  }
-  .data-table th {
-    background: #e6eef8;
-    color: #1e293b;
-    font-weight: 700;
-    padding: 6px 7px;
-    border-bottom: 1px solid #cbd5e1;
-    border-left: 1px solid #cbd5e1;
-    text-align: center;
-  }
-  .data-table th:last-child, .data-table td:last-child { border-left: none; }
-  .data-table td {
-    padding: 5.5px 7px;
-    border-bottom: 1px solid #e2e8f0;
-    border-left: 1px solid #cbd5e1;
-    vertical-align: middle;
-  }
-  .data-table tr:last-child td { border-bottom: none; }
-  .c-calc { font-size: 10.2px; }
-  .calc-inline {
-    color: #4338ca;
-    font-weight: 600;
-    white-space: nowrap;
-    display: inline-block;
-  }
-  .total-row td {
-    background: #d5e3f5;
-    font-weight: 800;
-    color: #0f172a;
-    border-top: 1px solid #cbd5e1;
-    padding: 7px;
-  }
-
-  .work-grid {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 1px;
-    background: #e2e8f0;
-    font-size: 10.8px;
-  }
-  .work-grid > div {
-    background: #ffffff;
-    padding: 7px 8px;
-  }
-
-  .summary-table .s-lbl {
-    background: #f8fafc;
-    text-align: right;
-    font-weight: 600;
-    width: 62%;
-  }
-  .summary-table .net-row td { background: #ecfdf5; padding: 8px 7px; }
-  .summary-table .net-val { font-size: 13px; font-weight: 800; color: #102C54; }
-  .words-box {
-    background: #d5e3f5;
-    padding: 7px 10px;
-    text-align: center;
-    border-top: 1px solid #cbd5e1;
-  }
-  .words-lbl { font-size: 9.5px; color: #334155; font-weight: 600; }
-  .words-val { font-size: 11px; font-weight: 800; color: #102C54; margin-top: 2px; }
-
-  .footer-section {
-    padding-top: 10px;
-    border-top: 2px solid #cbd5e1;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-  }
-  .notes-box {
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
-    border-radius: 10px;
-    padding: 9px 12px;
-  }
-  .notes-title { font-size: 11.5px; font-weight: 800; color: #102C54; margin-bottom: 5px; }
-  .notes-list {
-    margin: 0;
-    padding-right: 18px;
-    font-size: 10.5px;
-    line-height: 1.75;
-    color: #334155;
-  }
-  .notes-list .note-manual { font-weight: 700; color: #0f172a; }
-
-  .sig-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 12px;
-    align-items: end;
-    padding-top: 6px;
-  }
-  .sig-slot { display: flex; flex-direction: column; justify-content: flex-end; }
-  .sig-slot-right { align-items: flex-start; }
-  .sig-slot-center { align-items: center; }
-  .sig-slot-left { align-items: flex-end; }
-  .sig-block {
-    display: inline-flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 3px;
-    min-height: 70px;
-    padding: 4px 8px;
-  }
-  .sig-imgs { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 4px; }
-  .sig-title { font-size: 11px; font-weight: 800; color: #0f172a; }
-  .sig-sub { font-size: 9.5px; color: #64748b; }
-
-  .bottom-accent {
-    height: 10px;
-    width: 100%;
-    background: linear-gradient(to left, #102C54, #1D4ED8, #38BDF8);
-  }
-
-  @media print {
-    @page {
-      size: A4 landscape;
-      margin: 7mm;
-    }
-    html, body { background: #ffffff !important; }
-    .standalone-toolbar { display: none !important; }
-    .payslip-page-wrap { max-width: none; width: 100%; margin: 0; padding: 0; }
-    .payslip-sheet { border: 1px solid #cbd5e1; border-radius: 6px; }
-  }
-`;
 
 export function buildStandalonePayslipHtml(
   payroll: CalculatedPayrollResult,
@@ -740,17 +840,22 @@ export function buildStandalonePayslipHtml(
 export function downloadPayslipHtml(
   payroll: CalculatedPayrollResult,
   hasExplicitAttendance: boolean
-): void {
+): PayslipExportResult {
   const html = buildStandalonePayslipHtml(payroll, hasExplicitAttendance, true);
-  const blob = new Blob(['\uFEFF' + html], { type: 'text/html;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${getPayslipBaseFileName(payroll)}.html`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const mimeType = 'text/html;charset=utf-8';
+  const blob = new Blob(['\uFEFF' + html], { type: mimeType });
+  const blobUrl = URL.createObjectURL(blob);
+  const fileName = `${getPayslipBaseFileName(payroll)}.html`;
+
+  triggerBrowserDownload(blobUrl, fileName);
+
+  return {
+    fileName,
+    format: 'html',
+    mimeType: 'text/html',
+    blob,
+    blobUrl,
+  };
 }
 
 /**
@@ -803,14 +908,13 @@ export function printPayslipDesktopLayout(
       }
     };
 
-    // اطمینان از بارگذاری تصاویر (لوگو و مهر) پیش از چاپ
     setTimeout(triggerPrint, 250);
   });
 }
 
 /**
- * رندر غیرمرئی فیش حقوقی با عرض ثابت دسکتاپ (۱۱۶۰ پیکسل) به تصویر PNG باکیفیت
- * حتی روی موبایل، خروجی دقیقاً قالب استاندارد و کامل دسکتاپ خواهد بود.
+ * رندر دقیق فیش حقوقی با عرض استاندارد دسکتاپ (۱۱۲۰ پیکسل) به تصویر PNG باکیفیت
+ * با حفظ ۱۰۰٪ چیدمان راست‌به‌چپ، تقارن ستون‌های ۷ و ۵ و عدم هرگونه جابه‌جایی جداول
  */
 async function renderDesktopPayslipToPngDataUrl(
   payroll: CalculatedPayrollResult,
@@ -818,49 +922,58 @@ async function renderDesktopPayslipToPngDataUrl(
 ): Promise<{ dataUrl: string; width: number; height: number }> {
   const host = document.createElement('div');
   host.style.position = 'fixed';
-  host.style.left = '-10000px';
   host.style.top = '0';
-  host.style.width = '1160px';
+  host.style.left = '0';
+  host.style.width = '1120px';
   host.style.background = '#ffffff';
-  host.style.padding = '16px';
-  host.style.zIndex = '-1';
+  host.style.margin = '0';
+  host.style.padding = '0';
+  host.style.opacity = '0';
+  host.style.pointerEvents = 'none';
+  host.style.zIndex = '-9999';
   host.setAttribute('dir', 'rtl');
 
-  const styleEl = document.createElement('style');
-  styleEl.textContent = DESKTOP_PAYSLIP_CSS;
-  host.appendChild(styleEl);
-
-  const contentWrap = document.createElement('div');
-  contentWrap.innerHTML = buildStandalonePayslipBodyHtml(payroll, hasExplicitAttendance);
-  host.appendChild(contentWrap);
-
+  host.innerHTML = buildStandalonePayslipBodyHtml(payroll, hasExplicitAttendance);
   document.body.appendChild(host);
 
   try {
-    // انتظار کوتاه برای اعمال استایل‌ها و فونت
-    await new Promise((r) => setTimeout(r, 120));
-    const targetNode = contentWrap.firstElementChild as HTMLElement;
-    const rect = targetNode.getBoundingClientRect();
-    const width = Math.max(1120, Math.ceil(rect.width));
-    const height = Math.max(600, Math.ceil(rect.height));
+    await new Promise((r) => setTimeout(r, 150));
+    const targetNode = host.firstElementChild as HTMLElement;
+    const width = 1120;
+    const height = Math.max(620, Math.ceil(targetNode.offsetHeight || targetNode.scrollHeight));
 
     let dataUrl: string;
     try {
       dataUrl = await toPng(targetNode, {
         width,
         height,
+        canvasWidth: width * 2,
+        canvasHeight: height * 2,
         pixelRatio: 2,
         backgroundColor: '#ffffff',
         cacheBust: false,
+        style: {
+          direction: 'rtl',
+          margin: '0',
+          width: `${width}px`,
+          height: `${height}px`,
+        },
       });
     } catch {
-      // پشتیبان ایمن برای محیط‌های آفلاین یا خطای CORS فونت
       dataUrl = await toPng(targetNode, {
         width,
         height,
+        canvasWidth: width * 2,
+        canvasHeight: height * 2,
         pixelRatio: 2,
         backgroundColor: '#ffffff',
         skipFonts: true,
+        style: {
+          direction: 'rtl',
+          margin: '0',
+          width: `${width}px`,
+          height: `${height}px`,
+        },
       });
     }
 
@@ -878,14 +991,23 @@ async function renderDesktopPayslipToPngDataUrl(
 export async function downloadPayslipPng(
   payroll: CalculatedPayrollResult,
   hasExplicitAttendance: boolean
-): Promise<void> {
+): Promise<PayslipExportResult> {
   const { dataUrl } = await renderDesktopPayslipToPngDataUrl(payroll, hasExplicitAttendance);
-  const a = document.createElement('a');
-  a.href = dataUrl;
-  a.download = `${getPayslipBaseFileName(payroll)}.png`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
+  const fileName = `${getPayslipBaseFileName(payroll)}.png`;
+  const mimeType = 'image/png';
+  const blob = dataUrlToBlob(dataUrl);
+  const blobUrl = URL.createObjectURL(blob);
+
+  triggerBrowserDownload(blobUrl, fileName);
+
+  return {
+    fileName,
+    format: 'png',
+    mimeType,
+    blob,
+    blobUrl,
+    dataUrl,
+  };
 }
 
 /**
@@ -894,7 +1016,7 @@ export async function downloadPayslipPng(
 export async function downloadPayslipPdf(
   payroll: CalculatedPayrollResult,
   hasExplicitAttendance: boolean
-): Promise<void> {
+): Promise<PayslipExportResult> {
   const { dataUrl, width, height } = await renderDesktopPayslipToPngDataUrl(
     payroll,
     hasExplicitAttendance
@@ -926,5 +1048,20 @@ export async function downloadPayslipPdf(
   const y = margin;
 
   pdf.addImage(dataUrl, 'PNG', x, y, renderW, renderH, undefined, 'FAST');
-  pdf.save(`${getPayslipBaseFileName(payroll)}.pdf`);
+  const fileName = `${getPayslipBaseFileName(payroll)}.pdf`;
+  const mimeType = 'application/pdf';
+  const arrayBuffer = pdf.output('arraybuffer');
+  const blob = new Blob([arrayBuffer], { type: mimeType });
+  const blobUrl = URL.createObjectURL(blob);
+
+  triggerBrowserDownload(blobUrl, fileName);
+
+  return {
+    fileName,
+    format: 'pdf',
+    mimeType,
+    blob,
+    blobUrl,
+    dataUrl,
+  };
 }

@@ -18,6 +18,9 @@ import {
   Image as ImageIcon,
   FileEdit,
   Loader2,
+  Share2,
+  ExternalLink,
+  X,
 } from 'lucide-react';
 import {
   AttendanceRecord,
@@ -42,7 +45,9 @@ import {
   downloadPayslipHtml,
   downloadPayslipPdf,
   downloadPayslipPng,
+  PayslipExportResult,
   printPayslipDesktopLayout,
+  shareOrOpenExportedPayslip,
 } from '../utils/payslipExport';
 
 interface PayslipA4ViewProps {
@@ -95,11 +100,18 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
     null
   );
   const [busyExport, setBusyExport] = useState<'print' | 'pdf' | 'html' | 'image' | null>(null);
+  const [lastExportResult, setLastExportResult] = useState<PayslipExportResult | null>(null);
 
   useEffect(() => {
     if (payroll) {
       setIssueDateDraft(payroll.issueDate);
     }
+    setLastExportResult((prev) => {
+      if (prev?.blobUrl) {
+        URL.revokeObjectURL(prev.blobUrl);
+      }
+      return null;
+    });
   }, [payroll?.employee.id, payroll?.attendance.year, payroll?.attendance.month, payroll?.issueDate]);
 
   const filteredPayrolls = useMemo(() => {
@@ -258,11 +270,21 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
     }
   };
 
+  const updateExportResult = (result: PayslipExportResult) => {
+    setLastExportResult((prev) => {
+      if (prev?.blobUrl && prev.blobUrl !== result.blobUrl) {
+        URL.revokeObjectURL(prev.blobUrl);
+      }
+      return result;
+    });
+  };
+
   const handleExportPdf = async () => {
     setBusyExport('pdf');
     try {
-      await downloadPayslipPdf(payroll, hasExplicitAttendance);
-      showToast('فایل PDF فیش حقوقی با ساختار کامل دسکتاپ تولید و دانلود شد.');
+      const res = await downloadPayslipPdf(payroll, hasExplicitAttendance);
+      updateExportResult(res);
+      showToast(`فایل PDF فیش حقوقی (${res.fileName}) با ساختار کامل دسکتاپ آماده و دانلود شد.`);
     } catch {
       showToast('خطا در تولید فایل PDF؛ پنجره چاپ/ذخیره PDF باز شد.', 'error');
       await printPayslipDesktopLayout(payroll, hasExplicitAttendance);
@@ -274,8 +296,9 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   const handleExportHtml = () => {
     setBusyExport('html');
     try {
-      downloadPayslipHtml(payroll, hasExplicitAttendance);
-      showToast('فایل HTML مستقل و آفلاین فیش حقوقی با موفقیت دانلود شد.');
+      const res = downloadPayslipHtml(payroll, hasExplicitAttendance);
+      updateExportResult(res);
+      showToast(`فایل HTML مستقل و آفلاین فیش حقوقی (${res.fileName}) آماده و دانلود شد.`);
     } catch {
       showToast('خطا در تولید خروجی HTML فیش حقوقی.', 'error');
     } finally {
@@ -286,8 +309,9 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   const handleExportPng = async () => {
     setBusyExport('image');
     try {
-      await downloadPayslipPng(payroll, hasExplicitAttendance);
-      showToast('تصویر باکیفیت فیش حقوقی (PNG) با ساختار کامل دسکتاپ دانلود شد.');
+      const res = await downloadPayslipPng(payroll, hasExplicitAttendance);
+      updateExportResult(res);
+      showToast(`تصویر باکیفیت فیش حقوقی (${res.fileName}) با ساختار کامل دسکتاپ آماده و دانلود شد.`);
     } catch {
       showToast('خطا در تولید تصویر فیش حقوقی.', 'error');
     } finally {
@@ -352,17 +376,17 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
     <div className="w-full space-y-5">
       {!compactPreview && (
         <div className="space-y-4 no-print">
-          {/* کارت عنوان متمایز و کم‌ارتفاع فیش حقوقی */}
-          <div className="bg-[#EEF4FC] dark:bg-slate-800/85 rounded-2xl border border-[#CFDEF2] dark:border-slate-700 px-4 py-3 flex items-center justify-between gap-3">
+          {/* کارت عنوان متمایز و کم‌ارتفاع فیش حقوقی (هماهنگ با کارت عنوان صفحه اصلی) */}
+          <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+              <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
                 <FileText className="w-4 h-4" />
               </div>
-              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+              <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
                 فیش حقوقی
               </h2>
             </div>
-            <span className="text-[11px] font-bold text-[#163B6D] dark:text-sky-300 bg-white/80 dark:bg-slate-900/70 px-2.5 py-1 rounded-lg border border-[#C6D7EE] dark:border-slate-700 whitespace-nowrap">
+            <span className="text-[11px] font-bold text-white bg-white/15 px-2.5 py-1 rounded-lg border border-white/20 whitespace-nowrap">
               {getMonthName(selectedMonth ?? attendance.month)} {toPersianDigits(selectedYear ?? attendance.year)}
             </span>
           </div>
@@ -760,6 +784,79 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
             </div>
           )}
 
+          {lastExportResult && (
+            <div className="p-3.5 sm:p-4 rounded-2xl bg-[#EEF4FC] dark:bg-slate-900 border-2 border-[#1D4E89]/35 dark:border-sky-800 space-y-3 shadow-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-extrabold text-[#12335D] dark:text-sky-200 truncate">
+                      فایل خروجی آماده مشاهده، دانلود و اشتراک‌گذاری است
+                    </div>
+                    <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300 truncate mt-0.5" dir="rtl">
+                      نام فایل: {lastExportResult.fileName}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLastExportResult(null)}
+                  title="بستن کادر خروجی"
+                  className="p-1 rounded-lg text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <a
+                  href={lastExportResult.blobUrl}
+                  download={lastExportResult.fileName}
+                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-extrabold shadow-xs transition-colors"
+                >
+                  <FileDown className="w-3.5 h-3.5 shrink-0" />
+                  <span>دانلود مستقیم فایل</span>
+                </a>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    shareOrOpenExportedPayslip(lastExportResult);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold shadow-xs transition-colors cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>ذخیره در گوشی / اشتراک‌گذاری</span>
+                </button>
+
+                <a
+                  href={lastExportResult.blobUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-50 border border-[#B9CEEA] dark:border-slate-700 text-[#163B6D] dark:text-sky-200 text-xs font-extrabold transition-colors"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                  <span>مشاهده و باز کردن فایل</span>
+                </a>
+              </div>
+
+              {lastExportResult.format === 'png' && lastExportResult.dataUrl && (
+                <div className="pt-1 space-y-1.5">
+                  <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    پیش‌نمایش تصویر تولیدشده (در موبایل می‌توانید روی تصویر نگه دارید و گزینه Save Image را بزنید):
+                  </div>
+                  <div className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white p-2 overflow-x-auto">
+                    <img
+                      src={lastExportResult.dataUrl}
+                      alt={lastExportResult.fileName}
+                      className="w-full max-w-[820px] h-auto mx-auto rounded-lg"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {!hasExplicitAttendance && !payroll.isFinalized && (
             <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-bold flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <span className="leading-relaxed">
@@ -969,39 +1066,41 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
 
           {/* بخش ۳ و بخش ۴: جدول حقوق و مزایا (تک‌خطی و فشرده) و جدول کسورات */}
           <div className="payslip-print-tables-row grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-            {/* جدول حقوق و مزایا */}
+            {/* جدول حقوق و مزایا (۴ ستون استاندارد در دسکتاپ بدون اسکرول افقی، ستون سوم دوخطی خوانا) */}
             <div className="payslip-print-col7 lg:col-span-7 border border-slate-300 rounded-xl overflow-hidden">
               <div className="bg-[#133863] text-white text-center py-2 font-bold text-xs sm:text-sm">
                 جدول حقوق و مزایا (مبنا، ضرایب اعمال‌شده و مبلغ نهایی)
               </div>
-              <div className="overflow-x-auto payslip-print-scroll">
-                <table className="w-full text-xs border-collapse">
+              <div className="overflow-x-auto lg:overflow-x-visible payslip-print-scroll">
+                <table className="w-full text-xs border-collapse lg:table-fixed">
                   <thead>
                     <tr className="bg-[#E6EEF8] text-slate-800 border-b border-slate-300">
-                      <th className="py-2 px-1.5 text-center border-l border-slate-300 w-9">ردیف</th>
-                      <th className="py-2 px-2.5 text-right border-l border-slate-300 w-[24%]">
+                      <th className="py-2 px-1 text-center border-l border-slate-300 w-8">ردیف</th>
+                      <th className="py-2 px-2 text-right border-l border-slate-300 w-[31%]">
                         شرح آیتم حقوقی
                       </th>
-                      <th className="py-2 px-2.5 text-right border-l border-slate-300 w-[49%]">
-                        مبلغ مبنا و ضریب / نحوه محاسبه
+                      <th className="py-2 px-2 text-right border-l border-slate-300 w-[43%]">
+                        مبلغ مبنا و نحوه محاسبه
                       </th>
-                      <th className="py-2 px-2 text-center w-[18%]">مبلغ نهایی (تومان)</th>
+                      <th className="py-2 px-2 text-center w-[20%]">مبلغ نهایی (تومان)</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
                     {payroll.earnings.map((item, idx) => (
                       <tr key={item.code + idx} className="hover:bg-slate-50">
-                        <td className="py-1.5 px-1.5 text-center border-l border-slate-300 tabular-nums font-medium">
+                        <td className="py-1.5 px-1 text-center border-l border-slate-300 tabular-nums font-medium">
                           {toPersianDigits(idx + 1)}
                         </td>
-                        <td className="py-1.5 px-2.5 text-right border-l border-slate-300 font-bold text-slate-900">
+                        <td className="py-1.5 px-2 text-right border-l border-slate-300 font-bold text-slate-900">
                           {item.title}
                         </td>
-                        <td className="py-1.5 px-2.5 text-right border-l border-slate-300 text-[11px] tabular-nums">
-                          <span className="text-indigo-700 font-semibold leading-snug lg:whitespace-nowrap">
-                            مبنا: <strong className="font-extrabold">{formatToman(item.baseAmount)}</strong> ت ·{' '}
-                            {item.coefficientLabel || 'ضریب: ۱۰۰٪'}
-                          </span>
+                        <td className="py-1.5 px-2 text-right border-l border-slate-300 tabular-nums leading-snug">
+                          <div className="text-[11px] font-bold text-slate-900">
+                            مبلغ مبنا: <span className="font-extrabold">{formatToman(item.baseAmount)}</span>
+                          </div>
+                          <div className="text-[10px] font-semibold text-indigo-700 mt-0.5">
+                            ({item.coefficientLabel || 'ضریب کارکرد: ۱۰۰٪'})
+                          </div>
                         </td>
                         <td className="py-1.5 px-2 text-center tabular-nums font-extrabold text-slate-900 whitespace-nowrap">
                           {formatToman(item.amount)}
@@ -1009,8 +1108,8 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                       </tr>
                     ))}
                     <tr className="bg-[#D5E3F5] font-extrabold text-slate-900 border-t border-slate-300">
-                      <td className="py-2 px-1.5 border-l border-slate-300"></td>
-                      <td colSpan={2} className="py-2 px-2.5 text-center border-l border-slate-300">
+                      <td className="py-2 px-1 border-l border-slate-300"></td>
+                      <td colSpan={2} className="py-2 px-2 text-center border-l border-slate-300">
                         جمع کل حقوق و مزایا (ناخالص)
                       </td>
                       <td className="py-2 px-2 text-center tabular-nums whitespace-nowrap">
@@ -1137,10 +1236,10 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
             </div>
           </div>
 
-          {/* بخش ۶ و بخش ۷: جدول مستقل «گزارش کارکرد ماهانه» و جدول «خلاصه پرداخت» */}
+          {/* بخش ۶ و بخش ۷: جدول مستقل «گزارش کارکرد ماهانه» (۷ ستون، هم‌عرض جدول حقوق و مزایا) و جدول «خلاصه پرداخت» (۵ ستون، هم‌عرض جدول کسورات) */}
           <div className="payslip-print-bottom-row grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-            {/* جدول مستقل گزارش کارکرد ماهانه (۱۴ شاخص واقعی کارکرد) */}
-            <div className="payslip-print-col8 lg:col-span-8 border border-slate-300 rounded-xl overflow-hidden">
+            {/* جدول مستقل گزارش کارکرد ماهانه (۱۴ شاخص واقعی کارکرد — هم‌عرض جدول حقوق و مزایا) */}
+            <div className="payslip-print-col7 lg:col-span-7 border border-slate-300 rounded-xl overflow-hidden">
               <div className="bg-[#133863] text-white px-4 py-2 font-bold text-xs sm:text-sm flex items-center gap-2">
                 <Clock className="w-4 h-4" />
                 <span>جدول مستقل گزارش کارکرد ماهانه</span>
@@ -1265,8 +1364,8 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
               </div>
             </div>
 
-            {/* جدول خلاصه پرداخت */}
-            <div className="payslip-print-col4 lg:col-span-4 border border-slate-300 rounded-xl overflow-hidden">
+            {/* جدول خلاصه پرداخت (۵ ستون — هم‌عرض جدول کسورات قانونی و قراردادی) */}
+            <div className="payslip-print-col5 lg:col-span-5 border border-slate-300 rounded-xl overflow-hidden">
               <div className="bg-[#133863] text-white text-center py-2 font-bold text-xs sm:text-sm">
                 خلاصه پرداخت
               </div>

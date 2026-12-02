@@ -849,17 +849,17 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
     return (
       <div className="space-y-4">
-        {/* کارت عنوان متمایز و کم‌ارتفاع منوی کارکرد و مأموریت */}
-        <div className="bg-[#EEF4FC] dark:bg-slate-800/85 rounded-2xl border border-[#CFDEF2] dark:border-slate-700 px-4 py-3 flex items-center justify-between gap-3">
+        {/* کارت عنوان متمایز و کم‌ارتفاع منوی کارکرد و مأموریت (هماهنگ با کارت عنوان صفحه اصلی) */}
+        <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+            <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
               <Clock className="w-4 h-4" />
             </div>
-            <h2 className="text-xs sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+            <h2 className="text-xs sm:text-base font-extrabold text-white truncate">
               کارکرد و مأموریت ماهانه — فهرست پرسنل ({toPersianDigits(periodRows.length)} ردیف)
             </h2>
           </div>
-          <span className="hidden sm:inline-block text-[11px] font-bold text-[#163B6D] dark:text-sky-300 bg-white/80 dark:bg-slate-900/70 px-2.5 py-1 rounded-lg border border-[#C6D7EE] dark:border-slate-700 whitespace-nowrap">
+          <span className="hidden sm:inline-block text-[11px] font-bold text-white bg-white/15 px-2.5 py-1 rounded-lg border border-white/20 whitespace-nowrap">
             دوره نمایش: {periodHeaderLabel}
           </span>
         </div>
@@ -1264,8 +1264,8 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* نوار انتخاب کارمند، سال مالی و ماه محاسبه + دکمه نارنجی بازگشت به فهرست پرسنل */}
-      <div className="bg-[#EEF4FC] dark:bg-slate-800/85 rounded-2xl border border-[#CFDEF2] dark:border-slate-700 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      {/* نوار انتخاب کارمند، سال مالی و ماه محاسبه + دکمه نارنجی بازگشت به فهرست پرسنل (هماهنگ با کارت عنوان صفحه اصلی) */}
+      <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5 min-w-0">
           <button
             type="button"
@@ -1275,20 +1275,20 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
             <ArrowRight className="w-4 h-4 text-white" />
             <span>بازگشت به فهرست پرسنل</span>
           </button>
-          <div className="w-9 h-9 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+          <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
             <Clock className="w-4 h-4" />
           </div>
-          <h2 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white truncate">
+          <h2 className="text-xs sm:text-sm font-extrabold text-white truncate">
             ثبت کارکرد و مأموریت: {selectedEmployee.fullName}
           </h2>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2 text-xs w-full sm:w-auto text-slate-900 dark:text-white">
           <select
             value={selectedEmployee.id}
             onChange={(e) => onSelectEmployee(e.target.value)}
             aria-label="انتخاب پرسنل"
-            className="flex-1 sm:flex-none px-3 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold min-w-[160px]"
+            className="flex-1 sm:flex-none px-3 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold min-w-[160px]"
           >
             {employees.map((emp) => (
               <option key={emp.id} value={emp.id}>
@@ -1302,7 +1302,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
             value={selectedYear}
             onChange={(e) => onSelectYear(Number(e.target.value))}
             aria-label="انتخاب سال مالی"
-            className="px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold"
+            className="px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold"
           >
             {allSelectableFiscalYears.map((fy) => (
               <option key={fy.year} value={fy.year}>
@@ -1315,7 +1315,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
             value={selectedMonth}
             onChange={(e) => onSelectMonth(Number(e.target.value))}
             aria-label="انتخاب ماه"
-            className="px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold"
+            className="px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold"
           >
             {PERSIAN_MONTHS.map((m) => (
               <option key={m.id} value={m.id}>

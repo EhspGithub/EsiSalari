@@ -305,17 +305,17 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* کارت عنوان متمایز و ریسپانسیو مدیریت قراردادهای کاری */}
-      <div className="bg-[#EEF4FC] dark:bg-slate-800/85 rounded-2xl border border-[#CFDEF2] dark:border-slate-700 px-4 py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-3 no-print">
+      {/* کارت عنوان متمایز و ریسپانسیو مدیریت قراردادهای کاری (هماهنگ با کارت عنوان صفحه اصلی) */}
+      <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-3 no-print">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-[#163B6D] text-white flex items-center justify-center shrink-0">
+          <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
             <FileSignature className="w-4 h-4" />
           </div>
           <div className="min-w-0">
-            <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white whitespace-nowrap truncate">
+            <h2 className="text-sm sm:text-base font-extrabold text-white whitespace-nowrap truncate">
               مدیریت قراردادهای کاری
             </h2>
-            <p className="hidden md:block text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+            <p className="hidden md:block text-xs text-sky-100/85 mt-0.5">
               انواع قراردادهای تمام‌وقت، پاره‌وقت و نوبت‌کاری را یک‌بار تعریف کنید و هنگام تعریف یا ویرایش پرسنل به آن‌ها اختصاص دهید.
             </p>
           </div>
@@ -324,14 +324,14 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
         <div className="grid grid-cols-2 gap-2 w-full md:w-auto md:flex md:items-center md:gap-2.5 shrink-0">
           <button
             onClick={() => openCreateModal('labor_law')}
-            className="inline-flex items-center justify-center gap-1.5 px-2 sm:px-3.5 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap min-w-0"
+            className="inline-flex items-center justify-center gap-1.5 px-2 sm:px-3.5 h-9 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white border border-emerald-400/30 text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap min-w-0"
           >
             <FileCheck2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
             <span className="truncate">قرارداد مطابق قانون کار</span>
           </button>
           <button
             onClick={() => openCreateModal('custom_employer')}
-            className="inline-flex items-center justify-center gap-1.5 px-2 sm:px-3.5 h-9 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap min-w-0"
+            className="inline-flex items-center justify-center gap-1.5 px-2 sm:px-3.5 h-9 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap min-w-0"
           >
             <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
             <span className="truncate">قرارداد اختصاصی کارفرما</span>
