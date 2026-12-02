@@ -1863,6 +1863,10 @@ export function getDefaultSnapshot(): PayrollDatabaseSnapshot {
       combinedFileName: w.stampAndSignature?.combinedFileName ?? null,
       alignment: w.stampAndSignature?.alignment ?? 'right',
       logoAlignment: w.stampAndSignature?.logoAlignment ?? 'left',
+      logoScalePercent:
+        typeof w.stampAndSignature?.logoScalePercent === 'number'
+          ? Math.min(180, Math.max(60, Math.round(w.stampAndSignature.logoScalePercent)))
+          : 100,
       employerAlignment: w.stampAndSignature?.employerAlignment ?? 'right',
       workerAlignment: w.stampAndSignature?.workerAlignment ?? 'left',
     },
@@ -2164,6 +2168,10 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
         combinedFileName: w.stampAndSignature?.combinedFileName ?? null,
         alignment: w.stampAndSignature?.alignment ?? ('right' as const),
         logoAlignment: w.stampAndSignature?.logoAlignment ?? ('left' as const),
+        logoScalePercent:
+          typeof w.stampAndSignature?.logoScalePercent === 'number'
+            ? Math.min(180, Math.max(60, Math.round(w.stampAndSignature.logoScalePercent)))
+            : 100,
         employerAlignment: w.stampAndSignature?.employerAlignment ?? ('right' as const),
         workerAlignment: w.stampAndSignature?.workerAlignment ?? ('left' as const),
       };

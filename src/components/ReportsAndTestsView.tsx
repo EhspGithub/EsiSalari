@@ -41,6 +41,7 @@ import {
   toPersianDigits,
 } from '../utils/numberToPersianWords';
 import { computePeriodReportRows } from '../utils/payslipHelpers';
+import { printPayrollPeriodReport } from '../utils/payslipExport';
 import { validateAndReadImageFile } from '../utils/imageUpload';
 import { GuideAndEducationView } from './GuideAndEducationView';
 
@@ -70,6 +71,7 @@ const DEFAULT_STAMP_APPEARANCE: WorkshopPayslipAppearance = {
   showStampAndSignature: false,
   alignment: 'right',
   logoAlignment: 'left',
+  logoScalePercent: 100,
   employerAlignment: 'right',
   workerAlignment: 'left',
 };
@@ -436,12 +438,23 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
     return Array.from(s).sort((a, b) => a - b);
   }, [availableLawYears, fyForm.year]);
 
+  const handlePrintReport = () => {
+    if (periodReport.rows.length === 0) return;
+    const selectedWs = workshops.find((w) => w.id === workshopFilter);
+    const workshopLabel =
+      workshopFilter === 'all' || !selectedWs ? 'همه کارگاه‌ها' : selectedWs.name;
+    void printPayrollPeriodReport({
+      periodReport,
+      workshopLabel,
+    });
+  };
+
   // حالت ۱: منوی مستقل «گزارش و آمار» (با فیلتر مستقل کارگاه، سال مالی و ماه / بازه چندماهه)
   if (mode === 'reports') {
     const isMultiMonth = periodReport.months.length > 1;
 
     return (
-      <div className="space-y-4">
+      <div id="printable-report-area" className="space-y-4">
         <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -458,7 +471,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
+            <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto no-print">
               <button
                 type="button"
                 onClick={handleExportExcelCsv}
@@ -470,7 +483,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={handlePrintReport}
                 disabled={periodReport.rows.length === 0}
                 className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-50 text-white border border-white/25 text-xs font-bold cursor-pointer whitespace-nowrap"
               >
@@ -1224,23 +1237,23 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                 </div>
               )}
 
-              {/* تنظیم محل قرارگیری لوگوی مجموعه در سربرگ فیش حقوقی */}
-              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+              {/* تنظیم محل قرارگیری و اندازه لوگوی مجموعه در سربرگ فیش حقوقی */}
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="text-xs font-extrabold text-slate-900 dark:text-white">
                       محل قرارگیری لوگوی مجموعه در سربرگ فیش حقوقی
                     </div>
                     <div className="text-[11px] text-slate-500 mt-0.5">
-                      محل انتخاب‌شده در پیش‌نمایش فیش، چاپ مستقیم، PDF، HTML و تصویر اعمال می‌شود.
+                      محل و اندازه انتخاب‌شده در پیش‌نمایش فیش، چاپ مستقیم، PDF، HTML و تصویر اعمال می‌شود.
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 p-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs">
                     {(
                       [
+                        { id: 'right', label: 'بالا، راست', Icon: AlignRight },
                         { id: 'center', label: 'بالا، وسط', Icon: AlignCenter },
-                        { id: 'right', label: 'بالا، سمت راست', Icon: AlignRight },
-                        { id: 'left', label: 'بالا، سمت چپ', Icon: AlignLeft },
+                        { id: 'left', label: 'بالا، چپ', Icon: AlignLeft },
                       ] as Array<{
                         id: PayslipStampAlignment;
                         label: string;
@@ -1275,19 +1288,114 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                   </div>
                 </div>
 
-                {/* پیش‌نمایش زنده سربرگ فیش با محل انتخاب‌شده لوگو */}
+                {/* تنظیم اندازه لوگو در سربرگ فیش حقوقی (اسلایدر و مقادیر آماده از ۶۰٪ تا ۱۸۰٪) */}
+                {(() => {
+                  const activeLogoScale = Math.min(
+                    180,
+                    Math.max(60, Math.round(currentAppearance.logoScalePercent ?? 100))
+                  );
+                  return (
+                    <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="font-extrabold text-slate-800 dark:text-slate-100">
+                            اندازه لوگوی مجموعه در سربرگ فیش:
+                          </span>{' '}
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-[#163B6D] dark:text-sky-300 font-extrabold tabular-nums">
+                            {toPersianDigits(activeLogoScale)}٪
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {(
+                            [
+                              { val: 80, label: 'کوچک (۸۰٪)' },
+                              { val: 100, label: 'استاندارد (۱۰۰٪)' },
+                              { val: 125, label: 'بزرگ (۱۲۵٪)' },
+                              { val: 150, label: 'خیلی بزرگ (۱۵۰٪)' },
+                            ] as const
+                          ).map((preset) => (
+                            <button
+                              key={preset.val}
+                              type="button"
+                              onClick={() =>
+                                updateWorkshopAppearance(
+                                  (prev) => ({
+                                    ...prev,
+                                    logoScalePercent: preset.val,
+                                  }),
+                                  `اندازه لوگوی سربرگ فیش روی ${toPersianDigits(preset.val)}٪ تنظیم شد.`
+                                )
+                              }
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                                activeLogoScale === preset.val
+                                  ? 'bg-[#163B6D] text-white'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <span className="text-[10.5px] font-bold text-slate-500 tabular-nums shrink-0">
+                          ۶۰٪
+                        </span>
+                        <input
+                          type="range"
+                          min={60}
+                          max={180}
+                          step={5}
+                          value={activeLogoScale}
+                          aria-label="اندازه لوگوی مجموعه در سربرگ فیش"
+                          onChange={(e) => {
+                            const nextScale = Math.min(
+                              180,
+                              Math.max(60, Number(e.target.value) || 100)
+                            );
+                            updateWorkshopAppearance((prev) => ({
+                              ...prev,
+                              logoScalePercent: nextScale,
+                            }));
+                          }}
+                          className="w-full accent-[#163B6D] cursor-pointer"
+                        />
+                        <span className="text-[10.5px] font-bold text-slate-500 tabular-nums shrink-0">
+                          ۱۸۰٪
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* پیش‌نمایش زنده سربرگ فیش با محل و اندازه انتخاب‌شده لوگو */}
                 <div className="p-3.5 rounded-xl bg-white text-slate-900 border border-slate-300 space-y-2" dir="rtl">
                   <div className="text-[11px] font-bold text-slate-500">
                     پیش‌نمایش زنده سربرگ فیش حقوقی «{selectedAppearanceWorkshop.name}»:
                   </div>
                   {(() => {
                     const activeLogoAlign = currentAppearance.logoAlignment ?? 'left';
+                    const activeLogoScale = Math.min(
+                      180,
+                      Math.max(60, Math.round(currentAppearance.logoScalePercent ?? 100))
+                    );
+                    const scaleFactor = activeLogoScale / 100;
+                    const boxH = Math.round(78 * scaleFactor);
+                    const boxMaxW = Math.round(185 * scaleFactor);
+                    const imgMaxH = Math.round(68 * scaleFactor);
+                    const imgMaxW = Math.round(170 * scaleFactor);
+
                     const logoNode = selectedAppearanceWorkshop.logoDataUrl ? (
-                      <div className="h-14 max-w-[135px] flex items-center justify-center p-1 border border-slate-200 rounded-xl bg-white">
+                      <div
+                        style={{ height: `${boxH}px`, maxWidth: `${boxMaxW}px` }}
+                        className="flex items-center justify-center p-1.5 border border-slate-200 rounded-xl bg-white"
+                      >
                         <img
                           src={selectedAppearanceWorkshop.logoDataUrl}
                           alt={`لوگوی ${selectedAppearanceWorkshop.name}`}
-                          className="max-h-12 max-w-[125px] w-auto h-auto object-contain"
+                          style={{ maxHeight: `${imgMaxH}px`, maxWidth: `${imgMaxW}px` }}
+                          className="w-auto h-auto object-contain"
                         />
                       </div>
                     ) : null;

@@ -3,7 +3,7 @@ import { jsPDF } from 'jspdf';
 import { CalculatedPayrollResult, PayslipStampAlignment } from '../types/payroll';
 import { formatToman, getMonthName, toPersianDigits } from './numberToPersianWords';
 import { getShiftRotationLabel, splitPersianFullName } from './payrollEngine';
-import { buildUnifiedPayslipNotes } from './payslipHelpers';
+import { buildUnifiedPayslipNotes, PeriodReportSummary } from './payslipHelpers';
 
 export type PayslipSaveStatus = 'saved' | 'cancelled';
 
@@ -378,9 +378,9 @@ export const DESKTOP_PAYSLIP_CSS = `
   .header-code { font-size: 10.5px; color: #64748b; margin-top: 2px; }
   .header-logo { display: flex; justify-content: flex-end; }
   .logo-box {
-    height: 60px;
-    max-width: 145px;
-    padding: 4px 8px;
+    height: 78px;
+    max-width: 185px;
+    padding: 5px 10px;
     border: 1px solid #e2e8f0;
     border-radius: 10px;
     display: flex;
@@ -388,7 +388,7 @@ export const DESKTOP_PAYSLIP_CSS = `
     justify-content: center;
     background: #fff;
   }
-  .logo-box img { max-height: 50px; max-width: 130px; object-fit: contain; }
+  .logo-box img { max-height: 68px; max-width: 170px; object-fit: contain; }
   .logo-fallback {
     height: 54px;
     padding: 0 14px;
@@ -816,8 +816,18 @@ export function buildStandalonePayslipBodyHtml(
   const logoAlignment: PayslipStampAlignment =
     resolvedStampConfig?.logoAlignment ?? 'left';
 
+  const logoScalePercent = Math.min(
+    180,
+    Math.max(60, Math.round(resolvedStampConfig?.logoScalePercent ?? 100))
+  );
+  const scaleFactor = logoScalePercent / 100;
+  const boxH = Math.round(78 * scaleFactor);
+  const boxMaxW = Math.round(185 * scaleFactor);
+  const imgMaxH = Math.round(68 * scaleFactor);
+  const imgMaxW = Math.round(170 * scaleFactor);
+
   const logoBoxHtml = resolvedLogoDataUrl
-    ? `<div class="logo-box"><img src="${resolvedLogoDataUrl}" alt="${escapeHtml(workshop.name)}" /></div>`
+    ? `<div class="logo-box" style="height:${boxH}px;max-width:${boxMaxW}px;"><img src="${resolvedLogoDataUrl}" alt="${escapeHtml(workshop.name)}" style="max-height:${imgMaxH}px;max-width:${imgMaxW}px;width:auto;height:auto;object-fit:contain;" /></div>`
     : '';
 
   const metaBlockHtml = `
@@ -1344,3 +1354,452 @@ export async function downloadPayslipPdf(
     savedPath: saveRes.savedPath,
   };
 }
+
+/**
+ * تولید HTML رسمی و مستقل برای چاپ A4 گزارش حقوق و دستمزد (تک‌ماهه یا چندماهه)
+ * با استفاده از همان منبع داده جدول گزارش و خروجی Excel (periodReport)
+ */
+export function buildPayrollPeriodReportHtml(params: {
+  periodReport: PeriodReportSummary;
+  workshopLabel: string;
+  preparationDate?: string;
+}): string {
+  const { periodReport, workshopLabel } = params;
+  const isMultiMonth = periodReport.months.length > 1;
+
+  let prepDate = params.preparationDate;
+  if (!prepDate) {
+    try {
+      prepDate = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date());
+    } catch {
+      prepDate = toPersianDigits(`${periodReport.year}/01/01`);
+    }
+  }
+
+  const {
+    grossSalary: totalGross,
+    workerInsurance: totalWorkerIns,
+    employerAndUnemploymentIns: totalEmployerIns,
+    incomeTax: totalTax,
+    loansAndAdvances: totalLoansAndAdvances,
+    totalDeductions: totalDeductionsSum,
+    netPayable: totalNet,
+  } = periodReport.totals;
+
+  const rowsHtml = periodReport.rows
+    .map((r, index) => {
+      const facilityTotal = r.loanDeduction + r.advanceDeduction;
+      const statusText = isMultiMonth
+        ? `${toPersianDigits(r.finalizedMonthsCount)} از ${toPersianDigits(r.monthsCount)} نهایی`
+        : r.finalizedMonthsCount === 1
+        ? 'نهایی'
+        : r.draftMonthsCount === 1
+        ? 'ثبت موقت'
+        : 'پیش‌نویس';
+
+      const statusBadgeClass =
+        (isMultiMonth && r.finalizedMonthsCount === r.monthsCount) ||
+        (!isMultiMonth && r.finalizedMonthsCount === 1)
+          ? 'st-final'
+          : r.finalizedMonthsCount > 0 || r.draftMonthsCount > 0
+          ? 'st-draft'
+          : 'st-calc';
+
+      const workColMain = isMultiMonth
+        ? `${toPersianDigits(r.totalEffectivePaidDays)} روز (${toPersianDigits(r.monthsCount)} ماه)`
+        : `${toPersianDigits(r.totalEffectivePaidDays)} روز (${toPersianDigits(r.weeklyWorkHours)} ساعت)`;
+
+      const workColSub = `${isMultiMonth ? 'میانگین ضریب:' : 'ضریب نهایی:'} ${toPersianDigits(
+        (r.averageFinalCoefficient * 100).toFixed(1)
+      )}٪`;
+
+      const facilitySub =
+        r.loanDeduction > 0 && r.advanceDeduction > 0
+          ? `<div class="cell-sub">وام: ${escapeHtml(formatToman(r.loanDeduction))} · مساعده: ${escapeHtml(formatToman(r.advanceDeduction))}</div>`
+          : '';
+
+      return `
+        <tr>
+          <td class="c-center c-num">${escapeHtml(toPersianDigits(index + 1))}</td>
+          <td class="c-right">
+            <div class="emp-name">${escapeHtml(r.employee.fullName)}</div>
+            <div class="cell-sub">${escapeHtml(r.workshop.name)} · کد: ${escapeHtml(toPersianDigits(r.employee.personnelCode))} · ${escapeHtml(r.contractCode)}</div>
+          </td>
+          <td class="c-center c-num">
+            <div class="c-bold">${escapeHtml(workColMain)}</div>
+            <div class="cell-sub">${escapeHtml(workColSub)}</div>
+          </td>
+          <td class="c-center c-num c-bold">${escapeHtml(formatToman(r.grossSalary))}</td>
+          <td class="c-center c-num c-rose">${escapeHtml(formatToman(r.workerInsurance))}</td>
+          <td class="c-center c-num">${escapeHtml(formatToman(r.employerInsurance + r.unemploymentInsurance))}</td>
+          <td class="c-center c-num c-rose">${escapeHtml(formatToman(r.incomeTax))}</td>
+          <td class="c-center c-num c-rose">
+            <div>${escapeHtml(facilityTotal > 0 ? formatToman(facilityTotal) : '۰')}</div>
+            ${facilitySub}
+          </td>
+          <td class="c-center c-num c-rose c-bold">${escapeHtml(formatToman(r.totalDeductions))}</td>
+          <td class="c-center c-num c-green c-bold">${escapeHtml(formatToman(r.netPayable))}</td>
+          <td class="c-center"><span class="st-badge ${statusBadgeClass}">${escapeHtml(statusText)}</span></td>
+        </tr>`;
+    })
+    .join('');
+
+  const reportTitle = `گزارش حقوق و دستمزد — ${periodReport.periodLabel}`;
+
+  return `<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeHtml(reportTitle)}</title>
+  <style>
+    * { box-sizing: border-box; }
+    @page {
+      size: A4 landscape;
+      margin: 8mm;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #ffffff;
+      color: #0f172a;
+      font-family: 'Vazirmatn', Tahoma, 'Segoe UI', system-ui, sans-serif;
+      direction: rtl;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    .report-sheet {
+      width: 100%;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 4px 2px;
+      direction: rtl;
+    }
+    .report-header {
+      border: 2px solid #163B6D;
+      border-radius: 12px;
+      padding: 12px 18px;
+      background: #f8fafc;
+      display: grid;
+      grid-template-columns: 1fr 1.4fr 1fr;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+    .hdr-right, .hdr-left {
+      font-size: 11px;
+      line-height: 1.8;
+      color: #334155;
+    }
+    .hdr-left {
+      text-align: left;
+    }
+    .hdr-center {
+      text-align: center;
+    }
+    .hdr-kicker {
+      font-size: 10.5px;
+      font-weight: 700;
+      color: #163B6D;
+    }
+    .hdr-title {
+      margin: 2px 0 4px;
+      font-size: 18px;
+      font-weight: 900;
+      color: #102C54;
+    }
+    .hdr-sub {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #1e293b;
+    }
+    .summary-cards {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 8px;
+      margin-bottom: 12px;
+      direction: rtl;
+    }
+    .sum-card {
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 8px 10px;
+      background: #ffffff;
+    }
+    .sum-card-net {
+      border-color: #6ee7b7;
+      background: #ecfdf5;
+    }
+    .sum-lbl {
+      font-size: 10px;
+      font-weight: 700;
+      color: #64748b;
+    }
+    .sum-card-net .sum-lbl {
+      color: #065f46;
+    }
+    .sum-val {
+      font-size: 13px;
+      font-weight: 900;
+      margin-top: 3px;
+      font-variant-numeric: tabular-nums;
+      color: #0f172a;
+    }
+    .report-table-wrap {
+      border: 1px solid #94a3b8;
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    table.report-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 10.5px;
+      direction: rtl;
+    }
+    table.report-table thead {
+      display: table-header-group;
+    }
+    table.report-table tfoot {
+      display: table-row-group;
+    }
+    table.report-table tr {
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    table.report-table th {
+      background: #133863;
+      color: #ffffff;
+      font-weight: 800;
+      padding: 8px 6px;
+      border-bottom: 1px solid #0f172a;
+      border-left: 1px solid #335c8d;
+      text-align: center;
+    }
+    table.report-table th:last-child,
+    table.report-table td:last-child {
+      border-left: none;
+    }
+    table.report-table td {
+      padding: 7px 6px;
+      border-bottom: 1px solid #cbd5e1;
+      border-left: 1px solid #cbd5e1;
+      vertical-align: middle;
+    }
+    table.report-table tbody tr:nth-child(even) td {
+      background: #f8fafc;
+    }
+    table.report-table tr.totals-row td {
+      background: #dbeafe !important;
+      font-weight: 900;
+      font-size: 11px;
+      color: #0f172a;
+      border-top: 2px solid #163B6D;
+      border-bottom: none;
+      padding: 8px 6px;
+    }
+    .c-center { text-align: center; }
+    .c-right { text-align: right; }
+    .c-num { font-variant-numeric: tabular-nums; }
+    .c-bold { font-weight: 800; }
+    .c-rose { color: #be123c; font-weight: 700; }
+    .c-green { color: #047857; }
+    .emp-name { font-weight: 800; color: #0f172a; font-size: 11px; }
+    .cell-sub { font-size: 9.5px; color: #64748b; margin-top: 1px; }
+    .st-badge {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 5px;
+      font-size: 9.5px;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+    .st-final { background: #d1fae5; color: #065f46; }
+    .st-draft { background: #e0f2fe; color: #0369a1; }
+    .st-calc { background: #f1f5f9; color: #475569; }
+    .report-footer {
+      margin-top: 14px;
+      padding-top: 10px;
+      border-top: 1px dashed #cbd5e1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 10px;
+      color: #64748b;
+    }
+  </style>
+</head>
+<body>
+  <div class="report-sheet" dir="rtl">
+    <div class="report-header">
+      <div class="hdr-right">
+        <div><strong>کارگاه:</strong> ${escapeHtml(workshopLabel)}</div>
+        <div><strong>سال مالی و دوره:</strong> ${escapeHtml(periodReport.periodLabel)}</div>
+      </div>
+      <div class="hdr-center">
+        <div class="hdr-kicker">سامانه جامع حقوق و دستمزد نسیم</div>
+        <h1 class="hdr-title">گزارش حقوق و دستمزد</h1>
+        <div class="hdr-sub">لیست تجمیعی حقوق، بیمه، مالیات و خالص پرداختی کارکنان</div>
+      </div>
+      <div class="hdr-left">
+        <div><strong>تاریخ تهیه گزارش:</strong> <span class="c-num">${escapeHtml(toPersianDigits(prepDate))}</span></div>
+        <div><strong>تعداد پرسنل در گزارش:</strong> <span class="c-num">${escapeHtml(toPersianDigits(periodReport.rows.length))} نفر</span></div>
+      </div>
+    </div>
+
+    <div class="summary-cards">
+      <div class="sum-card">
+        <div class="sum-lbl">جمع ناخالص حقوق</div>
+        <div class="sum-val">${escapeHtml(formatToman(totalGross))} ت</div>
+      </div>
+      <div class="sum-card">
+        <div class="sum-lbl">بیمه سهم کارگر (۷٪)</div>
+        <div class="sum-val c-rose">${escapeHtml(formatToman(totalWorkerIns))} ت</div>
+      </div>
+      <div class="sum-card">
+        <div class="sum-lbl">بیمه کارفرما + بیکاری</div>
+        <div class="sum-val" style="color:#163B6D;">${escapeHtml(formatToman(totalEmployerIns))} ت</div>
+      </div>
+      <div class="sum-card">
+        <div class="sum-lbl">جمع مالیات حقوق</div>
+        <div class="sum-val c-rose">${escapeHtml(formatToman(totalTax))} ت</div>
+      </div>
+      <div class="sum-card sum-card-net">
+        <div class="sum-lbl">جمع خالص پرداختی</div>
+        <div class="sum-val c-green">${escapeHtml(formatToman(totalNet))} ت</div>
+      </div>
+    </div>
+
+    <div class="report-table-wrap">
+      <table class="report-table">
+        <thead>
+          <tr>
+            <th style="width:32px;">ردیف</th>
+            <th class="c-right" style="width:18%;">نام پرسنل و کارگاه</th>
+            <th style="width:12%;">${isMultiMonth ? 'جمع کارکرد دوره' : 'ضرایب (پاره‌وقت / ماهانه)'}</th>
+            <th style="width:10%;">حقوق ناخالص</th>
+            <th style="width:9%;">بیمه کارگر (۷٪)</th>
+            <th style="width:9%;">بیمه کارفرما + بیکاری</th>
+            <th style="width:8%;">مالیات</th>
+            <th style="width:9%;">وام و مساعده</th>
+            <th style="width:9%;">جمع کسورات</th>
+            <th style="width:10%;">خالص پرداختی</th>
+            <th style="width:7%;">وضعیت</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+          <tr class="totals-row">
+            <td class="c-center">—</td>
+            <td class="c-right">جمع کل (${escapeHtml(periodReport.periodLabel)})</td>
+            <td class="c-center c-num">${escapeHtml(toPersianDigits(periodReport.rows.length))} نفر</td>
+            <td class="c-center c-num">${escapeHtml(formatToman(totalGross))}</td>
+            <td class="c-center c-num c-rose">${escapeHtml(formatToman(totalWorkerIns))}</td>
+            <td class="c-center c-num">${escapeHtml(formatToman(totalEmployerIns))}</td>
+            <td class="c-center c-num c-rose">${escapeHtml(formatToman(totalTax))}</td>
+            <td class="c-center c-num c-rose">${escapeHtml(formatToman(totalLoansAndAdvances))}</td>
+            <td class="c-center c-num c-rose">${escapeHtml(formatToman(totalDeductionsSum))}</td>
+            <td class="c-center c-num c-green">${escapeHtml(formatToman(totalNet))}</td>
+            <td class="c-center">—</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="report-footer">
+      <span>کلیه مبالغ به تومان می‌باشد.</span>
+      <span>امضا و تأیید مسئول امور مالی / کارفرما</span>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+/**
+ * چاپ مستقیم گزارش حقوق و دستمزد با قالب A4 افقی (سازگار با Electron، Tauri 2 WebView2 و مرورگرها)
+ */
+export function printPayrollPeriodReport(params: {
+  periodReport: PeriodReportSummary;
+  workshopLabel: string;
+}): Promise<void> {
+  return new Promise((resolve) => {
+    const html = buildPayrollPeriodReportHtml(params);
+
+    const prevIframe = document.getElementById('nasim-report-print-iframe');
+    if (prevIframe && prevIframe.parentNode) {
+      prevIframe.parentNode.removeChild(prevIframe);
+    }
+
+    const iframe = document.createElement('iframe');
+    iframe.id = 'nasim-report-print-iframe';
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '1160px';
+    iframe.style.height = '820px';
+    iframe.style.opacity = '0';
+    iframe.style.pointerEvents = 'none';
+    iframe.style.border = '0';
+    iframe.style.zIndex = '-9999';
+    document.body.appendChild(iframe);
+
+    let resolved = false;
+    const finishResolve = () => {
+      if (!resolved) {
+        resolved = true;
+        resolve();
+      }
+    };
+
+    const removeIframeSafely = () => {
+      if (iframe.parentNode) {
+        iframe.parentNode.removeChild(iframe);
+      }
+      finishResolve();
+    };
+
+    const doc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (!doc || !iframe.contentWindow) {
+      removeIframeSafely();
+      window.print();
+      return;
+    }
+
+    doc.open();
+    doc.write(html);
+    doc.close();
+
+    const triggerPrint = () => {
+      const win = iframe.contentWindow;
+      if (!win) {
+        removeIframeSafely();
+        window.print();
+        return;
+      }
+
+      win.addEventListener(
+        'afterprint',
+        () => {
+          setTimeout(removeIframeSafely, 1200);
+        },
+        { once: true }
+      );
+
+      try {
+        win.focus();
+        win.print();
+      } catch {
+        window.print();
+      } finally {
+        setTimeout(finishResolve, 500);
+        setTimeout(removeIframeSafely, 60000);
+      }
+    };
+
+    setTimeout(triggerPrint, 300);
+  });
+}
+

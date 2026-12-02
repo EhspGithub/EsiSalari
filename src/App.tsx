@@ -276,11 +276,21 @@ export default function App() {
     currentWorkshop,
   ]);
 
+  // بررسی اعتبار کارگر انتخاب‌شده: اگر کارگر حذف شده یا غیرفعال شده (و فیش نهایی در دوره جاری ندارد)، انتخاب پاک شود
+  useEffect(() => {
+    if (!isLoaded || !selectedEmployeeId) return;
+    const found = allPayrolls.find((p) => p.employee.id === selectedEmployeeId);
+    if (!found || (!found.employee.isActive && !found.isFinalized)) {
+      setSelectedEmployeeId('');
+    }
+  }, [isLoaded, allPayrolls, selectedEmployeeId]);
+
   const currentPayroll: CalculatedPayrollResult | undefined = useMemo(() => {
-    return (
-      allPayrolls.find((p) => p.employee.id === selectedEmployeeId) ||
-      allPayrolls[0]
-    );
+    if (!selectedEmployeeId) return undefined;
+    const found = allPayrolls.find((p) => p.employee.id === selectedEmployeeId);
+    if (!found) return undefined;
+    if (!found.employee.isActive && !found.isFinalized) return undefined;
+    return found;
   }, [allPayrolls, selectedEmployeeId]);
 
   // هندلرهای به‌روزرسانی پایگاه داده
@@ -559,15 +569,25 @@ export default function App() {
   };
 
   const handleToggleEmployeeActive = (empId: string) => {
-    setDb((prev) => ({
-      ...prev,
-      employees: prev.employees.map((e) =>
-        e.id === empId ? { ...e, isActive: !e.isActive } : e
-      ),
-    }));
+    setDb((prev) => {
+      const target = prev.employees.find((e) => e.id === empId);
+      const willBeInactive = target ? target.isActive : false;
+      if (willBeInactive && selectedEmployeeId === empId) {
+        setSelectedEmployeeId('');
+      }
+      return {
+        ...prev,
+        employees: prev.employees.map((e) =>
+          e.id === empId ? { ...e, isActive: !e.isActive } : e
+        ),
+      };
+    });
   };
 
   const handleDeleteEmployeeWithoutHistory = (empId: string) => {
+    if (selectedEmployeeId === empId) {
+      setSelectedEmployeeId('');
+    }
     setDb((prev) => ({
       ...prev,
       employees: prev.employees.filter((e) => e.id !== empId),
