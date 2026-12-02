@@ -65,17 +65,28 @@ function triggerBrowserDownload(blobUrl: string, fileName: string): void {
   document.body.removeChild(a);
 }
 
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const res = String(reader.result || '');
-      const commaIdx = res.indexOf(',');
-      resolve(commaIdx >= 0 ? res.slice(commaIdx + 1) : res);
-    };
-    reader.onerror = () => reject(new Error('خطا در آماده‌سازی داده فایل خروجی.'));
-    reader.readAsDataURL(blob);
-  });
+async function blobToBase64(blob: Blob): Promise<string> {
+  if (typeof FileReader !== 'undefined') {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const res = String(reader.result || '');
+        const commaIdx = res.indexOf(',');
+        resolve(commaIdx >= 0 ? res.slice(commaIdx + 1) : res);
+      };
+      reader.onerror = () => reject(new Error('خطا در آماده‌سازی داده فایل خروجی.'));
+      reader.readAsDataURL(blob);
+    });
+  }
+  const ab = await blob.arrayBuffer();
+  const bytes = new Uint8Array(ab);
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return typeof btoa === 'function'
+    ? btoa(binary)
+    : Buffer.from(ab).toString('base64');
 }
 
 function isMobileOrCapacitorEnvironment(): boolean {
@@ -97,27 +108,40 @@ interface NativeSaveDialogResponse {
   error?: string;
 }
 
+interface NasimAndroidBridgeInterface {
+  getInstalledPackageInfoJson?: () => string;
+  saveBase64FileToDownloads?: (
+    base64Data: string,
+    fileName: string,
+    mimeType: string,
+    openOrShareAfterSave: boolean
+  ) => string;
+  printHtmlDocument?: (htmlContent: string, jobTitle: string) => boolean;
+}
+
 /**
  * ذخیره مستقیم و متناسب با معماری محیط اجرا:
+ * ۰. اپلیکیشن بومی اندروید (APK): ذخیره مستقیم در پوشه عمومی دانلودهای گوشی (`Download/NasimPayroll`) از طریق پل بومی `NasimAndroidBridge.saveBase64FileToDownloads` + نمایش مسیر دقیق و باز کردن پنجره اشتراک‌گذاری/مشاهده فایل
  * ۱. دسکتاپ ویندوز Tauri 2: باز کردن پنجره استاندارد Save File ویندوز از طریق فرمان امن Rust (`save_payslip_file`)
  * ۲. دسکتاپ ویندوز Electron: باز کردن پنجره استاندارد Save File ویندوز از طریق IPC (`nasimElectronAPI.savePayslipFile`)
- * ۳. نسخه موبایل (Android / iOS): دانلود یا اشتراک‌گذاری مستقیم با Share Sheet استاندارد سیستم‌عامل بدون پرسیدن مسیر
+ * ۳. مرورگر موبایل (Android / iOS Web): اشتراک‌گذاری یا دانلود مستقیم با Share Sheet استاندارد سیستم‌عامل
  * ۴. نسخه HTML مستقل و مرورگر دسکتاپ: استفاده از `window.showSaveFilePicker` در صورت پشتیبانی مرورگر، و در غیر این صورت دانلود مستقیم مرورگر
  */
-async function saveExportedFileCrossPlatform(params: {
+export async function saveExportedFileCrossPlatform(params: {
   blob: Blob;
   blobUrl: string;
   defaultFileName: string;
-  format: 'pdf' | 'html' | 'png';
+  format: 'pdf' | 'html' | 'png' | 'csv' | 'json';
   mimeType: string;
 }): Promise<{ status: PayslipSaveStatus; fileName: string; savedPath?: string }> {
   const { blob, blobUrl, defaultFileName, format, mimeType } = params;
   const win = (typeof window !== 'undefined' ? window : {}) as Window & {
+    NasimAndroidBridge?: NasimAndroidBridgeInterface;
     nasimElectronAPI?: {
       isElectron?: boolean;
       savePayslipFile?: (payload: {
         defaultFileName: string;
-        format: 'pdf' | 'html' | 'png';
+        format: string;
         base64Data: string;
       }) => Promise<NativeSaveDialogResponse>;
     };
@@ -138,9 +162,38 @@ async function saveExportedFileCrossPlatform(params: {
     }>;
   };
 
+  // ۰. بررسی پل بومی اندروید (APK نصب‌شده روی گوشی) — ذخیره واقعی در پوشه Download/NasimPayroll + نمایش مسیر و Share Sheet
+  if (
+    win.NasimAndroidBridge &&
+    typeof win.NasimAndroidBridge.saveBase64FileToDownloads === 'function'
+  ) {
+    const base64Data = await blobToBase64(blob);
+    const rawRes = win.NasimAndroidBridge.saveBase64FileToDownloads(
+      base64Data,
+      defaultFileName,
+      mimeType,
+      true
+    );
+    let parsed: NativeSaveDialogResponse = { status: 'saved' };
+    try {
+      parsed = JSON.parse(rawRes || '{}') as NativeSaveDialogResponse;
+    } catch {
+      parsed = { status: 'saved' };
+    }
+    if (parsed.status === 'error') {
+      throw new Error(parsed.error || 'خطا در ذخیره فایل در پوشه دانلودهای گوشی.');
+    }
+    return {
+      status: 'saved',
+      fileName: parsed.fileName || defaultFileName,
+      savedPath:
+        parsed.savedPath || `پوشه دانلودهای گوشی (Download/NasimPayroll/${defaultFileName})`,
+    };
+  }
+
   // ۱. بررسی محیط دسکتاپ Tauri 2
   const tauriInvoke = win.__TAURI__?.core?.invoke || win.__TAURI_INTERNALS__?.invoke;
-  if (typeof tauriInvoke === 'function') {
+  if (typeof tauriInvoke === 'function' && (format === 'pdf' || format === 'html' || format === 'png')) {
     const base64Data = await blobToBase64(blob);
     const res = await tauriInvoke('save_payslip_file', {
       defaultFileName,
@@ -161,7 +214,11 @@ async function saveExportedFileCrossPlatform(params: {
   }
 
   // ۲. بررسی محیط دسکتاپ Electron
-  if (win.nasimElectronAPI && typeof win.nasimElectronAPI.savePayslipFile === 'function') {
+  if (
+    win.nasimElectronAPI &&
+    typeof win.nasimElectronAPI.savePayslipFile === 'function' &&
+    (format === 'pdf' || format === 'html' || format === 'png')
+  ) {
     const base64Data = await blobToBase64(blob);
     const res = await win.nasimElectronAPI.savePayslipFile({
       defaultFileName,
@@ -181,7 +238,7 @@ async function saveExportedFileCrossPlatform(params: {
     };
   }
 
-  // ۳. بررسی محیط موبایل (Android و iOS) — بدون پرسیدن مسیر، ذخیره یا Share Sheet مستقیم سیستم‌عامل
+  // ۳. بررسی محیط مرورگر موبایل (Android و iOS) — اشتراک‌گذاری یا ذخیره مستقیم با Share Sheet استاندارد سیستم‌عامل
   if (isMobileOrCapacitorEnvironment()) {
     try {
       const file = new File([blob], defaultFileName, { type: mimeType });
@@ -191,10 +248,14 @@ async function saveExportedFileCrossPlatform(params: {
       if (typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [file] }))) {
         await nav.share({
           title: defaultFileName,
-          text: `فیش حقوقی — ${defaultFileName}`,
+          text: `اپلیکیشن حقوق و دستمزد نسیم — ${defaultFileName}`,
           files: [file],
         });
-        return { status: 'saved', fileName: defaultFileName };
+        return {
+          status: 'saved',
+          fileName: defaultFileName,
+          savedPath: 'اشتراک‌گذاری / ذخیره از طریق منوی گوشی',
+        };
       }
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') {
@@ -202,21 +263,29 @@ async function saveExportedFileCrossPlatform(params: {
       }
     }
     triggerBrowserDownload(blobUrl, defaultFileName);
-    return { status: 'saved', fileName: defaultFileName };
+    return {
+      status: 'saved',
+      fileName: defaultFileName,
+      savedPath: 'پوشه دانلودها (Downloads)',
+    };
   }
 
   // ۴. محیط مرورگر دسکتاپ و نسخه HTML مستقل: استفاده از File System Access API (Save As Dialog) در صورت پشتیبانی
   if (typeof win.showSaveFilePicker === 'function') {
     try {
-      const acceptMap: Record<'pdf' | 'html' | 'png', Record<string, string[]>> = {
+      const acceptMap: Record<'pdf' | 'html' | 'png' | 'csv' | 'json', Record<string, string[]>> = {
         pdf: { 'application/pdf': ['.pdf'] },
         html: { 'text/html': ['.html', '.htm'] },
         png: { 'image/png': ['.png'] },
+        csv: { 'text/csv': ['.csv'] },
+        json: { 'application/json': ['.json'] },
       };
-      const descriptionMap: Record<'pdf' | 'html' | 'png', string> = {
+      const descriptionMap: Record<'pdf' | 'html' | 'png' | 'csv' | 'json', string> = {
         pdf: 'فایل PDF فیش حقوقی',
         html: 'فایل HTML فیش حقوقی',
         png: 'تصویر PNG فیش حقوقی',
+        csv: 'فایل اکسل / CSV گزارش',
+        json: 'فایل پشتیبان پایگاه داده (JSON)',
       };
       const handle = await win.showSaveFilePicker({
         suggestedName: defaultFileName,
@@ -246,7 +315,32 @@ async function saveExportedFileCrossPlatform(params: {
 
   // ۵. دانلود استاندارد مرورگر (Fallback مطمئن)
   triggerBrowserDownload(blobUrl, defaultFileName);
-  return { status: 'saved', fileName: defaultFileName };
+  return { status: 'saved', fileName: defaultFileName, savedPath: 'پوشه دانلودها (Downloads)' };
+}
+
+/**
+ * ذخیره چندسکویی فایل‌های متنی/داده (مانند فایل پشتیبان JSON و خروجی اکسل CSV گزارش‌ها)
+ * در اندروید فایل را واقعاً در پوشه Download/NasimPayroll ذخیره کرده و مسیر دقیق آن را برمی‌گرداند.
+ */
+export async function downloadDataFileCrossPlatform(params: {
+  content: string;
+  defaultFileName: string;
+  format: 'csv' | 'json';
+  mimeType: string;
+}): Promise<{ status: PayslipSaveStatus; fileName: string; savedPath?: string }> {
+  const blob = new Blob([params.content], { type: params.mimeType });
+  const blobUrl = URL.createObjectURL(blob);
+  try {
+    return await saveExportedFileCrossPlatform({
+      blob,
+      blobUrl,
+      defaultFileName: params.defaultFileName,
+      format: params.format,
+      mimeType: params.mimeType.split(';')[0] || params.mimeType,
+    });
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 15000);
+  }
 }
 
 /**
@@ -1040,7 +1134,7 @@ export function buildStandalonePayslipHtml(
   const bodyMarkup = buildStandalonePayslipBodyHtml(payroll, hasExplicitAttendance);
   const toolbarHtml = includeToolbar
     ? `<div class="standalone-toolbar">
-        <span>${escapeHtml(title)} — سامانه حقوق و دستمزد نسیم</span>
+        <span>${escapeHtml(title)} — اپلیکیشن حقوق و دستمزد نسیم</span>
         <button type="button" onclick="window.print()">چاپ / ذخیره PDF</button>
       </div>`
     : '';
@@ -1103,6 +1197,22 @@ export function printPayslipDesktopLayout(
 ): Promise<void> {
   return new Promise((resolve) => {
     const html = buildStandalonePayslipHtml(payroll, hasExplicitAttendance, false);
+
+    // در اپلیکیشن بومی اندروید (APK)، استفاده از PrintManager سیستم‌عامل اندروید
+    const win = (typeof window !== 'undefined' ? window : {}) as Window & {
+      NasimAndroidBridge?: NasimAndroidBridgeInterface;
+    };
+    if (
+      win.NasimAndroidBridge &&
+      typeof win.NasimAndroidBridge.printHtmlDocument === 'function'
+    ) {
+      const jobTitle = getPayslipBaseFileName(payroll);
+      const printed = win.NasimAndroidBridge.printHtmlDocument(html, jobTitle);
+      if (printed) {
+        setTimeout(resolve, 400);
+        return;
+      }
+    }
 
     // حذف iframe چاپ قبلی در صورت وجود
     const prevIframe = document.getElementById('nasim-payslip-print-iframe');
@@ -1639,7 +1749,7 @@ export function buildPayrollPeriodReportHtml(params: {
         <div><strong>سال مالی و دوره:</strong> ${escapeHtml(periodReport.periodLabel)}</div>
       </div>
       <div class="hdr-center">
-        <div class="hdr-kicker">سامانه جامع حقوق و دستمزد نسیم</div>
+        <div class="hdr-kicker">اپلیکیشن حقوق و دستمزد نسیم</div>
         <h1 class="hdr-title">گزارش حقوق و دستمزد</h1>
         <div class="hdr-sub">لیست تجمیعی حقوق، بیمه، مالیات و خالص پرداختی کارکنان</div>
       </div>
@@ -1726,6 +1836,22 @@ export function printPayrollPeriodReport(params: {
 }): Promise<void> {
   return new Promise((resolve) => {
     const html = buildPayrollPeriodReportHtml(params);
+
+    // در اپلیکیشن بومی اندروید (APK)، استفاده از PrintManager سیستم‌عامل اندروید
+    const win = (typeof window !== 'undefined' ? window : {}) as Window & {
+      NasimAndroidBridge?: NasimAndroidBridgeInterface;
+    };
+    if (
+      win.NasimAndroidBridge &&
+      typeof win.NasimAndroidBridge.printHtmlDocument === 'function'
+    ) {
+      const jobTitle = `گزارش-حقوق-و-دستمزد-${params.periodReport.year}`;
+      const printed = win.NasimAndroidBridge.printHtmlDocument(html, jobTitle);
+      if (printed) {
+        setTimeout(resolve, 400);
+        return;
+      }
+    }
 
     const prevIframe = document.getElementById('nasim-report-print-iframe');
     if (prevIframe && prevIframe.parentNode) {

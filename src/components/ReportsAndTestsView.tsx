@@ -49,7 +49,10 @@ import {
   toPersianDigits,
 } from '../utils/numberToPersianWords';
 import { computePeriodReportRows } from '../utils/payslipHelpers';
-import { printPayrollPeriodReport } from '../utils/payslipExport';
+import {
+  downloadDataFileCrossPlatform,
+  printPayrollPeriodReport,
+} from '../utils/payslipExport';
 import { validateAndReadImageFile } from '../utils/imageUpload';
 import { GuideAndEducationView } from './GuideAndEducationView';
 
@@ -360,25 +363,48 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
       '\uFEFF' +
       [headers.join(','), ...rows.map((r) => r.map((c) => `"${c}"`).join(','))].join('\n');
 
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Payroll-Report-${periodReport.year}-${periodReport.fromMonth}-${periodReport.toMonth}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const defaultFileName = `Payroll-Report-${periodReport.year}-${periodReport.fromMonth}-${periodReport.toMonth}.csv`;
+    downloadDataFileCrossPlatform({
+      content: csvContent,
+      defaultFileName,
+      format: 'csv',
+      mimeType: 'text/csv;charset=utf-8;',
+    })
+      .then((res) => {
+        if (res.status === 'saved') {
+          notify(
+            res.savedPath
+              ? `فایل اکسل گزارش حقوق با موفقیت در «${res.savedPath}» ذخیره شد.`
+              : `فایل اکسل گزارش حقوق (${res.fileName}) با موفقیت دانلود شد.`
+          );
+        }
+      })
+      .catch(() => {
+        notify('خطا در ذخیره فایل اکسل گزارش حقوق.');
+      });
   };
 
   const handleExportBackupFile = () => {
     const jsonStr = JSON.stringify(dbSnapshot, null, 2);
-    const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `NasimPayroll-Backup-${selectedYear}-${selectedMonth}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    notify('فایل پشتیبان استاندارد با موفقیت دانلود شد.');
+    const defaultFileName = `NasimPayroll-Backup-${selectedYear}-${selectedMonth}.json`;
+    downloadDataFileCrossPlatform({
+      content: jsonStr,
+      defaultFileName,
+      format: 'json',
+      mimeType: 'application/json;charset=utf-8',
+    })
+      .then((res) => {
+        if (res.status === 'saved') {
+          notify(
+            res.savedPath
+              ? `فایل پشتیبان استاندارد با موفقیت در «${res.savedPath}» ذخیره شد.`
+              : `فایل پشتیبان استاندارد (${res.fileName}) با موفقیت دانلود شد.`
+          );
+        }
+      })
+      .catch(() => {
+        notify('خطا در ذخیره فایل پشتیبان در حافظه دستگاه.');
+      });
   };
 
   const handleImportBackupFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1842,7 +1868,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                 </div>
                 <div>
                   <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
-                    سامانه جامع حقوق و دستمزد نسیم
+                    اپلیکیشن حقوق و دستمزد نسیم
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                     مدیریت چندکارگاهی پرسنل، قراردادها، کارکرد، مساعده و وام، محاسبه قانونی حقوق و صدور فیش ۹بخشی
