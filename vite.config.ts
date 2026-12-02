@@ -5,7 +5,28 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const pkgPath = path.resolve(__dirname, 'package.json');
+  const pkg = fs.existsSync(pkgPath)
+    ? JSON.parse(fs.readFileSync(pkgPath, 'utf8'))
+    : { version: '1.11.0' };
+  const appVersion = String(pkg.version || '1.11.0').trim();
+  const vParts = appVersion.split('.').map((n: string) => parseInt(n, 10) || 0);
+  const appVersionCode = (vParts[0] || 1) * 10000 + (vParts[1] || 0) * 100 + (vParts[2] || 0);
+
+  const certInfoPath = path.resolve(__dirname, 'scripts/android-signing/certificate-sha256.txt');
+  const certInfoText = fs.existsSync(certInfoPath) ? fs.readFileSync(certInfoPath, 'utf8') : '';
+  const shaMatch = certInfoText.match(/sha256 Fingerprint=([0-9A-F:]+)/i);
+  const signingSha256 =
+    shaMatch?.[1] ||
+    '4A:2A:13:56:0E:28:13:2D:21:F4:2A:77:23:B8:1E:CA:2F:36:80:E8:B2:CB:F3:52:BB:EE:61:54:7B:C1:E5:26';
+
   return {
+    define: {
+      __APP_VERSION__: JSON.stringify(appVersion),
+      __APP_VERSION_CODE__: JSON.stringify(appVersionCode),
+      __APP_PACKAGE_ID__: JSON.stringify('ir.nasim.payroll'),
+      __APP_SIGNING_SHA256__: JSON.stringify(signingSha256),
+    },
     plugins: [
       react(),
       tailwindcss(),

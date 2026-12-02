@@ -157,7 +157,10 @@ jobs:
           if [ ! -d "android" ]; then npx cap add android; fi
           npx cap sync android
 
-      - name: Build Android Debug APK (with Maven Retry)
+      - name: Configure Permanent Signing Key, VersionCode & Native Version Bridge
+        run: node scripts/configure-android-release.mjs
+
+      - name: Build Android Permanently-Signed APK (with Maven Retry)
         working-directory: ./android
         run: |
           chmod +x gradlew
@@ -171,13 +174,19 @@ jobs:
             sleep 10
           done
 
-      - name: Rename & Verify APK
+      - name: Rename, Verify APK & Validate Permanent Signature
         run: |
           VERSION=$(node -p "require('./package.json').version")
           mkdir -p release-builds
           cp android/app/build/outputs/apk/debug/app-debug.apk "release-builds/NasimPayroll-Android-v${VERSION}.apk"
           test -s "release-builds/NasimPayroll-Android-v${VERSION}.apk"
           ls -lh "release-builds/NasimPayroll-Android-v${VERSION}.apk"
+          stat -c "ANDROID_APK_EXACT_BYTES=%s" "release-builds/NasimPayroll-Android-v${VERSION}.apk" || true
+          echo "=== Verifying APK Permanent Signing Certificate ==="
+          CERT_INFO=$(keytool -printcert -jarfile "release-builds/NasimPayroll-Android-v${VERSION}.apk")
+          echo "$CERT_INFO"
+          echo "$CERT_INFO" | grep -i "4A:2A:13:56:0E:28:13:2D:21:F4:2A:77:23:B8:1E:CA:2F:36:80:E8:B2:CB:F3:52:BB:EE:61:54:7B:C1:E5:26"
+          echo "APK_PERMANENT_SIGNATURE_VERIFIED=OK"
 
       - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4

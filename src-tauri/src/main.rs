@@ -90,9 +90,33 @@ async fn save_payslip_file(
     }
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeAppInfo {
+    package_name: String,
+    version_name: String,
+    version_code: u32,
+    platform: String,
+    source: String,
+}
+
+#[tauri::command]
+fn get_native_app_info(app: tauri::AppHandle) -> NativeAppInfo {
+    let pkg = app.package_info();
+    let v = &pkg.version;
+    let version_code = (v.major as u32) * 10000 + (v.minor as u32) * 100 + (v.patch as u32);
+    NativeAppInfo {
+        package_name: app.config().identifier.clone(),
+        version_name: v.to_string(),
+        version_code,
+        platform: "tauri-windows".to_string(),
+        source: "tauri_package_info".to_string(),
+    }
+}
+
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![save_payslip_file])
+        .invoke_handler(tauri::generate_handler![save_payslip_file, get_native_app_info])
         .run(tauri::generate_context!())
         .expect("error while running NasimPayroll Tauri desktop application");
 }

@@ -1,0 +1,4 @@
+sha256 Fingerprint=4A:2A:13:56:0E:28:13:2D:21:F4:2A:77:23:B8:1E:CA:2F:36:80:E8:B2:CB:F3:52:BB:EE:61:54:7B:C1:E5:26
+subject=C = IR, ST = Tehran, L = Tehran, O = Nasim Payroll System, OU = Android Release, CN = ir.nasim.payroll
+notBefore=Dec  2 20:02:43 2026 GMT
+notAfter=Apr 19 20:02:43 2054 GMT

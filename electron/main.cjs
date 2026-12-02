@@ -60,6 +60,21 @@ ipcMain.handle('nasim:save-payslip-file', async (event, payload) => {
   }
 });
 
+ipcMain.handle('nasim:get-app-info', () => {
+  const versionName = app.getVersion();
+  const parts = String(versionName || '1.11.0')
+    .split('.')
+    .map((n) => parseInt(n, 10) || 0);
+  const versionCode = (parts[0] || 1) * 10000 + (parts[1] || 0) * 100 + (parts[2] || 0);
+  return {
+    packageName: 'ir.nasim.payroll.desktop',
+    versionName,
+    versionCode,
+    platform: 'electron-windows',
+    source: 'electron_app_getversion',
+  };
+});
+
 app.whenReady().then(() => {
   createWindow();
   app.on('activate', () => {
