@@ -1862,6 +1862,7 @@ export function getDefaultSnapshot(): PayrollDatabaseSnapshot {
       combinedImageDataUrl: w.stampAndSignature?.combinedImageDataUrl ?? null,
       combinedFileName: w.stampAndSignature?.combinedFileName ?? null,
       alignment: w.stampAndSignature?.alignment ?? 'right',
+      logoAlignment: w.stampAndSignature?.logoAlignment ?? 'left',
       employerAlignment: w.stampAndSignature?.employerAlignment ?? 'right',
       workerAlignment: w.stampAndSignature?.workerAlignment ?? 'left',
     },
@@ -2162,6 +2163,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
         combinedImageDataUrl: w.stampAndSignature?.combinedImageDataUrl ?? null,
         combinedFileName: w.stampAndSignature?.combinedFileName ?? null,
         alignment: w.stampAndSignature?.alignment ?? ('right' as const),
+        logoAlignment: w.stampAndSignature?.logoAlignment ?? ('left' as const),
         employerAlignment: w.stampAndSignature?.employerAlignment ?? ('right' as const),
         workerAlignment: w.stampAndSignature?.workerAlignment ?? ('left' as const),
       };

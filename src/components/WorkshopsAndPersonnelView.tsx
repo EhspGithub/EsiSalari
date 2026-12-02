@@ -561,18 +561,34 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
       law: currentLaw,
     });
 
+    const prevIframe = document.getElementById('nasim-contract-print-iframe');
+    if (prevIframe && prevIframe.parentNode) {
+      prevIframe.parentNode.removeChild(prevIframe);
+    }
+
     const iframe = document.createElement('iframe');
+    iframe.id = 'nasim-contract-print-iframe';
+    iframe.setAttribute('aria-hidden', 'true');
     iframe.style.position = 'fixed';
     iframe.style.right = '0';
     iframe.style.bottom = '0';
-    iframe.style.width = '0';
-    iframe.style.height = '0';
+    iframe.style.width = '960px';
+    iframe.style.height = '760px';
+    iframe.style.opacity = '0';
+    iframe.style.pointerEvents = 'none';
     iframe.style.border = '0';
+    iframe.style.zIndex = '-9999';
     document.body.appendChild(iframe);
 
-    const doc = iframe.contentWindow?.document;
+    const removeContractIframe = () => {
+      if (iframe.parentNode) {
+        iframe.parentNode.removeChild(iframe);
+      }
+    };
+
+    const doc = iframe.contentDocument || iframe.contentWindow?.document;
     if (!doc) {
-      document.body.removeChild(iframe);
+      removeContractIframe();
       return;
     }
 
@@ -613,14 +629,22 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     doc.close();
 
     setTimeout(() => {
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
-      setTimeout(() => {
-        if (document.body.contains(iframe)) {
-          document.body.removeChild(iframe);
-        }
-      }, 1500);
-    }, 250);
+      const win = iframe.contentWindow;
+      if (!win) {
+        removeContractIframe();
+        return;
+      }
+      win.addEventListener(
+        'afterprint',
+        () => {
+          setTimeout(removeContractIframe, 1200);
+        },
+        { once: true }
+      );
+      win.focus();
+      win.print();
+      setTimeout(removeContractIframe, 60000);
+    }, 300);
   };
 
   return (

@@ -951,14 +951,14 @@ export default function App() {
     icon: React.FC<{ className?: string }>;
   }> = [
     { id: 'personnel', order: 1, label: 'پرسنل', shortTitle: 'پرسنل', icon: Users },
-    { id: 'workshops', order: 2, label: 'کارگاه‌ها', shortTitle: 'کارگاه‌ها', icon: Building2 },
-    { id: 'contracts', order: 3, label: 'مدیریت قراردادها', shortTitle: 'قراردادها', icon: FileSignature },
-    { id: 'attendance', order: 4, label: 'کارکرد و مأموریت', shortTitle: 'کارکرد و مأموریت', icon: Clock },
-    { id: 'loans', order: 5, label: 'مساعده‌ها و وام‌ها', shortTitle: 'مساعده و وام', icon: Wallet },
+    { id: 'workshops', order: 2, label: 'کارگاه', shortTitle: 'کارگاه', icon: Building2 },
+    { id: 'contracts', order: 3, label: 'قراردادها', shortTitle: 'قراردادها', icon: FileSignature },
+    { id: 'attendance', order: 4, label: 'کارکرد', shortTitle: 'کارکرد', icon: Clock },
+    { id: 'loans', order: 5, label: 'مساعده - وام', shortTitle: 'مساعده - وام', icon: Wallet },
     { id: 'payslip', order: 6, label: 'فیش حقوقی', shortTitle: 'فیش حقوقی', icon: Printer },
     { id: 'salary_items', order: 7, label: 'تنظیمات حقوق', shortTitle: 'تنظیمات حقوق', icon: Sliders },
-    { id: 'laws_insurance_tax', order: 8, label: 'بیمه، مالیات و قوانین', shortTitle: 'بیمه و قوانین', icon: ShieldCheck },
-    { id: 'severance', order: 9, label: 'سنوات و تسویه‌حساب', shortTitle: 'سنوات و تسویه', icon: Award },
+    { id: 'laws_insurance_tax', order: 8, label: 'بیمه، مالیات و قوانین', shortTitle: 'بیمه، مالیات و قوانین', icon: ShieldCheck },
+    { id: 'severance', order: 9, label: 'سنوات و تسویه حساب', shortTitle: 'سنوات و تسویه حساب', icon: Award },
     { id: 'reports', order: 10, label: 'گزارش و آمار', shortTitle: 'گزارش و آمار', icon: FileBarChart2 },
     { id: 'settings_guide', order: 11, label: 'تنظیمات و راهنما', shortTitle: 'تنظیمات و راهنما', icon: Settings },
   ];

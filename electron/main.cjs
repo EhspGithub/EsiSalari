@@ -1,5 +1,6 @@
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog } = require('electron');
 const path = require('path');
+const fs = require('fs');
 
 function createWindow() {
   const mainWindow = new BrowserWindow({
@@ -12,12 +13,52 @@ function createWindow() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      preload: path.join(__dirname, 'preload.cjs'),
     },
   });
 
   const indexPath = path.join(__dirname, '..', 'dist', 'index.html');
   mainWindow.loadFile(indexPath);
 }
+
+ipcMain.handle('nasim:save-payslip-file', async (event, payload) => {
+  try {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const defaultFileName = String(payload?.defaultFileName || 'payslip.pdf');
+    const format = String(payload?.format || 'pdf');
+    const base64Data = String(payload?.base64Data || '');
+
+    const filters =
+      format === 'pdf'
+        ? [{ name: 'فایل PDF فیش حقوقی (*.pdf)', extensions: ['pdf'] }]
+        : format === 'html'
+        ? [{ name: 'فایل HTML فیش حقوقی (*.html)', extensions: ['html', 'htm'] }]
+        : [{ name: 'تصویر PNG فیش حقوقی (*.png)', extensions: ['png'] }];
+
+    const result = await dialog.showSaveDialog(win || undefined, {
+      title: 'انتخاب محل ذخیره فایل فیش حقوقی',
+      defaultPath: defaultFileName,
+      filters,
+    });
+
+    if (result.canceled || !result.filePath) {
+      return { status: 'cancelled' };
+    }
+
+    const buffer = Buffer.from(base64Data, 'base64');
+    await fs.promises.writeFile(result.filePath, buffer);
+    return {
+      status: 'saved',
+      savedPath: result.filePath,
+      fileName: path.basename(result.filePath),
+    };
+  } catch (err) {
+    return {
+      status: 'error',
+      error: err && err.message ? err.message : 'خطا در ذخیره فایل در مسیر انتخاب‌شده.',
+    };
+  }
+});
 
 app.whenReady().then(() => {
   createWindow();

@@ -69,6 +69,7 @@ type SettingsTabId = 'backup' | 'fiscal_years' | 'payslip_appearance' | 'guide';
 const DEFAULT_STAMP_APPEARANCE: WorkshopPayslipAppearance = {
   showStampAndSignature: false,
   alignment: 'right',
+  logoAlignment: 'left',
   employerAlignment: 'right',
   workerAlignment: 'left',
 };
@@ -1222,6 +1223,125 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                   <span>{appearanceError}</span>
                 </div>
               )}
+
+              {/* تنظیم محل قرارگیری لوگوی مجموعه در سربرگ فیش حقوقی */}
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-extrabold text-slate-900 dark:text-white">
+                      محل قرارگیری لوگوی مجموعه در سربرگ فیش حقوقی
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      محل انتخاب‌شده در پیش‌نمایش فیش، چاپ مستقیم، PDF، HTML و تصویر اعمال می‌شود.
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 p-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl text-xs">
+                    {(
+                      [
+                        { id: 'center', label: 'بالا، وسط', Icon: AlignCenter },
+                        { id: 'right', label: 'بالا، سمت راست', Icon: AlignRight },
+                        { id: 'left', label: 'بالا، سمت چپ', Icon: AlignLeft },
+                      ] as Array<{
+                        id: PayslipStampAlignment;
+                        label: string;
+                        Icon: React.FC<{ className?: string }>;
+                      }>
+                    ).map(({ id, label, Icon }) => {
+                      const activeLogoAlign = currentAppearance.logoAlignment ?? 'left';
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() =>
+                            updateWorkshopAppearance(
+                              (prev) => ({
+                                ...prev,
+                                logoAlignment: id,
+                              }),
+                              `محل قرارگیری لوگوی مجموعه در سربرگ فیش به «${label}» تغییر یافت.`
+                            )
+                          }
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-bold transition-colors cursor-pointer ${
+                            activeLogoAlign === id
+                              ? 'bg-[#163B6D] text-white shadow-xs'
+                              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                          <span>{label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* پیش‌نمایش زنده سربرگ فیش با محل انتخاب‌شده لوگو */}
+                <div className="p-3.5 rounded-xl bg-white text-slate-900 border border-slate-300 space-y-2" dir="rtl">
+                  <div className="text-[11px] font-bold text-slate-500">
+                    پیش‌نمایش زنده سربرگ فیش حقوقی «{selectedAppearanceWorkshop.name}»:
+                  </div>
+                  {(() => {
+                    const activeLogoAlign = currentAppearance.logoAlignment ?? 'left';
+                    const logoNode = selectedAppearanceWorkshop.logoDataUrl ? (
+                      <div className="h-14 max-w-[135px] flex items-center justify-center p-1 border border-slate-200 rounded-xl bg-white">
+                        <img
+                          src={selectedAppearanceWorkshop.logoDataUrl}
+                          alt={`لوگوی ${selectedAppearanceWorkshop.name}`}
+                          className="max-h-12 max-w-[125px] w-auto h-auto object-contain"
+                        />
+                      </div>
+                    ) : null;
+
+                    const metaNode = (
+                      <div className="text-[11px] space-y-1 text-slate-700">
+                        <div>
+                          <span className="text-slate-500">شماره فیش:</span>{' '}
+                          <strong className="tabular-nums">۱۴۰۴۰۸-۱۰۲۴</strong>
+                        </div>
+                        <div>
+                          <span className="text-slate-500">تاریخ صدور فیش:</span>{' '}
+                          <strong className="tabular-nums text-[#102C54]">۱۴۰۴/۰۸/۳۰</strong>
+                        </div>
+                      </div>
+                    );
+
+                    const titleNode = (
+                      <div className="text-center space-y-0.5">
+                        {activeLogoAlign === 'center' && logoNode && (
+                          <div className="flex justify-center mb-1.5">{logoNode}</div>
+                        )}
+                        <div className="text-[10px] font-bold text-[#163B6D]">
+                          صورت‌حساب و فیش حقوق و دستمزد ماهانه
+                        </div>
+                        <div className="text-sm font-extrabold text-[#102C54]">
+                          {selectedAppearanceWorkshop.name}
+                        </div>
+                        <div className="text-[10.5px] text-slate-500">
+                          {selectedAppearanceWorkshop.departmentSubtitle || 'مدیریت منابع انسانی و امور کارکنان'}
+                        </div>
+                      </div>
+                    );
+
+                    return (
+                      <div className="grid grid-cols-12 items-center gap-3 pt-2 border-t border-slate-200">
+                        <div className="col-span-12 sm:col-span-4 flex items-center justify-start">
+                          {activeLogoAlign === 'right' ? (logoNode || metaNode) : metaNode}
+                        </div>
+                        <div className="col-span-12 sm:col-span-4">{titleNode}</div>
+                        <div className="col-span-12 sm:col-span-4 flex items-center justify-center sm:justify-end">
+                          {activeLogoAlign === 'right'
+                            ? logoNode
+                              ? metaNode
+                              : null
+                            : activeLogoAlign === 'left'
+                            ? logoNode
+                            : null}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+              </div>
 
               {/* فعال‌سازی و جایگاه مستقل نمایش مهر و امضای کارفرما و امضای کارگر (بخش ۱۱ پرامپت) */}
               <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-4">
