@@ -1062,7 +1062,7 @@ export default function App() {
         {!sidebarCollapsed && (
           <div className="px-4 py-3 border-t border-white/10 text-[11px] text-slate-300 space-y-0.5">
             <div className="font-bold text-slate-100">سامانه حقوق و دستمزد نسیم</div>
-            <div className="text-[11px] text-sky-300/90 font-medium">نسخه وب v1.9.0</div>
+            <div className="text-[11px] text-sky-300/90 font-medium">نسخه وب v1.10.0</div>
             <div className="text-[10px] text-slate-400/90 pt-0.5">
               طراحی توسط دکتر (مهندس) حسن‌پور
             </div>
