@@ -859,7 +859,7 @@ export function downloadPayslipHtml(
 }
 
 /**
- * چاپ مستقیم فیش حقوقی با ساختار کامل دسکتاپ A4 (حتی هنگام اجرا روی گوشی موبایل)
+ * چاپ مستقیم فیش حقوقی با ساختار کامل دسکتاپ A4 (سازگار با Electron، Tauri 2 WebView2 و مرورگرهای موبایل و دسکتاپ)
  */
 export function printPayslipDesktopLayout(
   payroll: CalculatedPayrollResult,
@@ -867,7 +867,15 @@ export function printPayslipDesktopLayout(
 ): Promise<void> {
   return new Promise((resolve) => {
     const html = buildStandalonePayslipHtml(payroll, hasExplicitAttendance, false);
+
+    // حذف iframe چاپ قبلی در صورت وجود
+    const prevIframe = document.getElementById('nasim-payslip-print-iframe');
+    if (prevIframe && prevIframe.parentNode) {
+      prevIframe.parentNode.removeChild(prevIframe);
+    }
+
     const iframe = document.createElement('iframe');
+    iframe.id = 'nasim-payslip-print-iframe';
     iframe.setAttribute('aria-hidden', 'true');
     iframe.style.position = 'fixed';
     iframe.style.right = '0';
@@ -877,18 +885,27 @@ export function printPayslipDesktopLayout(
     iframe.style.opacity = '0';
     iframe.style.pointerEvents = 'none';
     iframe.style.border = '0';
+    iframe.style.zIndex = '-9999';
     document.body.appendChild(iframe);
 
-    const cleanup = () => {
-      setTimeout(() => {
-        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+    let resolved = false;
+    const finishResolve = () => {
+      if (!resolved) {
+        resolved = true;
         resolve();
-      }, 600);
+      }
+    };
+
+    const removeIframeSafely = () => {
+      if (iframe.parentNode) {
+        iframe.parentNode.removeChild(iframe);
+      }
+      finishResolve();
     };
 
     const doc = iframe.contentDocument || iframe.contentWindow?.document;
     if (!doc || !iframe.contentWindow) {
-      cleanup();
+      removeIframeSafely();
       window.print();
       return;
     }
@@ -898,17 +915,37 @@ export function printPayslipDesktopLayout(
     doc.close();
 
     const triggerPrint = () => {
+      const win = iframe.contentWindow;
+      if (!win) {
+        removeIframeSafely();
+        window.print();
+        return;
+      }
+
+      // در WebView2 (Tauri 2) پنجره پیش‌نمایش چاپ به‌صورت غیرهمگام باز می‌شود؛
+      // بنابراین iframe نباید بلافاصله حذف شود بلکه پس از رویداد afterprint یا با تأخیر ایمن پاک‌سازی می‌گردد.
+      win.addEventListener(
+        'afterprint',
+        () => {
+          setTimeout(removeIframeSafely, 1200);
+        },
+        { once: true }
+      );
+
       try {
-        iframe.contentWindow?.focus();
-        iframe.contentWindow?.print();
+        win.focus();
+        win.print();
       } catch {
         window.print();
       } finally {
-        cleanup();
+        // آزاد کردن دکمه چاپ در رابط کاربری پس از باز شدن دیالوگ چاپ
+        setTimeout(finishResolve, 500);
+        // پاک‌سازی تضمینی پس از ۶۰ ثانیه در صورتی که رویداد afterprint در برخی محیط‌ها صادر نشود
+        setTimeout(removeIframeSafely, 60000);
       }
     };
 
-    setTimeout(triggerPrint, 250);
+    setTimeout(triggerPrint, 300);
   });
 }
 
