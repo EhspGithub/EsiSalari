@@ -12,6 +12,8 @@ export interface WorkshopPayslipAppearance {
   alignment: PayslipStampAlignment;
   /** جایگاه لوگوی مجموعه در سربرگ فیش حقوقی (پیش‌فرض: بالا، سمت چپ) */
   logoAlignment?: PayslipStampAlignment;
+  /** اندازه لوگوی مجموعه در سربرگ فیش حقوقی بر حسب درصد (پیش‌فرض: 100، بازه مجاز: 60 تا 180) */
+  logoScalePercent?: number;
   /** جایگاه مهر و امضای کارفرما در پاورقی فیش (پیش‌فرض: سمت راست) */
   employerAlignment?: PayslipStampAlignment;
   /** جایگاه امضا و تأیید کارگر در پاورقی فیش (پیش‌فرض: سمت چپ) */

@@ -1863,6 +1863,10 @@ export function getDefaultSnapshot(): PayrollDatabaseSnapshot {
       combinedFileName: w.stampAndSignature?.combinedFileName ?? null,
       alignment: w.stampAndSignature?.alignment ?? 'right',
       logoAlignment: w.stampAndSignature?.logoAlignment ?? 'left',
+      logoScalePercent:
+        typeof w.stampAndSignature?.logoScalePercent === 'number'
+          ? Math.min(180, Math.max(60, Math.round(w.stampAndSignature.logoScalePercent)))
+          : 100,
       employerAlignment: w.stampAndSignature?.employerAlignment ?? 'right',
       workerAlignment: w.stampAndSignature?.workerAlignment ?? 'left',
     },
@@ -1909,7 +1913,7 @@ export function getDefaultSnapshot(): PayrollDatabaseSnapshot {
     };
   });
   return {
-    version: '1.9.0',
+    version: '1.10.0',
     exportedAt: new Date().toISOString(),
     demoDataCleared: false,
     fiscalYears: INITIAL_FISCAL_YEARS.map((fy) => ({ ...fy })),
@@ -2164,6 +2168,10 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
         combinedFileName: w.stampAndSignature?.combinedFileName ?? null,
         alignment: w.stampAndSignature?.alignment ?? ('right' as const),
         logoAlignment: w.stampAndSignature?.logoAlignment ?? ('left' as const),
+        logoScalePercent:
+          typeof w.stampAndSignature?.logoScalePercent === 'number'
+            ? Math.min(180, Math.max(60, Math.round(w.stampAndSignature.logoScalePercent)))
+            : 100,
         employerAlignment: w.stampAndSignature?.employerAlignment ?? ('right' as const),
         workerAlignment: w.stampAndSignature?.workerAlignment ?? ('left' as const),
       };
@@ -2423,7 +2431,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
   }));
 
   return {
-    version: '1.9.0',
+    version: '1.10.0',
     exportedAt: raw.exportedAt || new Date().toISOString(),
     demoDataCleared: isCleared,
     fiscalYears,
@@ -2525,7 +2533,7 @@ export async function loadDatabaseFromIndexedDB(): Promise<PayrollDatabaseSnapsh
 export async function saveDatabaseToIndexedDB(snapshot: PayrollDatabaseSnapshot): Promise<void> {
   const updated: PayrollDatabaseSnapshot = {
     ...snapshot,
-    version: '1.9.0',
+    version: '1.10.0',
     exportedAt: new Date().toISOString(),
   };
   saveToLocalStorageFallback(updated);

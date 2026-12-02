@@ -71,7 +71,7 @@ interface PayslipA4ViewProps {
 }
 
 export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
-  payroll,
+  payroll: payrollProp,
   allPayrolls = [],
   workshops = [],
   fiscalYears = [],
@@ -96,33 +96,324 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   );
   const [busyExport, setBusyExport] = useState<'print' | 'pdf' | 'html' | 'image' | null>(null);
 
-  useEffect(() => {
-    if (payroll) {
-      setIssueDateDraft(payroll.issueDate);
-    }
-  }, [payroll?.employee.id, payroll?.attendance.year, payroll?.attendance.month, payroll?.issueDate]);
-
   const filteredPayrolls = useMemo(() => {
-    if (workshopFilter === 'all') return allPayrolls;
-    return allPayrolls.filter((p) => p.employee.workshopId === workshopFilter);
+    const validPayrolls = allPayrolls.filter(
+      (p) => p.employee.isActive || p.isFinalized
+    );
+    if (workshopFilter === 'all') return validPayrolls;
+    return validPayrolls.filter((p) => p.employee.workshopId === workshopFilter);
   }, [allPayrolls, workshopFilter]);
 
-  if (!payroll) {
+  // بررسی اعتبار کارگر انتخاب‌شده هنگام تغییر فیلتر کارگاه، سال، ماه یا حذف/غیرفعال شدن پرسنل
+  useEffect(() => {
+    if (compactPreview || !onSelectEmployee) return;
+    if (!selectedEmployeeId) return;
+    const isStillValidInFilter = filteredPayrolls.some(
+      (p) => p.employee.id === selectedEmployeeId
+    );
+    if (!isStillValidInFilter) {
+      onSelectEmployee('');
+    }
+  }, [
+    compactPreview,
+    filteredPayrolls,
+    selectedEmployeeId,
+    onSelectEmployee,
+    workshopFilter,
+    selectedYear,
+    selectedMonth,
+  ]);
+
+  // فیش معتبر برای نمایش: در حالت پیش‌نمایش فشرده از payroll ورودی و در صفحه فیش حقوقی صرفاً از پرسنل معتبر داخل فیلتر فعلی
+  const activePayroll: CalculatedPayrollResult | undefined = useMemo(() => {
+    if (compactPreview) return payrollProp;
+    if (!selectedEmployeeId) return undefined;
+    return filteredPayrolls.find((p) => p.employee.id === selectedEmployeeId);
+  }, [compactPreview, payrollProp, selectedEmployeeId, filteredPayrolls]);
+
+  useEffect(() => {
+    if (activePayroll) {
+      setIssueDateDraft(activePayroll.issueDate);
+    } else {
+      setIssueDateDraft('');
+    }
+  }, [
+    activePayroll?.employee.id,
+    activePayroll?.attendance.year,
+    activePayroll?.attendance.month,
+    activePayroll?.issueDate,
+  ]);
+
+  const fallbackYear = selectedYear ?? activePayroll?.attendance.year ?? payrollProp?.attendance.year ?? 1405;
+  const fallbackMonth = selectedMonth ?? activePayroll?.attendance.month ?? payrollProp?.attendance.month ?? 8;
+
+  const activeFiscalYears =
+    fiscalYears.length > 0
+      ? [...fiscalYears]
+          .filter((fy) => fy.isActive || fy.year === fallbackYear)
+          .sort((a, b) => a.year - b.year)
+      : [
+          {
+            year: fallbackYear,
+            title: `سال ${toPersianDigits(fallbackYear)}`,
+            isActive: true,
+            isDefault: true,
+            createdAt: '',
+          },
+        ];
+
+  if (!activePayroll) {
+    if (compactPreview) {
+      return null;
+    }
     return (
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center space-y-3">
-        <div className="w-14 h-14 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mx-auto">
-          <FileText className="w-7 h-7" />
+      <div className="w-full space-y-5">
+        <div className="space-y-4 no-print">
+          <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
+                <FileText className="w-4 h-4" />
+              </div>
+              <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
+                فیش حقوقی
+              </h2>
+            </div>
+            <span className="text-[11px] font-bold text-white bg-white/15 px-2.5 py-1 rounded-lg border border-white/20 whitespace-nowrap">
+              {getMonthName(fallbackMonth)} {toPersianDigits(fallbackYear)}
+            </span>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 space-y-3.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              <div className="col-span-2 sm:col-span-1 min-w-0">
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  ۱. کارگاه
+                </label>
+                <select
+                  value={workshopFilter}
+                  onChange={(e) => {
+                    const nextWs = e.target.value;
+                    setWorkshopFilter(nextWs);
+                    if (onSelectEmployee) {
+                      const nextList =
+                        nextWs === 'all'
+                          ? allPayrolls.filter((p) => p.employee.isActive || p.isFinalized)
+                          : allPayrolls.filter(
+                              (p) =>
+                                p.employee.workshopId === nextWs &&
+                                (p.employee.isActive || p.isFinalized)
+                            );
+                      const keepCurrent = nextList.some(
+                        (p) => p.employee.id === selectedEmployeeId
+                      );
+                      if (!keepCurrent) {
+                        onSelectEmployee('');
+                      }
+                    }
+                  }}
+                  className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                >
+                  <option value="all">
+                    همه کارگاه‌ها ({toPersianDigits(workshops.length || 1)})
+                  </option>
+                  {workshops.map((ws) => (
+                    <option key={ws.id} value={ws.id}>
+                      {ws.name} {!ws.isActive ? '(غیرفعال)' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="min-w-0">
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  ۲. سال مالی
+                </label>
+                <select
+                  value={fallbackYear}
+                  onChange={(e) => onSelectYear?.(Number(e.target.value))}
+                  disabled={!onSelectYear}
+                  className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                >
+                  {activeFiscalYears.map((fy) => (
+                    <option key={fy.year} value={fy.year}>
+                      سال {toPersianDigits(fy.year)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="min-w-0">
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  ۳. ماه محاسبه
+                </label>
+                <select
+                  value={fallbackMonth}
+                  onChange={(e) => onSelectMonth?.(Number(e.target.value))}
+                  disabled={!onSelectMonth}
+                  className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                >
+                  {PERSIAN_MONTHS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({toPersianDigits(m.days)} روز)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {filteredPayrolls.length > 0 ? (
+              <div className="pt-1.5">
+                <div className="hidden md:block overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                  <table className="w-full text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
+                        <th className="py-2.5 px-3 text-right">نام و نام خانوادگی</th>
+                        <th className="py-2.5 px-3 text-right">کارگاه</th>
+                        <th className="py-2.5 px-3 text-right">سمت شغلی</th>
+                        <th className="py-2.5 px-3 text-center">سال</th>
+                        <th className="py-2.5 px-3 text-center">ماه</th>
+                        <th className="py-2.5 px-3 text-center">وضعیت فیش در این دوره</th>
+                        <th className="py-2.5 px-3 text-center">عملیات</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                      {filteredPayrolls.map((p) => {
+                        const hasSavedAtt =
+                          attendanceRecords.length === 0
+                            ? true
+                            : attendanceRecords.some(
+                                (a) =>
+                                  a.employeeId === p.employee.id &&
+                                  a.year === p.attendance.year &&
+                                  a.month === p.attendance.month
+                              );
+                        return (
+                          <tr
+                            key={`${p.employee.id}-${p.attendance.year}-${p.attendance.month}`}
+                            onClick={() => onSelectEmployee?.(p.employee.id)}
+                            className="cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                          >
+                            <td className="py-2.5 px-3">
+                              <div className="font-bold text-slate-900 dark:text-white">
+                                {p.employee.fullName}
+                              </div>
+                              <div className="text-[11px] text-slate-500 tabular-nums">
+                                کد پرسنلی: {toPersianDigits(p.employee.personnelCode)}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300">
+                              {p.workshop.name}
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-600 dark:text-slate-400">
+                              {p.employee.jobTitle}
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-extrabold tabular-nums text-[#163B6D] dark:text-sky-300">
+                              {toPersianDigits(p.attendance.year)}
+                            </td>
+                            <td className="py-2.5 px-3 text-center font-bold text-slate-800 dark:text-slate-200">
+                              {getMonthName(p.attendance.month)}
+                            </td>
+                            <td className="py-2.5 px-3 text-center">
+                              {p.isFinalized ? (
+                                <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 text-[11px] font-bold">
+                                  ثبت نهایی
+                                </span>
+                              ) : hasSavedAtt ? (
+                                <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 text-[11px] font-bold">
+                                  ثبت موقت
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-md bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-400 text-[11px] font-bold">
+                                  فاقد کارکرد ثبت‌شده
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3 text-center">
+                              <span className="inline-block px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200">
+                                مشاهده فیش
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="md:hidden grid grid-cols-1 gap-2">
+                  {filteredPayrolls.map((p) => {
+                    const hasSavedAtt =
+                      attendanceRecords.length === 0
+                        ? true
+                        : attendanceRecords.some(
+                            (a) =>
+                              a.employeeId === p.employee.id &&
+                              a.year === p.attendance.year &&
+                              a.month === p.attendance.month
+                          );
+                    return (
+                      <button
+                        key={`${p.employee.id}-${p.attendance.year}-${p.attendance.month}`}
+                        type="button"
+                        onClick={() => onSelectEmployee?.(p.employee.id)}
+                        className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40 text-right flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                            {p.employee.fullName}
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                            {p.workshop.name} · {p.employee.jobTitle}
+                          </div>
+                          <div className="text-[10.5px] text-[#163B6D] dark:text-sky-300 font-bold tabular-nums mt-0.5">
+                            {getMonthName(p.attendance.month)} {toPersianDigits(p.attendance.year)}
+                          </div>
+                        </div>
+                        <div className="flex flex-col items-end gap-1 shrink-0">
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                              p.isFinalized
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : hasSavedAtt
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {p.isFinalized ? 'ثبت نهایی' : hasSavedAtt ? 'ثبت موقت' : 'پیش‌نویس'}
+                          </span>
+                          <span className="text-[10px] font-bold text-slate-400">مشاهده فیش</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-300 dark:border-slate-700 text-center text-xs text-slate-500 font-bold">
+                هیچ پرسنلی در کارگاه انتخاب‌شده یافت نشد.
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center space-y-3">
+            <div className="w-14 h-14 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mx-auto">
+              <FileText className="w-7 h-7" />
+            </div>
+            <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+              برای مشاهده فیش حقوقی، ابتدا یک پرسنل انتخاب کنید
+            </h3>
+            <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
+              {filteredPayrolls.length > 0
+                ? 'لطفاً از فهرست پرسنل بالا، روی نام کارمند موردنظر کلیک کنید تا فیش حقوقی او نمایش داده شود.'
+                : 'در کارگاه انتخاب‌شده هیچ پرسنل فعالی وجود ندارد. می‌توانید فیلتر کارگاه را تغییر دهید یا در بخش «پرسنل» کارمند جدید تعریف کنید.'}
+            </p>
+          </div>
         </div>
-        <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
-          هیچ فیش حقوقی برای نمایش وجود ندارد
-        </h3>
-        <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
-          در حال حاضر کارمندی در سامانه ثبت نشده است. برای مشاهده فیش حقوقی، ابتدا در بخش «پرسنل» و «کارگاه‌ها» اطلاعات اولیه را تعریف نمایید.
-        </p>
       </div>
     );
   }
 
+  const payroll = activePayroll;
   const { employee, workshop, attendance, contract } = payroll;
   const splitName = splitPersianFullName(employee);
 
@@ -135,13 +426,6 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
             a.year === attendance.year &&
             a.month === attendance.month
         );
-
-  const activeFiscalYears =
-    fiscalYears.length > 0
-      ? [...fiscalYears]
-          .filter((fy) => fy.isActive || fy.year === (selectedYear ?? attendance.year))
-          .sort((a, b) => a.year - b.year)
-      : [{ year: attendance.year, title: `سال ${toPersianDigits(attendance.year)}`, isActive: true, isDefault: true, createdAt: '' }];
 
   // لوگوی واقعی کارگاه (برای فیش‌های قطعی‌شده از اسنپ‌شات فریز‌شده خوانده می‌شود)
   const resolvedLogoDataUrl = payroll.isFinalized
@@ -160,9 +444,13 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
         resolvedStampConfig.signatureImageDataUrl)
   );
 
-  // جایگاه لوگوی مجموعه در سربرگ فیش (پیش‌فرض: بالا، سمت چپ)
+  // جایگاه و اندازه لوگوی مجموعه در سربرگ فیش (پیش‌فرض: بالا، سمت چپ / اندازه 100%)
   const logoAlignment: PayslipStampAlignment =
     resolvedStampConfig?.logoAlignment ?? 'left';
+  const logoScalePercent: number = Math.min(
+    180,
+    Math.max(60, Math.round(resolvedStampConfig?.logoScalePercent ?? 100))
+  );
 
   // جایگاه مستقل مهر و امضای کارفرما (پیش‌فرض: راست) و امضای کارگر (پیش‌فرض: چپ)
   const employerAlignment: PayslipStampAlignment =
@@ -418,11 +706,21 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                   onChange={(e) => {
                     const nextWs = e.target.value;
                     setWorkshopFilter(nextWs);
-                    if (nextWs !== 'all' && onSelectEmployee) {
-                      const firstInWs = allPayrolls.find(
-                        (p) => p.employee.workshopId === nextWs
+                    if (onSelectEmployee) {
+                      const nextList =
+                        nextWs === 'all'
+                          ? allPayrolls.filter((p) => p.employee.isActive || p.isFinalized)
+                          : allPayrolls.filter(
+                              (p) =>
+                                p.employee.workshopId === nextWs &&
+                                (p.employee.isActive || p.isFinalized)
+                            );
+                      const keepCurrent = nextList.some(
+                        (p) => p.employee.id === selectedEmployeeId
                       );
-                      if (firstInWs) onSelectEmployee(firstInWs.employee.id);
+                      if (!keepCurrent) {
+                        onSelectEmployee('');
+                      }
                     }
                   }}
                   className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
@@ -832,14 +1130,23 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
         dir="rtl"
       >
         <div className={`${compactPreview ? 'p-4 sm:p-5' : 'p-4 sm:p-7'} space-y-4`}>
-          {/* سربرگ فیش با پشتیبانی از محل لوگو (بالا، وسط | بالا، سمت راست | بالا، سمت چپ) */}
+          {/* سربرگ فیش با پشتیبانی از محل و اندازه لوگو (بالا، راست | بالا، وسط | بالا، چپ) */}
           {(() => {
+            const boxH = Math.round(78 * (logoScalePercent / 100));
+            const boxMaxW = Math.round(185 * (logoScalePercent / 100));
+            const imgMaxH = Math.round(68 * (logoScalePercent / 100));
+            const imgMaxW = Math.round(170 * (logoScalePercent / 100));
+
             const logoBoxNode = resolvedLogoDataUrl ? (
-              <div className="h-16 max-w-[150px] flex items-center justify-center p-1 border border-slate-200 rounded-xl bg-white">
+              <div
+                style={{ height: `${boxH}px`, maxWidth: `${boxMaxW}px` }}
+                className="flex items-center justify-center p-1.5 border border-slate-200 rounded-xl bg-white"
+              >
                 <img
                   src={resolvedLogoDataUrl}
                   alt={`لوگوی ${workshop.name}`}
-                  className="max-h-14 max-w-[140px] w-auto h-auto object-contain"
+                  style={{ maxHeight: `${imgMaxH}px`, maxWidth: `${imgMaxW}px` }}
+                  className="w-auto h-auto object-contain"
                 />
               </div>
             ) : null;

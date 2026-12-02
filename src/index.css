@@ -74,10 +74,13 @@
     visibility: hidden;
   }
   #printable-payslip-area,
-  #printable-payslip-area * {
+  #printable-payslip-area *,
+  #printable-report-area,
+  #printable-report-area * {
     visibility: visible;
   }
-  #printable-payslip-area {
+  #printable-payslip-area,
+  #printable-report-area {
     position: fixed;
     left: 0;
     top: 0;
