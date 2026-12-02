@@ -21,6 +21,7 @@ import {
   Wallet,
   Building2,
   LayoutGrid,
+  Info,
 } from 'lucide-react';
 import {
   AnnualLaw,
@@ -63,8 +64,15 @@ import { AttendanceAndItemsView, SaveAttendanceOptions } from './components/Atte
 import { LoansAndAdvancesView } from './components/LoansAndAdvancesView';
 import { SalaryItemsSettingsView } from './components/SalaryItemsSettingsView';
 import { SeveranceAndSettlementView } from './components/SeveranceAndSettlementView';
-import { ReportsAndTestsView } from './components/ReportsAndTestsView';
+import { ReportsAndTestsView, SettingsTabId } from './components/ReportsAndTestsView';
 import { ContractsView } from './components/ContractsView';
+import {
+  AppRuntimeVersionInfo,
+  getInitialAppRuntimeInfo,
+  recordAndVerifyAppUpgrade,
+  resolveNativeAppRuntimeInfo,
+  UpgradeHistoryEntry,
+} from './utils/appVersion';
 
 type NavTabId =
   | 'dashboard'
@@ -115,25 +123,53 @@ export default function App() {
   const [selectedMonth, setSelectedMonth] = useState(8); // آبان ۱۴۰۵
   const [selectedEmployeeId, setSelectedEmployeeId] = useState('emp-1023');
   const [globalSearch, setGlobalSearch] = useState('');
+  const [requestedSettingsTab, setRequestedSettingsTab] = useState<SettingsTabId | undefined>(
+    undefined
+  );
+  const [appVersionInfo, setAppVersionInfo] = useState<AppRuntimeVersionInfo>(() =>
+    getInitialAppRuntimeInfo()
+  );
+  const [upgradeHistory, setUpgradeHistory] = useState<UpgradeHistoryEntry[]>([]);
 
-  // بارگذاری اولیه از پایگاه داده IndexedDB
+  // استعلام نسخه واقعی نصب‌شده از پل بومی (PackageManager اندروید / Tauri 2 / Electron) و بارگذاری دیتابیس
   useEffect(() => {
-    loadDatabaseFromIndexedDB().then((loaded) => {
-      setDb(loaded);
-      const defaultFy = loaded.fiscalYears.find((fy) => fy.isDefault && fy.isActive);
-      if (defaultFy) {
-        setSelectedYear(defaultFy.year);
+    let active = true;
+    Promise.all([loadDatabaseFromIndexedDB(), resolveNativeAppRuntimeInfo()]).then(
+      ([loaded, runtimeInfo]) => {
+        if (!active) return;
+        setAppVersionInfo(runtimeInfo);
+        const { history } = recordAndVerifyAppUpgrade({
+          currentVersion: runtimeInfo.versionName,
+          currentVersionCode: runtimeInfo.versionCode,
+          previousDbVersion: loaded.version,
+          counts: {
+            workshops: loaded.workshops.length,
+            employees: loaded.employees.length,
+            contracts: loaded.contracts.length,
+            attendance: loaded.attendanceRecords.length,
+            payslips: loaded.finalizedPayslips.length,
+          },
+        });
+        setUpgradeHistory(history);
+        setDb(loaded);
+        const defaultFy = loaded.fiscalYears.find((fy) => fy.isDefault && fy.isActive);
+        if (defaultFy) {
+          setSelectedYear(defaultFy.year);
+        }
+        if (loaded.workshops.length > 0) {
+          setSelectedWorkshopId(loaded.workshops[0].id);
+        }
+        if (loaded.employees.length > 0) {
+          setSelectedEmployeeId(loaded.employees[0].id);
+        } else {
+          setSelectedEmployeeId('');
+        }
+        setIsLoaded(true);
       }
-      if (loaded.workshops.length > 0) {
-        setSelectedWorkshopId(loaded.workshops[0].id);
-      }
-      if (loaded.employees.length > 0) {
-        setSelectedEmployeeId(loaded.employees[0].id);
-      } else {
-        setSelectedEmployeeId('');
-      }
-      setIsLoaded(true);
-    });
+    );
+    return () => {
+      active = false;
+    };
   }, []);
 
   // ذخیره خودکار تغییرات در IndexedDB
@@ -1060,9 +1096,25 @@ export default function App() {
         </nav>
 
         {!sidebarCollapsed && (
-          <div className="px-4 py-3 border-t border-white/10 text-[11px] text-slate-300 space-y-0.5">
+          <div className="px-4 py-3 border-t border-white/10 text-[11px] text-slate-300 space-y-1">
             <div className="font-bold text-slate-100">سامانه حقوق و دستمزد نسیم</div>
-            <div className="text-[11px] text-sky-300/90 font-medium">نسخه وب v1.10.0</div>
+            <button
+              type="button"
+              onClick={() => {
+                setRequestedSettingsTab('about');
+                setActiveTab('settings_guide');
+              }}
+              className="w-full text-right inline-flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-[11px] text-sky-300 font-bold transition-colors cursor-pointer"
+              title="مشاهده نسخه نصب‌شده و درباره برنامه"
+            >
+              <span>
+                نسخه v{appVersionInfo.versionName} (کد {toPersianDigits(appVersionInfo.versionCode)})
+              </span>
+              <span className="inline-flex items-center gap-1 text-[10px] text-sky-200">
+                <Info className="w-3 h-3" />
+                <span>درباره برنامه</span>
+              </span>
+            </button>
             <div className="text-[10px] text-slate-400/90 pt-0.5">
               طراحی توسط دکتر (مهندس) حسن‌پور
             </div>
@@ -1435,6 +1487,10 @@ export default function App() {
               onUpdateWorkshop={handleUpdateWorkshop}
               currentLaw={currentLaw}
               salaryItemConfigs={db.salaryItemConfigs}
+              initialSettingsTab={requestedSettingsTab}
+              onSettingsTabChange={setRequestedSettingsTab}
+              appVersionInfo={appVersionInfo}
+              upgradeHistory={upgradeHistory}
             />
           )}
           </div>
@@ -1487,6 +1543,23 @@ export default function App() {
                   );
                 })}
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setRequestedSettingsTab('about');
+                  setActiveTab('settings_guide');
+                  setMobileMoreOpen(false);
+                }}
+                className="w-full p-2.5 rounded-xl bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 flex items-center justify-between text-xs font-extrabold text-[#163B6D] dark:text-sky-300 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Info className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span>درباره برنامه (About) و نسخه نصب‌شده</span>
+                </span>
+                <span className="tabular-nums" dir="ltr">
+                  v{appVersionInfo.versionName} ({appVersionInfo.versionCode})
+                </span>
+              </button>
             </div>
           </div>
         )}

@@ -18,6 +18,7 @@ import {
 import { formatToman, toPersianDigits } from './numberToPersianWords';
 import { getShiftRotationLabel, splitPersianFullName } from './payrollEngine';
 import { normalizeLegacyLoanRecord } from './loanEngine';
+import { BUILD_APP_VERSION } from './appVersion';
 
 export interface PayrollDatabaseSnapshot {
   version: string;
@@ -1913,7 +1914,7 @@ export function getDefaultSnapshot(): PayrollDatabaseSnapshot {
     };
   });
   return {
-    version: '1.10.0',
+    version: BUILD_APP_VERSION,
     exportedAt: new Date().toISOString(),
     demoDataCleared: false,
     fiscalYears: INITIAL_FISCAL_YEARS.map((fy) => ({ ...fy })),
@@ -2431,7 +2432,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
   }));
 
   return {
-    version: '1.10.0',
+    version: BUILD_APP_VERSION,
     exportedAt: raw.exportedAt || new Date().toISOString(),
     demoDataCleared: isCleared,
     fiscalYears,
@@ -2510,6 +2511,7 @@ export async function loadDatabaseFromIndexedDB(): Promise<PayrollDatabaseSnapsh
       req.onsuccess = () => {
         if (req.result) {
           const migrated = migrateDatabaseSnapshot(req.result as Partial<PayrollDatabaseSnapshot>);
+          saveToLocalStorageFallback(migrated);
           resolve(migrated);
         } else {
           const fallback = loadFromLocalStorageFallback();
@@ -2533,7 +2535,7 @@ export async function loadDatabaseFromIndexedDB(): Promise<PayrollDatabaseSnapsh
 export async function saveDatabaseToIndexedDB(snapshot: PayrollDatabaseSnapshot): Promise<void> {
   const updated: PayrollDatabaseSnapshot = {
     ...snapshot,
-    version: '1.10.0',
+    version: BUILD_APP_VERSION,
     exportedAt: new Date().toISOString(),
   };
   saveToLocalStorageFallback(updated);

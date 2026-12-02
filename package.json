@@ -1,13 +1,14 @@
 {
   "name": "parsian-payroll-system",
   "private": true,
-  "version": "1.10.0",
+  "version": "1.11.0",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build",
     "build:standalone": "node scripts/build-standalone-html.mjs",
+    "android:prepare": "node scripts/configure-android-release.mjs",
     "start": "node server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
