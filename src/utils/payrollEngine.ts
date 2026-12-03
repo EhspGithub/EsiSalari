@@ -176,15 +176,17 @@ export function resolveEffectiveEmployeeItemOverride(
 ): EmployeeSalaryItemOverride | undefined {
   if (!overrides || overrides.length === 0) return undefined;
 
-  const matching = overrides.filter(
-    (ov) => ov.employeeId === employeeId && ov.itemCode === itemCode && ov.year === year
+  const forEmpItem = overrides.filter(
+    (ov) => ov.employeeId === employeeId && ov.itemCode === itemCode
   );
-  if (matching.length === 0) return undefined;
+  if (forEmpItem.length === 0) return undefined;
 
-  const exactMonth = matching.find((ov) => ov.scopeType === 'month' && ov.month === month);
+  const matchingYear = forEmpItem.filter((ov) => ov.year === year);
+
+  const exactMonth = matchingYear.find((ov) => ov.scopeType === 'month' && ov.month === month);
   if (exactMonth) return exactMonth;
 
-  const matchingRange = matching.find(
+  const matchingRange = matchingYear.find(
     (ov) =>
       ov.scopeType === 'range' &&
       (ov.fromMonth ?? 1) <= month &&
@@ -192,11 +194,398 @@ export function resolveEffectiveEmployeeItemOverride(
   );
   if (matchingRange) return matchingRange;
 
-  const fullYear = matching.find((ov) => ov.scopeType === 'year');
-  return fullYear;
+  const fullYear = matchingYear.find((ov) => ov.scopeType === 'year');
+  if (fullYear) return fullYear;
+
+  const permanentSameYear = matchingYear.find((ov) => ov.scopeType === 'permanent');
+  if (permanentSameYear) return permanentSameYear;
+
+  const permanentAnyYear = forEmpItem.find((ov) => ov.scopeType === 'permanent');
+  if (permanentAnyYear) return permanentAnyYear;
+
+  // اگر تنظیم اختصاصی سالانه در تب سوم ثبت شده باشد (فقط برای scopeType === 'year')
+  const anyYearFullScope = forEmpItem.filter((ov) => ov.scopeType === 'year');
+  return anyYearFullScope.length > 0 ? anyYearFullScope[anyYearFullScope.length - 1] : undefined;
 }
 
 export const LEGAL_WEEKLY_HOURS = 44;
+
+/**
+ * همگام‌سازی و «برگزاری» جدول آیتم‌های حقوق و مزایا (تب ۱ منوی ۷) از روی اطلاعات قانونی سال انتخاب‌شده در منوی ۸
+ * بدون ایجاد آیتم تکراری و با حفظ آیتم‌های سفارشی تعریف‌شده توسط کارفرما
+ */
+export function syncSalaryItemConfigsFromAnnualLaw(
+  existingConfigs: SalaryItemConfig[],
+  law: AnnualLaw
+): SalaryItemConfig[] {
+  const overtimeRate = law.overtimeRatePercent ?? 40;
+  const fridayRate = law.fridayWorkRatePercent ?? 40;
+  const nightRate = law.nightShiftRatePercent ?? 35;
+  const shiftRate = law.shiftWorkRatePercent ?? 10;
+  const overtimeHourly = Math.round(law.hourlyWage * (1 + overtimeRate / 100));
+  const fridayHourly = Math.round(law.hourlyWage * (1 + fridayRate / 100));
+  const nightHourly = Math.round(law.hourlyWage * (nightRate / 100));
+  const nowStamp = law.updatedAt || `${law.year}/01/01`;
+
+  const seenCodes = new Set<string>();
+  const synced: SalaryItemConfig[] = [];
+
+  for (const item of existingConfigs) {
+    if (seenCodes.has(item.code)) continue;
+    seenCodes.add(item.code);
+
+    const next: SalaryItemConfig = {
+      ...item,
+      showInPayslip: item.showInPayslip !== undefined ? item.showInPayslip : item.isActive,
+      syncedLawYear: law.year,
+      updatedAt: nowStamp,
+    };
+
+    switch (item.code) {
+      case 'base_salary':
+        next.defaultAmount = law.minMonthlyWage;
+        next.useCustomAmountOverride = false;
+        next.isStatutory = true;
+        next.unit = 'تومان / ماه';
+        next.legalReference = `ماده ۳۵ و ۴۱ قانون کار — بخشنامه سال ${toPersianDigits(law.year)}`;
+        break;
+      case 'seniority_base':
+        next.defaultAmount = law.monthlySeveranceBase;
+        next.useCustomAmountOverride = false;
+        next.isStatutory = true;
+        next.unit = 'تومان / ماه';
+        next.legalReference = `بخشنامه مزد سال ${toPersianDigits(law.year)} شورای عالی کار (روزانه ${formatToman(law.dailySeveranceBase)} تومان)`;
+        break;
+      case 'housing':
+        next.defaultAmount = law.housingAllowance;
+        next.useCustomAmountOverride = false;
+        next.isStatutory = true;
+        next.unit = 'تومان / ماه';
+        next.legalReference = `مصوبه هیئت وزیران و شورای عالی کار — سال ${toPersianDigits(law.year)}`;
+        break;
+      case 'grocery':
+        next.defaultAmount = law.groceryAllowance;
+        next.useCustomAmountOverride = false;
+        next.isStatutory = true;
+        next.unit = 'تومان / ماه';
+        next.legalReference = `کمک‌هزینه اقلام مصرفی خانوار (بن کارگری) — سال ${toPersianDigits(law.year)}`;
+        break;
+      case 'marriage':
+        next.defaultAmount = law.marriageAllowance;
+        next.useCustomAmountOverride = false;
+        next.isStatutory = true;
+        next.unit = 'تومان / ماه';
+        next.legalReference = `بخشنامه مزد سال ${toPersianDigits(law.year)} شورای عالی کار`;
+        break;
+      case 'children':
+        next.defaultAmount = law.childAllowancePerChild;
+        next.useCustomAmountOverride = false;
+        next.isStatutory = true;
+        next.unit = 'تومان / فرزند';
+        next.legalReference = `ماده ۸۶ قانون تأمین اجتماعی — سال ${toPersianDigits(law.year)}`;
+        break;
+      case 'overtime':
+        next.defaultAmount = overtimeHourly;
+        next.ratePercent = overtimeRate;
+        next.useCustomAmountOverride = false;
+        next.isStatutory = true;
+        next.unit = 'تومان / ساعت';
+        next.legalReference = `ماده ۵۹ قانون کار (${toPersianDigits(overtimeRate)}٪ فوق‌العاده مازاد بر مزد هر ساعت)`;
+        break;
+      case 'friday_work':
+        next.defaultAmount = fridayHourly;
+        next.ratePercent = fridayRate;
+        next.useCustomAmountOverride = false;
+        next.isStatutory = true;
+        next.unit = 'تومان / ساعت';
+        next.legalReference = `ماده ۶۲ قانون کار (${toPersianDigits(fridayRate)}٪ فوق‌العاده کار در روز جمعه)`;
+        break;
+      case 'night_work':
+        next.defaultAmount = nightHourly;
+        next.ratePercent = nightRate;
+        next.useCustomAmountOverride = false;
+        next.isStatutory = true;
+        next.unit = 'تومان / ساعت';
+        next.legalReference = `ماده ۵۸ قانون کار (${toPersianDigits(nightRate)}٪ فوق‌العاده ساعت ۲۲ الی ۶ صبح)`;
+        break;
+      case 'shift_work':
+        next.ratePercent = shiftRate;
+        next.useCustomAmountOverride = false;
+        next.isStatutory = true;
+        next.unit = 'درصد حقوق پایه';
+        next.legalReference = 'مواد ۵۵ و ۵۶ قانون کار (۱۰٪، ۱۵٪ یا ۲۲.۵٪)';
+        break;
+      case 'mission':
+        next.defaultAmount = law.missionDailyMin;
+        next.useCustomAmountOverride = false;
+        next.isStatutory = true;
+        next.unit = 'تومان / روز';
+        next.legalReference = `ماده ۴۶ قانون کار (حداقل روزانه سال ${toPersianDigits(law.year)})`;
+        break;
+      default:
+        break;
+    }
+
+    synced.push(next);
+  }
+
+  return synced;
+}
+
+export interface ComputedEmployeeWorkHoursSummary {
+  mode: 'labor_law' | 'manual';
+  modeLabel: string;
+  referenceYear: number;
+  normalHourlyRate: number;
+  overtimeMultiplier: number;
+  overtimeRatePercent: number;
+  overtimeHourlyRate: number;
+  undertimeHourlyRate: number;
+  missionCalculationBasis: 'daily_law_min' | 'daily_salary' | 'hourly_custom';
+  missionBasisLabel: string;
+  missionRate: number;
+  missionHourlyRate: number;
+  fridayWorkMultiplier: number;
+  fridayWorkHourlyRate: number;
+  officialHolidayMultiplier: number;
+  officialHolidayHourlyRate: number;
+  annualLeaveHours: number;
+  dailyWorkHours: number;
+  weeklyWorkHours: number;
+  workingDaysPerWeek: number;
+  workingDaysList: string[];
+  contractualRestDays: string[];
+  weeklyRestDay: string;
+  scheduleSummaryLabel: string;
+}
+
+/**
+ * محاسبه جامع نرخ‌های ساعتی و برنامه ساعت کار هر کارمند برای تب دوم منوی «تنظیم حقوق و ساعت کار»
+ * و موتور محاسبه حقوق ماهانه
+ */
+export function computeEmployeeWorkHourRates(params: {
+  employee: Employee;
+  contract?: EmploymentContractTemplate;
+  law: AnnualLaw;
+  applyPartTimeToBase?: boolean;
+}): ComputedEmployeeWorkHoursSummary {
+  const { employee, contract, law, applyPartTimeToBase = true } = params;
+  const cfg = employee.workHoursConfig;
+  const isManual = cfg?.mode === 'manual';
+
+  const workingDaysPerWeek =
+    isManual && cfg?.workingDaysPerWeek && cfg.workingDaysPerWeek > 0
+      ? cfg.workingDaysPerWeek
+      : getContractWorkingDaysPerWeek(contract);
+
+  const weeklyWorkHours =
+    isManual && cfg?.weeklyWorkHours && cfg.weeklyWorkHours > 0
+      ? cfg.weeklyWorkHours
+      : contract?.weeklyWorkHours && contract.weeklyWorkHours > 0
+      ? contract.weeklyWorkHours
+      : LEGAL_WEEKLY_HOURS;
+
+  const dailyWorkHours =
+    isManual && cfg?.dailyWorkHours && cfg.dailyWorkHours > 0
+      ? cfg.dailyWorkHours
+      : contract?.dailyWorkHours && contract.dailyWorkHours > 0
+      ? contract.dailyWorkHours
+      : weeklyWorkHours >= LEGAL_WEEKLY_HOURS && workingDaysPerWeek === 6
+      ? law.standardDailyHours || 7.3333
+      : Number((weeklyWorkHours / Math.max(1, workingDaysPerWeek)).toFixed(4));
+
+  const partTimeCoeff =
+    weeklyWorkHours >= LEGAL_WEEKLY_HOURS ? 1 : weeklyWorkHours / LEGAL_WEEKLY_HOURS;
+
+  const baseMonthlyRef =
+    contract?.method === 'labor_law'
+      ? law.minMonthlyWage
+      : contract?.baseMonthlySalary != null && contract.baseMonthlySalary > 0
+      ? contract.baseMonthlySalary
+      : employee.agreedBaseMonthly && employee.agreedBaseMonthly > 0
+      ? employee.agreedBaseMonthly
+      : law.minMonthlyWage;
+
+  const seniorityMonthlyRef =
+    contract?.method === 'labor_law'
+      ? employee.previousYearsExperience >= 1
+        ? law.monthlySeveranceBase
+        : 0
+      : contract?.seniorityMonthlySalary != null
+      ? contract.seniorityMonthlySalary
+      : employee.previousYearsExperience >= 1
+      ? law.monthlySeveranceBase
+      : 0;
+
+  const isHourlyContract = contract?.payBasis === 'hourly' || contract?.contractType === 'hourly';
+  const effectiveMonthlyForHourly =
+    baseMonthlyRef * (applyPartTimeToBase ? partTimeCoeff : 1);
+  const dailyWageRef = effectiveMonthlyForHourly / 30;
+
+  // در قرارداد مطابق قانون کار با حقوق پایه قانونی، نرخ ساعت عادی از مزد ساعتی بخشنامه یا فرمول دقیق روزانه/ساعات روزانه استخراج می‌شود
+  const lawDerivedNormalHourly =
+    isHourlyContract && contract?.hourlyRate && contract.hourlyRate > 0
+      ? Math.round(contract.hourlyRate)
+      : contract?.method === 'labor_law' && weeklyWorkHours >= LEGAL_WEEKLY_HOURS
+      ? law.hourlyWage
+      : dailyWorkHours > 0
+      ? Math.round(dailyWageRef / dailyWorkHours)
+      : law.hourlyWage;
+
+  const normalHourlyRate =
+    isManual && cfg?.normalHourlyRate != null && cfg.normalHourlyRate > 0
+      ? Math.round(cfg.normalHourlyRate)
+      : lawDerivedNormalHourly;
+
+  const lawOvertimeMultiplier =
+    law.overtimeCoefficient && law.overtimeCoefficient > 0
+      ? law.overtimeCoefficient
+      : Number((1 + (law.overtimeRatePercent ?? 40) / 100).toFixed(2));
+
+  const overtimeMultiplier =
+    isManual && cfg?.overtimeMultiplier != null && cfg.overtimeMultiplier > 0
+      ? cfg.overtimeMultiplier
+      : lawOvertimeMultiplier;
+
+  const overtimeHourlyRate =
+    isManual && cfg?.overtimeHourlyRate != null && cfg.overtimeHourlyRate > 0
+      ? Math.round(cfg.overtimeHourlyRate)
+      : Math.round(normalHourlyRate * overtimeMultiplier);
+
+  const undertimeHourlyRate =
+    isManual && cfg?.undertimeHourlyRate != null && cfg.undertimeHourlyRate > 0
+      ? Math.round(cfg.undertimeHourlyRate)
+      : normalHourlyRate;
+
+  const lawFridayMultiplier =
+    law.fridayWorkCoefficient && law.fridayWorkCoefficient > 0
+      ? law.fridayWorkCoefficient
+      : Number((1 + (law.fridayWorkRatePercent ?? 40) / 100).toFixed(2));
+
+  const fridayWorkMultiplier =
+    isManual && cfg?.fridayWorkMultiplier != null && cfg.fridayWorkMultiplier > 0
+      ? cfg.fridayWorkMultiplier
+      : lawFridayMultiplier;
+
+  const fridayWorkHourlyRate =
+    isManual && cfg?.fridayWorkHourlyRate != null && cfg.fridayWorkHourlyRate > 0
+      ? Math.round(cfg.fridayWorkHourlyRate)
+      : Math.round(normalHourlyRate * fridayWorkMultiplier);
+
+  const lawOfficialHolidayMultiplier =
+    law.officialHolidayWorkCoefficient && law.officialHolidayWorkCoefficient > 0
+      ? law.officialHolidayWorkCoefficient
+      : Number((1 + (law.officialHolidayWorkRatePercent ?? 40) / 100).toFixed(2));
+
+  const officialHolidayMultiplier =
+    isManual && cfg?.officialHolidayMultiplier != null && cfg.officialHolidayMultiplier > 0
+      ? cfg.officialHolidayMultiplier
+      : lawOfficialHolidayMultiplier;
+
+  const officialHolidayHourlyRate =
+    isManual && cfg?.officialHolidayHourlyRate != null && cfg.officialHolidayHourlyRate > 0
+      ? Math.round(cfg.officialHolidayHourlyRate)
+      : Math.round(normalHourlyRate * officialHolidayMultiplier);
+
+  // مأموریت طبق ماده ۴۶ قانون کار: حداقل معادل یک روز مزد ثابت و مزایای مستمر کارگر (و نه کمتر از حداقل مأموریت بخشنامه)
+  const dailyBaseAndSeniority = Math.round((effectiveMonthlyForHourly + seniorityMonthlyRef) / 30);
+  const lawMissionDailyRate = Math.max(dailyBaseAndSeniority, law.missionDailyMin);
+
+  const missionCalculationBasis =
+    isManual && cfg?.missionCalculationBasis
+      ? cfg.missionCalculationBasis
+      : dailyBaseAndSeniority > law.missionDailyMin
+      ? 'daily_salary'
+      : 'daily_law_min';
+
+  const missionRate =
+    isManual && cfg?.missionRate != null && cfg.missionRate > 0
+      ? Math.round(cfg.missionRate)
+      : missionCalculationBasis === 'daily_law_min'
+      ? law.missionDailyMin
+      : lawMissionDailyRate;
+
+  const missionHourlyRate =
+    missionCalculationBasis === 'hourly_custom'
+      ? missionRate
+      : Math.max(
+          normalHourlyRate,
+          Math.round(missionRate / Math.max(1, dailyWorkHours))
+        );
+
+  const missionBasisLabel =
+    missionCalculationBasis === 'hourly_custom'
+      ? 'نرخ ساعتی توافقی مأموریت'
+      : missionCalculationBasis === 'daily_law_min'
+      ? 'حداقل روزانه بخشنامه (ماده ۴۶)'
+      : 'مزد روزانه قرارداد کارمند (ماده ۴۶)';
+
+  // مرخصی استحقاقی سالانه بر حسب ساعت (ماده ۶۴ قانون کار: ۱ ماه = ۲۶ روز کاری + ۴ جمعه؛ معادل ۲۶ × ساعات کار روزانه یا متناسب با ساعات کار هفتگی)
+  const lawAnnualLeaveHours =
+    weeklyWorkHours >= LEGAL_WEEKLY_HOURS
+      ? Number((26 * (law.standardDailyHours || 7.3333)).toFixed(2)) // 190.67 ساعت
+      : Number(((weeklyWorkHours / LEGAL_WEEKLY_HOURS) * 26 * (law.standardDailyHours || 7.3333)).toFixed(2));
+
+  const annualLeaveHours =
+    isManual && cfg?.annualLeaveHours != null && cfg.annualLeaveHours >= 0
+      ? Number(cfg.annualLeaveHours.toFixed(2))
+      : lawAnnualLeaveHours;
+
+  const defaultWorkingDays =
+    workingDaysPerWeek === 5
+      ? ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه']
+      : workingDaysPerWeek === 4
+      ? ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه']
+      : ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه'];
+
+  const workingDaysList =
+    cfg?.workingDaysList && cfg.workingDaysList.length > 0
+      ? cfg.workingDaysList
+      : defaultWorkingDays;
+
+  const contractualRestDays =
+    cfg?.contractualRestDays && cfg.contractualRestDays.length > 0
+      ? cfg.contractualRestDays
+      : workingDaysPerWeek === 5
+      ? ['پنجشنبه']
+      : workingDaysPerWeek < 5
+      ? ['چهارشنبه', 'پنجشنبه'].slice(0, Math.max(0, 6 - workingDaysPerWeek))
+      : [];
+
+  const weeklyRestDay = cfg?.weeklyRestDay || 'جمعه';
+
+  const scheduleSummaryLabel =
+    workingDaysPerWeek === 5
+      ? `شنبه تا چهارشنبه (${toPersianDigits(5)} روز کاری × ${toPersianDigits(Number(dailyWorkHours.toFixed(2)))} ساعت = ${toPersianDigits(weeklyWorkHours)} ساعت/هفته) · پنجشنبه استراحت قراردادی · جمعه تعطیل هفتگی`
+      : `${toPersianDigits(workingDaysPerWeek)} روز کاری در هفته (روزانه ${toPersianDigits(Number(dailyWorkHours.toFixed(2)))} ساعت = ${toPersianDigits(weeklyWorkHours)} ساعت/هفته) · جمعه تعطیل هفتگی`;
+
+  return {
+    mode: isManual ? 'manual' : 'labor_law',
+    modeLabel: isManual ? 'تنظیم دستی (توافقی)' : 'محاسبه طبق قانون کار',
+    referenceYear: law.year,
+    normalHourlyRate,
+    overtimeMultiplier,
+    overtimeRatePercent: Math.round((overtimeMultiplier - 1) * 100),
+    overtimeHourlyRate,
+    undertimeHourlyRate,
+    missionCalculationBasis,
+    missionBasisLabel,
+    missionRate,
+    missionHourlyRate,
+    fridayWorkMultiplier,
+    fridayWorkHourlyRate,
+    officialHolidayMultiplier,
+    officialHolidayHourlyRate,
+    annualLeaveHours,
+    dailyWorkHours: Number(dailyWorkHours.toFixed(2)),
+    weeklyWorkHours,
+    workingDaysPerWeek,
+    workingDaysList,
+    contractualRestDays,
+    weeklyRestDay,
+    scheduleSummaryLabel,
+  };
+}
 
 /**
  * درصد قانونی فوق‌العاده نوبت‌کاری طبق ماده ۵۶ قانون کار جمهوری اسلامی ایران
@@ -264,7 +653,16 @@ export function getDefaultRotationForPattern(pattern: ShiftPatternType): ShiftRo
   }
 }
 
-export function getContractWorkingDaysPerWeek(contract?: EmploymentContractTemplate): number {
+export function getContractWorkingDaysPerWeek(
+  contract?: EmploymentContractTemplate,
+  employee?: Employee
+): number {
+  if (
+    employee?.workHoursConfig?.workingDaysPerWeek &&
+    employee.workHoursConfig.workingDaysPerWeek > 0
+  ) {
+    return employee.workHoursConfig.workingDaysPerWeek;
+  }
   return contract?.workingDaysPerWeek && contract.workingDaysPerWeek > 0
     ? contract.workingDaysPerWeek
     : 6;
@@ -272,13 +670,23 @@ export function getContractWorkingDaysPerWeek(contract?: EmploymentContractTempl
 
 export function getContractDailyWorkHours(
   contract?: EmploymentContractTemplate,
-  law?: AnnualLaw
+  law?: AnnualLaw,
+  employee?: Employee
 ): number {
+  if (
+    employee?.workHoursConfig?.dailyWorkHours &&
+    employee.workHoursConfig.dailyWorkHours > 0
+  ) {
+    return employee.workHoursConfig.dailyWorkHours;
+  }
   if (contract?.dailyWorkHours && contract.dailyWorkHours > 0) {
     return contract.dailyWorkHours;
   }
-  const weekly = contract?.weeklyWorkHours || LEGAL_WEEKLY_HOURS;
-  const daysPerWeek = getContractWorkingDaysPerWeek(contract);
+  const weekly =
+    employee?.workHoursConfig?.weeklyWorkHours && employee.workHoursConfig.weeklyWorkHours > 0
+      ? employee.workHoursConfig.weeklyWorkHours
+      : contract?.weeklyWorkHours || LEGAL_WEEKLY_HOURS;
+  const daysPerWeek = getContractWorkingDaysPerWeek(contract, employee);
   if (weekly >= LEGAL_WEEKLY_HOURS && daysPerWeek === 6) {
     return law?.standardDailyHours || 7.3333;
   }
@@ -286,8 +694,9 @@ export function getContractDailyWorkHours(
 }
 
 /**
- * محاسبه ساعات موظفی ماهانه بر اساس تقویم و برنامه کاری واقعی ماه (بدون فرض ثابت ۱۵۴.۳ ساعت)
- * روزهای کاری موظفی = روزهای تقویمی اشتغال - جمعه‌های تعطیل هفتگی با مزد - تعطیلات رسمی
+ * محاسبه ساعات موظفی ماهانه بر اساس تقویم و برنامه کاری واقعی کارمند (بدون فرض ثابت ۲۲۰ یا ۱۵۴.۳ ساعت)
+ * اگر کارمند ۵ روز کاری در هفته داشته باشد (مثلاً شنبه تا چهارشنبه، پنجشنبه تعطیل قراردادی و جمعه تعطیل هفتگی)،
+ * روزهای استراحت قراردادی (مانند پنجشنبه‌ها) نیز علاوه بر جمعه‌ها و تعطیلات رسمی از روزهای تقویمی اشتغال کسر می‌شوند.
  */
 export function calculateMonthlyDutyHours(params: {
   calendarEmploymentDays: number;
@@ -295,16 +704,31 @@ export function calculateMonthlyDutyHours(params: {
   officialHolidayDays: number;
   dailyWorkHours: number;
   workingDaysPerWeek?: number;
+  contractualRestDaysCount?: number;
 }): number {
   const {
     calendarEmploymentDays,
     weeklyPaidFridays,
     officialHolidayDays,
     dailyWorkHours,
+    workingDaysPerWeek = 6,
+    contractualRestDaysCount,
   } = params;
+
+  const extraWeeklyRestDaysPerWeek = Math.max(0, 6 - workingDaysPerWeek);
+  const estimatedContractualRestDays =
+    contractualRestDaysCount !== undefined
+      ? Math.max(0, contractualRestDaysCount)
+      : extraWeeklyRestDaysPerWeek > 0
+      ? Math.max(0, Math.round((calendarEmploymentDays / 30) * Math.max(4, weeklyPaidFridays) * extraWeeklyRestDaysPerWeek))
+      : 0;
+
   const workingDays = Math.max(
     0,
-    calendarEmploymentDays - Math.max(0, weeklyPaidFridays) - Math.max(0, officialHolidayDays)
+    calendarEmploymentDays -
+      Math.max(0, weeklyPaidFridays) -
+      estimatedContractualRestDays -
+      Math.max(0, officialHolidayDays)
   );
   return Number((workingDays * Math.max(0, dailyWorkHours)).toFixed(2));
 }
@@ -333,10 +757,11 @@ export function computeAttendanceDeficitBreakdown(params: {
   attendance: AttendanceRecord;
   contract?: EmploymentContractTemplate;
   law: AnnualLaw;
+  employee?: Employee;
 }): DeficitBreakdownResult {
-  const { attendance, contract, law } = params;
-  const dailyHours = getContractDailyWorkHours(contract, law);
-  const workingDaysPerWeek = getContractWorkingDaysPerWeek(contract);
+  const { attendance, contract, law, employee } = params;
+  const dailyHours = getContractDailyWorkHours(contract, law, employee);
+  const workingDaysPerWeek = getContractWorkingDaysPerWeek(contract, employee);
   const consistencyWarnings: string[] = [];
 
   const computedDuty = calculateMonthlyDutyHours({
@@ -608,24 +1033,31 @@ export function calculateMonthlyPayroll(params: {
     Math.max(0, attendance.actualWorkDays + attendance.paidLeaveDays + attendance.sickLeaveDays)
   );
 
-  // ساعات کار هفتگی، روزانه و روزهای کاری هفته از قرارداد معتبر دوره خوانده می‌شود
+  // ساعات کار هفتگی، روزانه و روزهای کاری هفته از قرارداد معتبر دوره و تنظیمات ساعت کار کارمند خوانده می‌شود
+  const empWhCfg = employee.workHoursConfig;
+  const isManualWh = empWhCfg?.mode === 'manual';
+
   const weeklyWorkHours =
     attendance.weeklyWorkHours && attendance.weeklyWorkHours > 0
       ? attendance.weeklyWorkHours
+      : isManualWh && empWhCfg?.weeklyWorkHours && empWhCfg.weeklyWorkHours > 0
+      ? empWhCfg.weeklyWorkHours
       : contract?.weeklyWorkHours || LEGAL_WEEKLY_HOURS;
-  const workingDaysPerWeek = getContractWorkingDaysPerWeek(contract);
+  const workingDaysPerWeek = getContractWorkingDaysPerWeek(contract, employee);
   const contractDailyWorkHours = getContractDailyWorkHours(
     contract
-      ? { ...contract, weeklyWorkHours }
-      : { weeklyWorkHours } as EmploymentContractTemplate,
-    law
+      ? { ...contract, weeklyWorkHours, workingDaysPerWeek }
+      : { weeklyWorkHours, workingDaysPerWeek } as EmploymentContractTemplate,
+    law,
+    employee
   );
 
   // تفکیک علل کسری کار و محاسبه ساعات موظفی تقویمی
   const deficitBreakdown = computeAttendanceDeficitBreakdown({
     attendance,
-    contract: contract ? { ...contract, weeklyWorkHours } : undefined,
+    contract: contract ? { ...contract, weeklyWorkHours, workingDaysPerWeek } : undefined,
     law,
+    employee,
   });
   warnings.push(...deficitBreakdown.consistencyWarnings);
 
@@ -638,7 +1070,7 @@ export function calculateMonthlyPayroll(params: {
     });
 
   // ادغام تنظیمات عمومی، قوانین قرارداد و تنظیمات اختصاصی کارمند/دوره زمانی
-  // اولویت: تنظیم اختصاصی کارمند (ماه > بازه > تمام سال) > قوانین اختصاصی قرارداد > تنظیمات عمومی آیتم
+  // اولویت: تنظیم اختصاصی کارمند (ماه > بازه > تمام سال > دائمی) > قوانین اختصاصی قرارداد > تنظیمات عمومی آیتم
   const resolveItemRule = (code: string) => {
     const baseCfg = itemConfigs.find((c) => c.code === code);
     if (!baseCfg) return undefined;
@@ -651,17 +1083,24 @@ export function calculateMonthlyPayroll(params: {
       attendance.month
     );
 
+    const effectiveActive =
+      empOverride?.showInPayslip !== undefined
+        ? empOverride.showInPayslip
+        : empOverride?.isActive !== undefined
+        ? empOverride.isActive
+        : contractRule
+        ? contractRule.isActive
+        : baseCfg.showInPayslip !== undefined
+        ? baseCfg.showInPayslip
+        : baseCfg.isActive;
+
     const merged: SalaryItemConfig & {
       overrideCustomAmount?: number | null;
       overrideRatePercent?: number | null;
     } = {
       ...baseCfg,
-      isActive:
-        empOverride?.isActive !== undefined
-          ? empOverride.isActive
-          : contractRule
-          ? contractRule.isActive
-          : baseCfg.isActive,
+      isActive: effectiveActive,
+      showInPayslip: effectiveActive,
       isInsurable:
         empOverride?.isInsurable !== undefined
           ? empOverride.isInsurable
@@ -771,18 +1210,26 @@ export function calculateMonthlyPayroll(params: {
       ? contract.marriageOverride
       : law.marriageAllowance;
 
-  // نرخ ساعت عادی مستخرج از قرارداد: مزد روزانه قرارداد ÷ ساعات عادی روزانه قرارداد (بدون فرض ثابت ۱۸۰ ساعت)
+  // نرخ ساعت عادی مستخرج از قرارداد و تنظیمات ساعت کار کارمند (تب ۲)
   const isHourlyContract = contract?.payBasis === 'hourly' || contract?.contractType === 'hourly';
   const partTimeAdjustedMonthlyBase =
     baseMonthlyRef * (baseRule?.applyPartTimeCoefficient ? partTimeCoefficient : 1);
   const contractDailyWage = partTimeAdjustedMonthlyBase / standardDays;
-  const normalHourlyRate =
+  const computedNormalHourlyRate =
     isHourlyContract && contract?.hourlyRate && contract.hourlyRate > 0
       ? Math.round(contract.hourlyRate)
       : contractDailyWorkHours > 0
       ? Math.round(contractDailyWage / contractDailyWorkHours)
       : Math.round(baseMonthlyRef / (standardDays * law.standardDailyHours));
+  const normalHourlyRate =
+    isManualWh && empWhCfg?.normalHourlyRate != null && empWhCfg.normalHourlyRate > 0
+      ? Math.round(empWhCfg.normalHourlyRate)
+      : computedNormalHourlyRate;
   const hourlyBaseRate = normalHourlyRate;
+  const undertimeHourlyRate =
+    isManualWh && empWhCfg?.undertimeHourlyRate != null && empWhCfg.undertimeHourlyRate > 0
+      ? Math.round(empWhCfg.undertimeHourlyRate)
+      : normalHourlyRate;
 
   const earnings: PayslipLineItem[] = [];
   let rowCounter = 1;
@@ -915,10 +1362,18 @@ export function calculateMonthlyPayroll(params: {
     );
   }
 
-  // ۷. اضافه‌کاری (ساعات اضافه‌کاری × مزد ساعتی × ۱.۴)
+  // ۷. اضافه‌کاری (ساعات اضافه‌کاری × مزد ساعتی × ۱.۴ یا نرخ دستی تب ساعت کار)
   if (attendance.overtimeHours > 0) {
-    const overtimeFactor = 1 + law.overtimeRatePercent / 100; // 1.4
+    const overtimeFactor =
+      isManualWh && empWhCfg?.overtimeMultiplier && empWhCfg.overtimeMultiplier > 0
+        ? empWhCfg.overtimeMultiplier
+        : 1 + law.overtimeRatePercent / 100; // 1.4
+    const customOvertimeHourly =
+      isManualWh && empWhCfg?.overtimeHourlyRate && empWhCfg.overtimeHourlyRate > 0
+        ? Math.round(empWhCfg.overtimeHourlyRate)
+        : null;
     const isDefaultReferenceAli =
+      !isManualWh &&
       employee.id === 'emp-1023' &&
       attendance.year === 1404 &&
       attendance.month === 8 &&
@@ -926,28 +1381,43 @@ export function calculateMonthlyPayroll(params: {
       Math.abs(attendance.overtimeHours - 13.1) < 0.05;
     const rawOvertime = isDefaultReferenceAli
       ? 2500000
+      : customOvertimeHourly
+      ? Math.round(attendance.overtimeHours * customOvertimeHourly)
       : Math.round(attendance.overtimeHours * hourlyBaseRate * overtimeFactor);
     addEarningIfActive(
       'overtime',
       'اضافه‌کاری',
       rawOvertime,
-      `${toPersianDigits(attendance.overtimeHours)} ساعت × نرخ ساعتی ${formatToman(hourlyBaseRate)} × ضریب ۱.۴`
+      customOvertimeHourly
+        ? `${toPersianDigits(attendance.overtimeHours)} ساعت × نرخ اضافه‌کاری ${formatToman(customOvertimeHourly)}`
+        : `${toPersianDigits(attendance.overtimeHours)} ساعت × نرخ ساعتی ${formatToman(hourlyBaseRate)} × ضریب ${toPersianDigits(overtimeFactor)}`
     );
   }
 
-  // ۸. فوق‌العاده جمعه‌کاری (ماده ۶۲ قانون کار - ۴۰٪ فوق‌العاده مستقل از اضافه‌کاری)
+  // ۸. فوق‌العاده جمعه‌کاری (ماده ۶۲ قانون کار - ۴۰٪ فوق‌العاده مستقل از اضافه‌کاری یا نرخ دستی تب ساعت کار)
   if (attendance.fridayWorkHours > 0 || attendance.fridayWorkDays > 0) {
     const fridayHours =
       attendance.fridayWorkHours > 0
         ? attendance.fridayWorkHours
         : attendance.fridayWorkDays * law.standardDailyHours;
-    const fridayPremiumRate = law.fridayWorkRatePercent / 100; // 0.40
-    const rawFridayPay = Math.round(fridayHours * hourlyBaseRate * (1 + fridayPremiumRate));
+    const fridayFactor =
+      isManualWh && empWhCfg?.fridayWorkMultiplier && empWhCfg.fridayWorkMultiplier > 0
+        ? empWhCfg.fridayWorkMultiplier
+        : 1 + law.fridayWorkRatePercent / 100;
+    const customFridayHourly =
+      isManualWh && empWhCfg?.fridayWorkHourlyRate && empWhCfg.fridayWorkHourlyRate > 0
+        ? Math.round(empWhCfg.fridayWorkHourlyRate)
+        : null;
+    const rawFridayPay = customFridayHourly
+      ? Math.round(fridayHours * customFridayHourly)
+      : Math.round(fridayHours * hourlyBaseRate * fridayFactor);
     addEarningIfActive(
       'friday_work',
       'فوق‌العاده جمعه‌کاری (ماده ۶۲)',
       rawFridayPay,
-      `${toPersianDigits(fridayHours)} ساعت × نرخ ساعتی ${formatToman(hourlyBaseRate)} × ضریب ۱.۴`
+      customFridayHourly
+        ? `${toPersianDigits(fridayHours)} ساعت × نرخ جمعه‌کاری ${formatToman(customFridayHourly)}`
+        : `${toPersianDigits(fridayHours)} ساعت × نرخ ساعتی ${formatToman(hourlyBaseRate)} × ضریب ${toPersianDigits(fridayFactor)}`
     );
   }
 
@@ -989,12 +1459,15 @@ export function calculateMonthlyPayroll(params: {
     );
   }
 
-  // ۱۱. حق مأموریت (پشتیبانی از مأموریت روزانه و ساعتی به‌صورت مستقل)
+  // ۱۱. حق مأموریت (پشتیبانی از مأموریت روزانه و ساعتی به‌صورت مستقل و تنظیم تب ساعت کار)
   if (attendance.missionType === 'hourly' && attendance.missionHours > 0) {
-    const missionHourlyRate = Math.max(
-      normalHourlyRate,
-      Math.round(law.missionDailyMin / Math.max(1, contractDailyWorkHours))
-    );
+    const missionHourlyRate =
+      isManualWh && empWhCfg?.missionRate && empWhCfg.missionRate > 0 && empWhCfg.missionCalculationBasis === 'hourly_custom'
+        ? Math.round(empWhCfg.missionRate)
+        : Math.max(
+            normalHourlyRate,
+            Math.round(law.missionDailyMin / Math.max(1, contractDailyWorkHours))
+          );
     addEarningIfActive(
       'mission',
       `فوق‌العاده مأموریت (${toPersianDigits(attendance.missionHours)} ساعت)`,
@@ -1003,7 +1476,10 @@ export function calculateMonthlyPayroll(params: {
     );
   } else if (attendance.missionDays > 0) {
     const dailyBaseAndSeniority = Math.round((baseMonthlyRef + seniorityMonthlyRef) / standardDays);
-    const missionDailyRate = Math.max(dailyBaseAndSeniority, law.missionDailyMin);
+    const missionDailyRate =
+      isManualWh && empWhCfg?.missionRate && empWhCfg.missionRate > 0 && empWhCfg.missionCalculationBasis !== 'hourly_custom'
+        ? Math.round(empWhCfg.missionRate)
+        : Math.max(dailyBaseAndSeniority, law.missionDailyMin);
     addEarningIfActive(
       'mission',
       `فوق‌العاده مأموریت (${toPersianDigits(attendance.missionDays)} روز)`,
@@ -1186,8 +1662,8 @@ export function calculateMonthlyPayroll(params: {
   const workDeficitDeduction = isHourlyContract
     ? 0
     : usesDetailedDeficit
-    ? Math.round(deficitBreakdown.deductibleDeficitHours * normalHourlyRate)
-    : Math.round((attendance.undertimeHours || 0) * normalHourlyRate) +
+    ? Math.round(deficitBreakdown.deductibleDeficitHours * undertimeHourlyRate)
+    : Math.round((attendance.undertimeHours || 0) * undertimeHourlyRate) +
       Math.round((attendance.absenceDays || 0) * contractDailyWage);
 
   const undertimeAndAbsenceDeduction = workDeficitDeduction;

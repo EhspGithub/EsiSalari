@@ -16,7 +16,7 @@ import {
   Workshop,
 } from '../types/payroll';
 import { formatToman, toPersianDigits } from './numberToPersianWords';
-import { getShiftRotationLabel, splitPersianFullName } from './payrollEngine';
+import { getShiftRotationLabel, splitPersianFullName, syncSalaryItemConfigsFromAnnualLaw } from './payrollEngine';
 import { normalizeLegacyLoanRecord } from './loanEngine';
 import { BUILD_APP_VERSION } from './appVersion';
 
@@ -30,6 +30,7 @@ export interface PayrollDatabaseSnapshot {
   employees: Employee[];
   annualLaws: Record<number, AnnualLaw>;
   salaryItemConfigs: SalaryItemConfig[];
+  salaryItemConfigsByYear?: Record<number, SalaryItemConfig[]>;
   salaryItemOverrides: EmployeeSalaryItemOverride[];
   salarySettingsAuditLogs: SalarySettingsAuditLog[];
   attendanceRecords: AttendanceRecord[];
@@ -2246,8 +2247,12 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
 
   const migratedConfigs: SalaryItemConfig[] = rawConfigs.map((cfg) => {
     const defCfg = defaults.salaryItemConfigs.find((d) => d.code === cfg.code);
+    const activeVal = typeof cfg.isActive === 'boolean' ? cfg.isActive : (defCfg?.isActive ?? true);
+    const showVal = typeof cfg.showInPayslip === 'boolean' ? cfg.showInPayslip : activeVal;
     return {
       ...cfg,
+      isActive: showVal,
+      showInPayslip: showVal,
       category: cfg.category || defCfg?.category || 'earning',
       unit: cfg.unit || defCfg?.unit || 'تومان',
       isStatutory:
@@ -2431,6 +2436,20 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
       typeof s.isSeedData === 'boolean' ? s.isSeedData : KNOWN_SEED_SETTLEMENT_IDS.has(s.id),
   }));
 
+  const salaryItemConfigsByYear: Record<number, SalaryItemConfig[]> = {
+    ...(raw.salaryItemConfigsByYear || {}),
+  };
+  for (const yrStr of Object.keys(annualLaws)) {
+    const yr = Number(yrStr);
+    if (!Number.isFinite(yr)) continue;
+    if (!Array.isArray(salaryItemConfigsByYear[yr]) || salaryItemConfigsByYear[yr].length === 0) {
+      salaryItemConfigsByYear[yr] = syncSalaryItemConfigsFromAnnualLaw(
+        migratedConfigs,
+        annualLaws[yr]
+      );
+    }
+  }
+
   return {
     version: BUILD_APP_VERSION,
     exportedAt: raw.exportedAt || new Date().toISOString(),
@@ -2441,6 +2460,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
     employees: migratedEmployees,
     annualLaws,
     salaryItemConfigs: migratedConfigs,
+    salaryItemConfigsByYear,
     salaryItemOverrides: Array.isArray(raw.salaryItemOverrides) ? raw.salaryItemOverrides : [],
     salarySettingsAuditLogs: Array.isArray(raw.salarySettingsAuditLogs)
       ? raw.salarySettingsAuditLogs

@@ -215,11 +215,51 @@ export interface Employee {
   isActive: boolean;
   description: string;
   isSeedData?: boolean;
+  /** تنظیمات ساعت کار و نرخ‌های ساعتی اختصاصی کارمند (تب ۲ منوی تنظیم حقوق و ساعت کار) */
+  workHoursConfig?: EmployeeWorkHoursConfig;
+}
+
+export type WorkHoursCalculationMode = 'labor_law' | 'manual';
+
+export type MissionRateCalculationBasis = 'daily_law_min' | 'daily_salary' | 'hourly_custom';
+
+export interface EmployeeWorkHoursConfig {
+  mode: WorkHoursCalculationMode; // 'labor_law' = محاسبه طبق قانون کار | 'manual' = تنظیم دستی
+  referenceYear?: number;
+  normalHourlyRate?: number | null; // نرخ یک ساعت کار عادی (تومان)
+  overtimeMultiplier?: number | null; // ضریب اضافه‌کاری (پیش‌فرض ۱.۴ معادل ۴۰٪ مازاد)
+  overtimeHourlyRate?: number | null; // نرخ یک ساعت اضافه‌کاری (تومان)
+  undertimeHourlyRate?: number | null; // نرخ یک ساعت کسر کار (تومان)
+  missionCalculationBasis?: MissionRateCalculationBasis; // مبنای محاسبه مأموریت
+  missionRate?: number | null; // نرخ مأموریت (تومان)
+  fridayWorkMultiplier?: number | null; // ضریب جمعه‌کاری (پیش‌فرض ۱.۴)
+  fridayWorkHourlyRate?: number | null; // نرخ یک ساعت کار در روز جمعه (تومان)
+  officialHolidayMultiplier?: number | null; // ضریب کار در تعطیلات رسمی (پیش‌فرض ۱.۴ یا ۲.۴)
+  officialHolidayHourlyRate?: number | null; // نرخ یک ساعت کار در تعطیلات رسمی (تومان)
+  annualLeaveHours?: number | null; // میزان مرخصی استحقاقی سالانه بر حسب ساعت
+  dailyWorkHours?: number | null; // ساعت کار روزانه قرارداد
+  weeklyWorkHours?: number | null; // ساعات کار هفتگی قرارداد
+  workingDaysPerWeek?: number | null; // تعداد روزهای کاری هفته (مثلاً ۵ روز برای شنبه تا چهارشنبه یا ۶ روز)
+  workingDaysList?: string[]; // روزهای کاری هفته
+  contractualRestDays?: string[]; // روزهای استراحت قراردادی (مثلاً ['پنجشنبه'])
+  weeklyRestDay?: string; // روز استراحت هفتگی قانونی (پیش‌فرض 'جمعه')
+  note?: string;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 export interface TaxBracket {
   upToMonthly: number | null; // null means infinity
   ratePercent: number;
+}
+
+export type LawEntryStatus = 'official_source' | 'manual_entry' | 'pending_approval';
+
+export interface LawItemMetaEntry {
+  status?: LawEntryStatus;
+  source?: string;
+  effectiveDate?: string;
+  updatedAt?: string;
 }
 
 export interface AnnualLaw {
@@ -249,6 +289,33 @@ export interface AnnualLaw {
   circularNumber: string;
   effectiveDate: string;
   updatedAt: string;
+
+  // فیلدهای تکمیلی ۳۷ گانه جدول جامع قوانین، بیمه و مالیات (منوی شماره ۸)
+  baseWeeklyHours?: number; // ۴. ساعات کار هفتگی مبنا (۴۴ ساعت)
+  baseMonthlyHours?: number; // ۵. ساعات کار ماهانه مبنا (۲۲۰ ساعت / ۱۹۱.۳۶ ساعت)
+  maxChildrenAllowanceCount?: string; // ۱۰. حداکثر تعداد فرزندان مشمول حق اولاد
+  maxInsuredDailyCeiling?: number; // ۱۷. سقف روزانه دستمزد مشمول بیمه
+  maxInsuredMonthlyCeiling?: number; // ۱۸. سقف ماهانه دستمزد مشمول بیمه
+  insurabilityRulesSummary?: string; // ۱۹. شرایط و محدودیت‌های مشمولیت بیمه‌ای آیتم‌ها
+  taxExemptionAnnualCeiling?: number; // ۲۰. سقف معافیت مالیاتی سالانه
+  taxBracketsSummary?: string; // ۲۲. شرح نرخ‌ها و پله‌های مالیاتی
+  taxCalculationMethodSummary?: string; // ۲۳. نحوه محاسبه مالیات حقوق
+  overtimeCoefficient?: number; // ۲۴. ضریب اضافه‌کاری (۱.۴)
+  fridayWorkCoefficient?: number; // ۲۶. ضریب جمعه‌کاری (۱.۴)
+  officialHolidayWorkRatePercent?: number; // ۲۷. درصد فوق‌العاده کار در تعطیلات رسمی
+  officialHolidayWorkCoefficient?: number; // ۲۷. ضریب کار در تعطیلات رسمی (۱.۴ یا ۲.۴)
+  officialHolidayWorkRules?: string; // ۲۷. ضوابط کار در تعطیلات رسمی
+  shiftWorkRatesSummary?: string; // ۲۹. ضریب نوبت‌کاری در شیفت‌های مختلف (۱۰٪، ۱۵٪، ۲۲.۵٪)
+  normalHourCalcBasis?: string; // ۳۰. مبنای محاسبه یک ساعت کار عادی
+  overtimeHourCalcBasis?: string; // ۳۱. مبنای محاسبه یک ساعت اضافه‌کاری
+  undertimeHourCalcBasis?: string; // ۳۲. مبنای محاسبه یک ساعت کسر کار
+  annualLeaveCalcBasis?: string; // ۳۳. مبنای محاسبه مرخصی استحقاقی
+  missionCalcBasis?: string; // ۳۴. مبنای محاسبه مأموریت
+  minServiceMonthsForChildAllowance?: string; // ۳۵. حداقل سابقه لازم برای دریافت حق اولاد
+  childAgeAndEducationRules?: string; // ۳۶. شرایط سنی و تحصیلی فرزندان
+  specialLegalLimitations?: string; // ۳۷. سایر محدودیت‌ها و آیتم‌های خاص قانونی
+  entryStatus?: LawEntryStatus; // وضعیت کلی ثبت سال مالی
+  itemMeta?: Record<string, LawItemMetaEntry>; // متادیتای اختصاصی هر ردیف از جدول ۳۷ گانه
 }
 
 export type SalaryItemCalcType =
@@ -259,7 +326,8 @@ export type SalaryItemCalcType =
   | 'percent_of_item'
   | 'formula'
   | 'fixed'
-  | 'agreed';
+  | 'agreed'
+  | 'statutory';
 
 export type SalaryItemCategory = 'earning' | 'deduction';
 
@@ -283,6 +351,8 @@ export interface SalaryItemConfig {
   /** @deprecated Legacy alias preserved for migration compatibility */
   applyWorkCoefficient?: boolean;
   isActive: boolean;
+  /** نمایش در فیش حقوقی (همگام با وضعیت فعال بودن در فیش) */
+  showInPayslip?: boolean;
   isEditable: boolean;
   isStatutory?: boolean;
   useCustomAmountOverride?: boolean;
@@ -290,9 +360,11 @@ export interface SalaryItemConfig {
   legalReference: string;
   description?: string;
   isSeedData?: boolean;
+  syncedLawYear?: number;
+  updatedAt?: string;
 }
 
-export type SalaryOverrideScopeType = 'month' | 'year' | 'range';
+export type SalaryOverrideScopeType = 'month' | 'year' | 'range' | 'permanent';
 
 export interface EmployeeSalaryItemOverride {
   id: string;
@@ -304,12 +376,14 @@ export interface EmployeeSalaryItemOverride {
   fromMonth?: number; // 1..12 when scopeType === 'range'
   toMonth?: number; // 1..12 when scopeType === 'range'
   isActive?: boolean;
+  showInPayslip?: boolean;
   customAmount?: number | null;
   ratePercent?: number | null;
   isInsurable?: boolean;
   isTaxable?: boolean;
   applyPartTimeCoefficient?: boolean;
   applyMonthlyWorkCoefficient?: boolean;
+  note?: string;
   updatedAt: string;
   updatedBy: string;
 }
