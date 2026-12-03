@@ -6,6 +6,7 @@ import { getShiftRotationLabel, splitPersianFullName } from './payrollEngine';
 import { buildUnifiedPayslipNotes, PeriodReportSummary } from './payslipHelpers';
 
 export type PayslipSaveStatus = 'saved' | 'cancelled';
+export type PayslipPageOrientation = 'portrait' | 'landscape';
 
 export interface PayslipExportResult {
   fileName: string;
@@ -692,25 +693,139 @@ export const DESKTOP_PAYSLIP_CSS = `
     background: linear-gradient(to left, #102C54, #1D4ED8, #38BDF8);
   }
 
+  .table-card, .info-box, .notes-box, .sig-grid, .header-grid {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* بهینه‌سازی اختصاصی چیدمان A4 عمودی (Portrait — عرض ۲۱۰ میلی‌متر / ۷۹۴ پیکسل) */
+  .payslip-page-wrap.orientation-portrait {
+    max-width: 794px;
+  }
+  .standalone-toolbar.orientation-portrait {
+    max-width: 794px;
+  }
+  .payslip-sheet.orientation-portrait {
+    width: 794px !important;
+    max-width: 100%;
+  }
+  .payslip-sheet.orientation-portrait .sheet-inner {
+    padding: 14px 16px;
+    gap: 9px;
+  }
+  .payslip-sheet.orientation-portrait .header-grid {
+    grid-template-columns: 1fr 1.35fr 0.9fr;
+    gap: 8px;
+    padding-bottom: 9px;
+  }
+  .payslip-sheet.orientation-portrait .header-title {
+    font-size: 15.5px;
+  }
+  .payslip-sheet.orientation-portrait .header-meta {
+    font-size: 10.2px;
+    gap: 3px;
+  }
+  .payslip-sheet.orientation-portrait .info-box {
+    padding: 8px 10px;
+    font-size: 10.2px;
+  }
+  .payslip-sheet.orientation-portrait .box-title,
+  .payslip-sheet.orientation-portrait .box-title-row {
+    font-size: 10.8px;
+    padding-bottom: 4px;
+    margin-bottom: 6px;
+  }
+  .payslip-sheet.orientation-portrait .grid-5 {
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+  .payslip-sheet.orientation-portrait .grid-7 {
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+  .payslip-sheet.orientation-portrait .tables-row,
+  .payslip-sheet.orientation-portrait .bottom-row {
+    flex-direction: column !important;
+    gap: 9px !important;
+  }
+  .payslip-sheet.orientation-portrait .col-7,
+  .payslip-sheet.orientation-portrait .col-5 {
+    width: 100% !important;
+    flex: 1 1 100% !important;
+  }
+  .payslip-sheet.orientation-portrait .table-head-bar {
+    padding: 5px 10px;
+    font-size: 11px;
+  }
+  .payslip-sheet.orientation-portrait .data-table {
+    font-size: 10.2px;
+  }
+  .payslip-sheet.orientation-portrait .data-table th {
+    padding: 5px 5px;
+    font-size: 10px;
+  }
+  .payslip-sheet.orientation-portrait .data-table td {
+    padding: 4.5px 5px;
+    overflow-wrap: anywhere;
+  }
+  .payslip-sheet.orientation-portrait .calc-base-line {
+    font-size: 10px;
+  }
+  .payslip-sheet.orientation-portrait .calc-coeff-line {
+    font-size: 9.2px;
+  }
+  .payslip-sheet.orientation-portrait .total-row td {
+    padding: 6px;
+  }
+  .payslip-sheet.orientation-portrait .work-grid {
+    grid-template-columns: repeat(4, 1fr);
+    font-size: 10px;
+  }
+  .payslip-sheet.orientation-portrait .work-grid > div {
+    padding: 5.5px 6px;
+  }
+  .payslip-sheet.orientation-portrait .summary-table .net-val {
+    font-size: 12px;
+  }
+  .payslip-sheet.orientation-portrait .notes-box {
+    padding: 7px 10px;
+  }
+  .payslip-sheet.orientation-portrait .notes-list {
+    font-size: 9.8px;
+    line-height: 1.65;
+  }
+  .payslip-sheet.orientation-portrait .sig-block {
+    min-height: 60px;
+    padding: 3px 6px;
+  }
+  .payslip-sheet.orientation-portrait .sig-title {
+    font-size: 10.2px;
+  }
+
   @media print {
-    @page {
-      size: A4 landscape;
-      margin: 7mm;
-    }
     html, body { background: #ffffff !important; }
     .standalone-toolbar { display: none !important; }
-    .payslip-page-wrap { max-width: none; width: 100%; margin: 0; padding: 0; }
-    .payslip-sheet { border: 1px solid #cbd5e1; border-radius: 6px; }
+    .payslip-page-wrap,
+    .payslip-page-wrap.orientation-portrait { max-width: none !important; width: 100% !important; margin: 0 !important; padding: 0 !important; }
+    .payslip-sheet,
+    .payslip-sheet.orientation-portrait { width: 100% !important; max-width: 100% !important; border: 1px solid #cbd5e1; border-radius: 6px; }
   }
 `;
 
+export function buildOrientationPageCss(orientation: PayslipPageOrientation): string {
+  return orientation === 'portrait'
+    ? `@media print { @page { size: A4 portrait; margin: 7mm; } }`
+    : `@media print { @page { size: A4 landscape; margin: 7mm; } }`;
+}
+
 /**
- * تولید HTML کامل و مستقل فیش حقوقی با ساختار استاندارد دسکتاپ A4
- * کاملاً مستقل از اندازه صفحه نمایش (حتی در موبایل خروجی دقیقاً قالب کامل دسکتاپ است)
+ * تولید HTML کامل و مستقل فیش حقوقی با پشتیبانی خودکار از A4 عمودی (Portrait) و A4 افقی (Landscape)
+ * کاملاً مستقل از اندازه صفحه نمایش (حتی در موبایل خروجی دقیقاً متناسب با صفحه A4 انتخاب‌شده تنظیم می‌شود)
  */
 export function buildStandalonePayslipBodyHtml(
   payroll: CalculatedPayrollResult,
-  hasExplicitAttendance: boolean
+  hasExplicitAttendance: boolean,
+  orientation: PayslipPageOrientation = 'portrait'
 ): string {
   const { employee, workshop, attendance, contract } = payroll;
   const splitName = splitPersianFullName(employee);
@@ -960,9 +1075,12 @@ export function buildStandalonePayslipBodyHtml(
     leftSlotHtml = logoBoxHtml ? `<div class="header-logo">${logoBoxHtml}</div>` : '<div></div>';
   }
 
+  const sheetWidthPx = orientation === 'portrait' ? 794 : 1120;
+  const orientationClass = orientation === 'portrait' ? 'orientation-portrait' : 'orientation-landscape';
+
   return `
-    <div class="payslip-sheet" dir="rtl" style="direction:rtl;width:1120px;max-width:100%;background:#ffffff;color:#0f172a;">
-      <style>${DESKTOP_PAYSLIP_CSS}</style>
+    <div class="payslip-sheet ${orientationClass}" dir="rtl" style="direction:rtl;width:${sheetWidthPx}px;max-width:100%;background:#ffffff;color:#0f172a;">
+      <style>${DESKTOP_PAYSLIP_CSS}\n${buildOrientationPageCss(orientation)}</style>
       <div class="sheet-inner">
         <!-- سربرگ با پشتیبانی از محل لوگو (بالا، وسط | بالا، سمت راست | بالا، سمت چپ) -->
         <div class="header-grid">
@@ -1003,9 +1121,9 @@ export function buildStandalonePayslipBodyHtml(
           </div>
         </div>
 
-        <!-- ۳ و ۴. جدول حقوق و مزایا (۷ واحد) و جدول کسورات (۵ واحد) -->
-        <div class="tables-row" dir="rtl" style="display:flex;flex-direction:row;direction:rtl;gap:12px;align-items:flex-start;">
-          <div class="table-card col-7" style="width:calc(58.3333% - 6px);flex:0 0 calc(58.3333% - 6px);">
+        <!-- ۳ و ۴. جدول حقوق و مزایا و جدول کسورات (تنظیم خودکار برای A4 عمودی و افقی) -->
+        <div class="tables-row" dir="rtl">
+          <div class="table-card col-7">
             <div class="table-head-bar">جدول حقوق و مزایا (مبنا، ضرایب اعمال‌شده و مبلغ نهایی)</div>
             <table class="data-table">
               <thead>
@@ -1027,7 +1145,7 @@ export function buildStandalonePayslipBodyHtml(
             </table>
           </div>
 
-          <div class="table-card col-5" style="width:calc(41.6667% - 6px);flex:0 0 calc(41.6667% - 6px);">
+          <div class="table-card col-5">
             <div class="table-head-bar">جدول کسورات قانونی و قراردادی</div>
             <table class="data-table">
               <thead>
@@ -1072,9 +1190,9 @@ export function buildStandalonePayslipBodyHtml(
           </table>
         </div>
 
-        <!-- ۶ و ۷. جدول مستقل گزارش کارکرد ماهانه (۷ واحد هم‌عرض حقوق و مزایا) و جدول خلاصه پرداخت (۵ واحد هم‌عرض کسورات) -->
-        <div class="bottom-row" dir="rtl" style="display:flex;flex-direction:row;direction:rtl;gap:12px;align-items:flex-start;">
-          <div class="table-card col-7" style="width:calc(58.3333% - 6px);flex:0 0 calc(58.3333% - 6px);">
+        <!-- ۶ و ۷. جدول مستقل گزارش کارکرد ماهانه و جدول خلاصه پرداخت (تنظیم خودکار برای A4 عمودی و افقی) -->
+        <div class="bottom-row" dir="rtl">
+          <div class="table-card col-7">
             <div class="table-head-bar">جدول مستقل گزارش کارکرد ماهانه</div>
             <div class="work-grid">
               <div><span class="f-lbl">۱. روزهای دوره محاسبه:</span><strong class="c-num">${escapeHtml(toPersianDigits(attendance.standardMonthDays))} روز</strong></div>
@@ -1094,7 +1212,7 @@ export function buildStandalonePayslipBodyHtml(
             </div>
           </div>
 
-          <div class="table-card col-5" style="width:calc(41.6667% - 6px);flex:0 0 calc(41.6667% - 6px);">
+          <div class="table-card col-5">
             <div class="table-head-bar">خلاصه پرداخت</div>
             <table class="data-table summary-table">
               <tbody>
@@ -1128,14 +1246,18 @@ export function buildStandalonePayslipBodyHtml(
 export function buildStandalonePayslipHtml(
   payroll: CalculatedPayrollResult,
   hasExplicitAttendance: boolean,
-  includeToolbar = true
+  includeToolbar = true,
+  orientation: PayslipPageOrientation = 'portrait'
 ): string {
+  const orientationLabel = orientation === 'portrait' ? 'A4 عمودی' : 'A4 افقی';
+  const orientationClass = orientation === 'portrait' ? 'orientation-portrait' : 'orientation-landscape';
+  const viewportWidth = orientation === 'portrait' ? 840 : 1160;
   const title = `فیش حقوقی ${payroll.employee.fullName} - ${getMonthName(payroll.attendance.month)} ${toPersianDigits(payroll.attendance.year)}`;
-  const bodyMarkup = buildStandalonePayslipBodyHtml(payroll, hasExplicitAttendance);
+  const bodyMarkup = buildStandalonePayslipBodyHtml(payroll, hasExplicitAttendance, orientation);
   const toolbarHtml = includeToolbar
-    ? `<div class="standalone-toolbar">
-        <span>${escapeHtml(title)} — اپلیکیشن حقوق و دستمزد نسیم</span>
-        <button type="button" onclick="window.print()">چاپ / ذخیره PDF</button>
+    ? `<div class="standalone-toolbar ${orientationClass}">
+        <span>${escapeHtml(title)} (${orientationLabel}) — اپلیکیشن حقوق و دستمزد نسیم</span>
+        <button type="button" onclick="window.print()">چاپ / ذخیره PDF (${orientationLabel})</button>
       </div>`
     : '';
 
@@ -1143,13 +1265,13 @@ export function buildStandalonePayslipHtml(
 <html lang="fa" dir="rtl">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=1160" />
+  <meta name="viewport" content="width=${viewportWidth}" />
   <title>${escapeHtml(title)}</title>
-  <style>${DESKTOP_PAYSLIP_CSS}</style>
+  <style>${DESKTOP_PAYSLIP_CSS}\n${buildOrientationPageCss(orientation)}</style>
 </head>
 <body>
   ${toolbarHtml}
-  <div class="payslip-page-wrap">
+  <div class="payslip-page-wrap ${orientationClass}">
     ${bodyMarkup}
   </div>
 </body>
@@ -1157,13 +1279,14 @@ export function buildStandalonePayslipHtml(
 }
 
 /**
- * ذخیره فایل HTML مستقل و آفلاین فیش حقوقی (با پنجره انتخاب مسیر در ویندوز و دانلود/اشتراک مستقیم در موبایل)
+ * ذخیره فایل HTML مستقل و آفلاین فیش حقوقی (با انتخاب A4 عمودی یا افقی)
  */
 export async function downloadPayslipHtml(
   payroll: CalculatedPayrollResult,
-  hasExplicitAttendance: boolean
+  hasExplicitAttendance: boolean,
+  orientation: PayslipPageOrientation = 'portrait'
 ): Promise<PayslipExportResult> {
-  const html = buildStandalonePayslipHtml(payroll, hasExplicitAttendance, true);
+  const html = buildStandalonePayslipHtml(payroll, hasExplicitAttendance, true, orientation);
   const mimeType = 'text/html;charset=utf-8';
   const blob = new Blob(['\uFEFF' + html], { type: mimeType });
   const blobUrl = URL.createObjectURL(blob);
@@ -1189,14 +1312,15 @@ export async function downloadPayslipHtml(
 }
 
 /**
- * چاپ مستقیم فیش حقوقی با ساختار کامل دسکتاپ A4 (سازگار با Electron، Tauri 2 WebView2 و مرورگرهای موبایل و دسکتاپ)
+ * چاپ مستقیم فیش حقوقی با پشتیبانی کامل از A4 عمودی و A4 افقی (سازگار با Electron، Tauri 2 WebView2، اندروید و مرورگرها)
  */
 export function printPayslipDesktopLayout(
   payroll: CalculatedPayrollResult,
-  hasExplicitAttendance: boolean
+  hasExplicitAttendance: boolean,
+  orientation: PayslipPageOrientation = 'portrait'
 ): Promise<void> {
   return new Promise((resolve) => {
-    const html = buildStandalonePayslipHtml(payroll, hasExplicitAttendance, false);
+    const html = buildStandalonePayslipHtml(payroll, hasExplicitAttendance, false, orientation);
 
     // در اپلیکیشن بومی اندروید (APK)، استفاده از PrintManager سیستم‌عامل اندروید
     const win = (typeof window !== 'undefined' ? window : {}) as Window & {
@@ -1226,8 +1350,8 @@ export function printPayslipDesktopLayout(
     iframe.style.position = 'fixed';
     iframe.style.right = '0';
     iframe.style.bottom = '0';
-    iframe.style.width = '1160px';
-    iframe.style.height = '820px';
+    iframe.style.width = orientation === 'portrait' ? '820px' : '1160px';
+    iframe.style.height = orientation === 'portrait' ? '1140px' : '820px';
     iframe.style.opacity = '0';
     iframe.style.pointerEvents = 'none';
     iframe.style.border = '0';
@@ -1296,18 +1420,19 @@ export function printPayslipDesktopLayout(
 }
 
 /**
- * رندر دقیق فیش حقوقی با عرض استاندارد دسکتاپ (۱۱۲۰ پیکسل) به تصویر PNG باکیفیت
- * با حفظ ۱۰۰٪ چیدمان راست‌به‌چپ، تقارن ستون‌های ۷ و ۵ و عدم هرگونه جابه‌جایی جداول
+ * رندر دقیق فیش حقوقی متناسب با جهت صفحه انتخابی (۷۹۴ پیکسل برای A4 عمودی یا ۱۱۲۰ پیکسل برای A4 افقی) به تصویر PNG باکیفیت
  */
 async function renderDesktopPayslipToPngDataUrl(
   payroll: CalculatedPayrollResult,
-  hasExplicitAttendance: boolean
+  hasExplicitAttendance: boolean,
+  orientation: PayslipPageOrientation = 'portrait'
 ): Promise<{ dataUrl: string; width: number; height: number }> {
+  const renderWidth = orientation === 'portrait' ? 794 : 1120;
   const host = document.createElement('div');
   host.style.position = 'fixed';
   host.style.top = '0';
   host.style.left = '0';
-  host.style.width = '1120px';
+  host.style.width = `${renderWidth}px`;
   host.style.background = '#ffffff';
   host.style.margin = '0';
   host.style.padding = '0';
@@ -1316,13 +1441,13 @@ async function renderDesktopPayslipToPngDataUrl(
   host.style.zIndex = '-9999';
   host.setAttribute('dir', 'rtl');
 
-  host.innerHTML = buildStandalonePayslipBodyHtml(payroll, hasExplicitAttendance);
+  host.innerHTML = buildStandalonePayslipBodyHtml(payroll, hasExplicitAttendance, orientation);
   document.body.appendChild(host);
 
   try {
     await new Promise((r) => setTimeout(r, 150));
     const targetNode = host.firstElementChild as HTMLElement;
-    const width = 1120;
+    const width = renderWidth;
     const height = Math.max(620, Math.ceil(targetNode.offsetHeight || targetNode.scrollHeight));
 
     let dataUrl: string;
@@ -1369,13 +1494,18 @@ async function renderDesktopPayslipToPngDataUrl(
 }
 
 /**
- * ذخیره تصویر باکیفیت PNG از فیش حقوقی (با پنجره انتخاب مسیر در ویندوز و دانلود/اشتراک مستقیم در موبایل)
+ * ذخیره تصویر باکیفیت PNG از فیش حقوقی (متناسب با A4 عمودی یا افقی)
  */
 export async function downloadPayslipPng(
   payroll: CalculatedPayrollResult,
-  hasExplicitAttendance: boolean
+  hasExplicitAttendance: boolean,
+  orientation: PayslipPageOrientation = 'portrait'
 ): Promise<PayslipExportResult> {
-  const { dataUrl } = await renderDesktopPayslipToPngDataUrl(payroll, hasExplicitAttendance);
+  const { dataUrl } = await renderDesktopPayslipToPngDataUrl(
+    payroll,
+    hasExplicitAttendance,
+    orientation
+  );
   const defaultFileName = `${getPayslipBaseFileName(payroll)}.png`;
   const mimeType = 'image/png';
   const blob = dataUrlToBlob(dataUrl);
@@ -1402,27 +1532,29 @@ export async function downloadPayslipPng(
 }
 
 /**
- * تولید و ذخیره فایل PDF واقعی A4 افقی از فیش حقوقی (با پنجره انتخاب مسیر در ویندوز و دانلود/اشتراک مستقیم در موبایل)
+ * تولید و ذخیره فایل PDF واقعی A4 (عمودی یا افقی) از فیش حقوقی با تنظیم خودکار ابعاد و حاشیه
  */
 export async function downloadPayslipPdf(
   payroll: CalculatedPayrollResult,
-  hasExplicitAttendance: boolean
+  hasExplicitAttendance: boolean,
+  orientation: PayslipPageOrientation = 'portrait'
 ): Promise<PayslipExportResult> {
   const { dataUrl, width, height } = await renderDesktopPayslipToPngDataUrl(
     payroll,
-    hasExplicitAttendance
+    hasExplicitAttendance,
+    orientation
   );
 
   const pdf = new jsPDF({
-    orientation: 'landscape',
+    orientation,
     unit: 'mm',
     format: 'a4',
     compress: true,
   });
 
-  const pageWidth = pdf.internal.pageSize.getWidth(); // 297mm
-  const pageHeight = pdf.internal.pageSize.getHeight(); // 210mm
-  const margin = 7;
+  const pageWidth = pdf.internal.pageSize.getWidth(); // 210mm (portrait) or 297mm (landscape)
+  const pageHeight = pdf.internal.pageSize.getHeight(); // 297mm (portrait) or 210mm (landscape)
+  const margin = orientation === 'portrait' ? 8 : 7;
   const maxW = pageWidth - margin * 2;
   const maxH = pageHeight - margin * 2;
 

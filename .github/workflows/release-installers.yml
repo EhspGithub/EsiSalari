@@ -225,6 +225,10 @@ jobs:
           done
           if [ ! -d "ios" ]; then npx cap add ios; fi
           npx cap copy ios
+          if [ -f "scripts/ios-icons/AppIcon-512@2x.png" ] && [ -d "ios/App/App/Assets.xcassets/AppIcon.appiconset" ]; then
+            cp "scripts/ios-icons/AppIcon-512@2x.png" "ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png"
+            echo "Synced unified iOS AppIcon (1024x1024)"
+          fi
 
       - name: Archive iOS Xcode Workspace
         run: |
