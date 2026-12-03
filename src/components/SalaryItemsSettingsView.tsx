@@ -1,78 +1,73 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Sliders,
-  Plus,
-  Edit3,
-  Trash2,
-  RotateCcw,
-  Users,
-  Calendar,
   AlertTriangle,
+  Building2,
+  Check,
   CheckCircle2,
-  History,
-  X,
+  Clock,
+  Download,
+  Edit3,
+  FileText,
+  Layers,
+  Plus,
+  RotateCcw,
+  Save,
+  Scale,
   Search,
-  ShieldAlert,
-  Sparkles,
-  CheckSquare,
-  Square,
+  Settings2,
+  ShieldCheck,
+  Sliders,
+  Trash2,
+  UserCheck,
+  Users,
+  X,
 } from 'lucide-react';
 import {
   AnnualLaw,
   Employee,
   EmployeeSalaryItemOverride,
-  FiscalYearRecord,
+  EmployeeWorkHoursConfig,
+  EmploymentContractTemplate,
+  MissionRateCalculationBasis,
   SalaryItemCalcType,
   SalaryItemCategory,
   SalaryItemConfig,
-  SalaryOverrideScopeType,
   SalarySettingsAuditLog,
+  WorkHoursCalculationMode,
+  Workshop,
 } from '../types/payroll';
-import { resolveEffectiveEmployeeItemOverride } from '../utils/payrollEngine';
+import { formatToman, toPersianDigits } from '../utils/numberToPersianWords';
 import {
-  formatToman,
-  getMonthName,
-  PERSIAN_MONTHS,
-  toPersianDigits,
-} from '../utils/numberToPersianWords';
+  calculateMonthlyDutyHours,
+  computeEmployeeWorkHourRates,
+  syncSalaryItemConfigsFromAnnualLaw,
+} from '../utils/payrollEngine';
+import { NumericInput } from './NumericInput';
 
 interface SalaryItemsSettingsViewProps {
+  configs: SalaryItemConfig[];
+  salaryItemConfigsByYear?: Record<number, SalaryItemConfig[]>;
   employees: Employee[];
-  salaryItemConfigs: SalaryItemConfig[];
-  salaryItemOverrides: EmployeeSalaryItemOverride[];
+  workshops?: Workshop[];
+  contracts?: EmploymentContractTemplate[];
+  annualLaws?: Record<number, AnnualLaw>;
+  activeYear: number;
+  overrides: EmployeeSalaryItemOverride[];
   auditLogs: SalarySettingsAuditLog[];
-  currentLaw: AnnualLaw;
-  fiscalYears: FiscalYearRecord[];
-  selectedYear: number;
-  selectedMonth: number;
-  onSaveSalaryItemConfig: (
-    item: SalaryItemConfig,
-    auditLog: SalarySettingsAuditLog
+  onUpdateConfig: (updated: SalaryItemConfig) => void;
+  onAddConfig: (newConfig: SalaryItemConfig) => void;
+  onDeleteConfig: (id: string) => void;
+  onSaveBulkOverrides: (
+    newOverrides: EmployeeSalaryItemOverride[],
+    updatedGlobalConfigs: SalaryItemConfig[] | null,
+    logEntry: SalarySettingsAuditLog
   ) => void;
-  onDeleteCustomSalaryItem: (
-    itemId: string,
-    auditLog: SalarySettingsAuditLog
-  ) => void;
-  onUpdateGlobalSalaryItemConfigs: (
-    configs: SalaryItemConfig[],
-    auditLog: SalarySettingsAuditLog
-  ) => void;
-  onApplyEmployeeOverrides: (
-    nextOverrides: EmployeeSalaryItemOverride[],
-    auditLog: SalarySettingsAuditLog
-  ) => void;
+  onDeleteOverride: (overrideId: string) => void;
+  onSyncYearConfigsFromLaw?: (year: number, syncedConfigs: SalaryItemConfig[]) => void;
+  onSaveEmployeeWorkHours?: (employeeId: string, workHoursConfig: EmployeeWorkHoursConfig) => void;
 }
 
-const CALC_TYPE_LABELS: Record<SalaryItemCalcType, string> = {
-  monthly: 'مبلغ ثابت ماهانه',
-  fixed: 'مبلغ ثابت',
-  daily: 'مبلغ روزانه',
-  hourly: 'مبلغ ساعتی',
-  percentage: 'درصدی از حقوق پایه',
-  percent_of_item: 'درصدی از یک آیتم دیگر',
-  formula: 'محاسبه بر اساس فرمول',
-  agreed: 'مبلغ توافقی',
-};
+type ActiveTabId = 'tab1_global_items' | 'tab2_work_hours' | 'tab3_person_items';
 
 const BUILTIN_CODES = new Set([
   'base_salary',
@@ -90,75 +85,82 @@ const BUILTIN_CODES = new Set([
   'custom_benefit',
 ]);
 
-function getStatutoryLegalAmount(code: string, law: AnnualLaw): number | null {
-  switch (code) {
-    case 'base_salary':
-      return law.minMonthlyWage;
-    case 'seniority_base':
-      return law.monthlySeveranceBase;
-    case 'housing':
-      return law.housingAllowance;
-    case 'grocery':
-      return law.groceryAllowance;
-    case 'marriage':
-      return law.marriageAllowance;
-    case 'children':
-      return law.childAllowancePerChild;
-    case 'mission':
-      return law.missionDailyMin;
-    default:
-      return null;
-  }
-}
+const CALC_TYPE_LABELS: Record<SalaryItemCalcType, string> = {
+  monthly: 'ماهانه (ثابت / ۳۰ روزه)',
+  daily: 'روزانه (بر حسب روز کارکرد)',
+  hourly: 'ساعتی (بر حسب ساعت کارکرد)',
+  percentage: 'درصدی از حقوق پایه',
+  percent_of_item: 'درصدی از آیتم دیگر',
+  formula: 'فرمول محاسباتی',
+  fixed: 'مبلغ مقطوع ثابت',
+  agreed: 'مبلغ توافقی در کارکرد',
+  statutory: 'مبلغ مصوب قانونی بخشنامه',
+};
 
-interface PendingConfirmAction {
-  title: string;
-  summary: string;
-  targetScopeLabel: string;
-  affectedEmployeeCount: number;
-  affectedEmployeeNames: string[];
-  timeScopeLabel: string;
-  onConfirm: () => void;
-}
+const ALL_WEEK_DAYS = ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه'];
 
 export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = ({
+  configs,
+  salaryItemConfigsByYear,
   employees,
-  salaryItemConfigs,
-  salaryItemOverrides,
-  auditLogs,
-  currentLaw,
-  fiscalYears,
-  selectedYear,
-  selectedMonth,
-  onSaveSalaryItemConfig,
-  onDeleteCustomSalaryItem,
-  onUpdateGlobalSalaryItemConfigs,
-  onApplyEmployeeOverrides,
+  workshops = [],
+  contracts = [],
+  annualLaws = {},
+  activeYear,
+  overrides,
+  onUpdateConfig,
+  onAddConfig,
+  onDeleteConfig,
+  onSaveBulkOverrides,
+  onDeleteOverride,
+  onSyncYearConfigsFromLaw,
+  onSaveEmployeeWorkHours,
 }) => {
-  // دامنه اعمال مخاطب: همه کارکنان یا کارکنان مشخص
-  const [audienceMode, setAudienceMode] = useState<'all' | 'specific'>('all');
-  const [selectedEmpIds, setSelectedEmpIds] = useState<string[]>(() =>
-    employees[0] ? [employees[0].id] : []
-  );
-  const [empSearch, setEmpSearch] = useState('');
+  const [activeTab, setActiveTab] = useState<ActiveTabId>('tab1_global_items');
+  const [selectedYear, setSelectedYear] = useState<number>(activeYear || 1405);
+  const [toastMessage, setToastMessage] = useState<{
+    type: 'success' | 'warning' | 'error';
+    text: string;
+  } | null>(null);
 
-  // دامنه اعمال زمانی
-  const [timeScope, setTimeScope] = useState<SalaryOverrideScopeType>('month');
-  const [scopeYear, setScopeYear] = useState<number>(selectedYear);
-  const [scopeMonth, setScopeMonth] = useState<number>(selectedMonth);
-  const [scopeFromMonth, setScopeFromMonth] = useState<number>(selectedMonth);
-  const [scopeToMonth, setScopeToMonth] = useState<number>(12);
+  useEffect(() => {
+    if (activeYear) setSelectedYear(activeYear);
+  }, [activeYear]);
 
-  // فیلتر نمایش آیتم‌ها
-  const [categoryFilter, setCategoryFilter] = useState<'all' | SalaryItemCategory>('all');
-  const [showAuditLog, setShowAuditLog] = useState(false);
-  const [showMatrixView, setShowMatrixView] = useState(false);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const showToast = (type: 'success' | 'warning' | 'error', text: string) => {
+    setToastMessage({ type, text });
+    setTimeout(() => setToastMessage(null), 5000);
+  };
 
-  // مودال تعریف / ویرایش آیتم حقوقی
-  const [showItemModal, setShowItemModal] = useState(false);
-  const [editingItemId, setEditingItemId] = useState<string | null>(null);
-  const [itemForm, setItemForm] = useState<SalaryItemConfig>({
+  // لیست سال‌های قابل انتخاب در تب ۱ (شامل ۱۴۰۴، ۱۴۰۵، ۱۴۰۶ و سایر سال‌های تعریف‌شده)
+  const selectableYears = useMemo(() => {
+    const set = new Set<number>([1403, 1404, 1405, 1406]);
+    Object.keys(annualLaws).forEach((y) => {
+      const n = Number(y);
+      if (Number.isFinite(n)) set.add(n);
+    });
+    if (activeYear) set.add(activeYear);
+    return Array.from(set).sort((a, b) => b - a);
+  }, [annualLaws, activeYear]);
+
+  // کانفیگ‌های سال انتخاب‌شده در تب ۱
+  const currentYearConfigs = useMemo(() => {
+    const yearList = salaryItemConfigsByYear?.[selectedYear];
+    const baseList = Array.isArray(yearList) && yearList.length > 0 ? yearList : configs;
+    return baseList.map((c) => ({
+      ...c,
+      showInPayslip: c.showInPayslip !== undefined ? c.showInPayslip : c.isActive,
+    }));
+  }, [salaryItemConfigsByYear, selectedYear, configs]);
+
+  const currentYearLaw = annualLaws[selectedYear];
+
+  // ============================================================================
+  // تب ۱: «حقوق و مزایا» — دکمه «برگزاری» از منوی شماره ۸، ویرایش آیتم و تعریف آیتم جدید
+  // ============================================================================
+  const [editingGlobalItem, setEditingGlobalItem] = useState<SalaryItemConfig | null>(null);
+  const [showNewItemModal, setShowNewItemModal] = useState(false);
+  const [newItemDraft, setNewItemDraft] = useState<SalaryItemConfig>({
     id: '',
     code: '',
     title: '',
@@ -166,1833 +168,2769 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
     calcType: 'monthly',
     defaultAmount: 0,
     ratePercent: 0,
-    referenceItemCode: 'base_salary',
-    unit: 'تومان',
+    unit: 'تومان / ماه',
     formulaExpression: '',
     isInsurable: true,
     isTaxable: true,
     applyPartTimeCoefficient: false,
     applyMonthlyWorkCoefficient: true,
-    applyWorkCoefficient: true,
     isActive: true,
+    showInPayslip: true,
     isEditable: true,
     isStatutory: false,
-    useCustomAmountOverride: false,
-    legalReference: 'آیتم سفارشی کارفرما',
+    useCustomAmountOverride: true,
+    legalReference: 'توافق قرارداد کار و آیین‌نامه داخلی کارگاه',
     description: '',
-    isSeedData: false,
   });
 
-  // مودال ویرایش مقدار/نرخ اختصاصی برای کارمند(ان) انتخاب‌شده
-  const [overrideEditItem, setOverrideEditItem] = useState<SalaryItemConfig | null>(null);
-  const [overrideAmountInput, setOverrideAmountInput] = useState<string>('');
-  const [overrideRateInput, setOverrideRateInput] = useState<string>('');
-
-  // مودال تأیید تغییرات گروهی / اختصاصی
-  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmAction | null>(null);
-
-  React.useEffect(() => {
-    setScopeYear(selectedYear);
-  }, [selectedYear]);
-
-  React.useEffect(() => {
-    setScopeMonth(selectedMonth);
-  }, [selectedMonth]);
-
-  // پاک‌سازی شناسه‌های نامعتبر پس از پاک‌سازی داده‌های نمونه
-  React.useEffect(() => {
-    const validIds = new Set(employees.map((e) => e.id));
-    setSelectedEmpIds((prev) => {
-      const next = prev.filter((id) => validIds.has(id));
-      if (next.length === 0 && employees[0]) {
-        return [employees[0].id];
-      }
-      return next;
-    });
-  }, [employees]);
-
-  const sortedFiscalYears = useMemo(() => {
-    const years = Array.from(
-      new Set([
-        ...fiscalYears.map((fy) => fy.year),
-        selectedYear,
-      ])
-    ).sort((a, b) => a - b);
-    return years;
-  }, [fiscalYears, selectedYear]);
-
-  const filteredEmployeesForPicker = useMemo(() => {
-    const q = empSearch.trim();
-    if (!q) return employees;
-    return employees.filter(
-      (e) =>
-        e.fullName.includes(q) ||
-        e.personnelCode.includes(q) ||
-        e.jobTitle.includes(q)
-    );
-  }, [employees, empSearch]);
-
-  const activeReferenceMonth = timeScope === 'month' ? scopeMonth : scopeFromMonth;
-
-  const getTimeScopeLabel = (): string => {
-    if (timeScope === 'month') {
-      return `${getMonthName(scopeMonth)} ${toPersianDigits(scopeYear)}`;
+  const handleLoadFromMenu8 = () => {
+    const targetLaw = annualLaws[selectedYear];
+    if (!targetLaw) {
+      showToast(
+        'error',
+        `اطلاعات قانونی سال ${toPersianDigits(
+          selectedYear
+        )} در منوی «بیمه، مالیات و قوانین» ثبت نشده است. لطفاً ابتدا مقادیر قانونی این سال را در منوی شماره ۸ ثبت یا بروزرسانی و ذخیره نمایید (هیچ عدد حدسی یا مربوط به سال دیگر درج نشد).`
+      );
+      return;
     }
-    if (timeScope === 'year') {
-      return `تمام ماه‌های سال مالی ${toPersianDigits(scopeYear)}`;
+
+    const synced = syncSalaryItemConfigsFromAnnualLaw(currentYearConfigs, targetLaw);
+    if (onSyncYearConfigsFromLaw) {
+      onSyncYearConfigsFromLaw(selectedYear, synced);
+    } else {
+      synced.forEach((item) => onUpdateConfig(item));
     }
-    const fromM = Math.min(scopeFromMonth, scopeToMonth);
-    const toM = Math.max(scopeFromMonth, scopeToMonth);
-    return `از ${getMonthName(fromM)} تا ${getMonthName(toM)} ${toPersianDigits(scopeYear)}`;
-  };
 
-  const showSuccess = (msg: string) => {
-    setStatusNotice(msg);
-    setTimeout(() => setStatusNotice(null), 5000);
-  };
-
-  const makeAuditLog = (params: {
-    targetScopeLabel: string;
-    affectedEmployeeCount: number;
-    timeScopeLabel: string;
-    summary: string;
-  }): SalarySettingsAuditLog => ({
-    id: `audit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    timestamp: new Date().toLocaleString('fa-IR'),
-    actor: 'مدیر سیستم',
-    targetScopeLabel: params.targetScopeLabel,
-    affectedEmployeeCount: params.affectedEmployeeCount,
-    timeScopeLabel: params.timeScopeLabel,
-    summary: params.summary,
-  });
-
-  const toggleEmployeeSelection = (empId: string) => {
-    setSelectedEmpIds((prev) =>
-      prev.includes(empId) ? prev.filter((id) => id !== empId) : [...prev, empId]
+    showToast(
+      'success',
+      `اطلاعات حقوق و مزایای سال ${toPersianDigits(
+        selectedYear
+      )} با موفقیت از مرجع مرکزی «بیمه، مالیات و قوانین» بارگذاری و همگام‌سازی شد.`
     );
   };
 
-  const filteredItems = useMemo(() => {
-    if (categoryFilter === 'all') return salaryItemConfigs;
-    return salaryItemConfigs.filter(
-      (item) => (item.category || 'earning') === categoryFilter
-    );
-  }, [salaryItemConfigs, categoryFilter]);
+  const handleToggleGlobalField = (
+    item: SalaryItemConfig,
+    field:
+      | 'applyPartTimeCoefficient'
+      | 'applyMonthlyWorkCoefficient'
+      | 'isInsurable'
+      | 'isTaxable'
+      | 'showInPayslip'
+  ) => {
+    const nextVal =
+      field === 'showInPayslip'
+        ? !(item.showInPayslip !== undefined ? item.showInPayslip : item.isActive)
+        : !item[field];
 
-  const openCreateItemModal = () => {
-    const nextIdx = salaryItemConfigs.length + 1;
-    setEditingItemId(null);
-    setItemForm({
-      id: `item-custom-${Date.now()}`,
-      code: `custom_item_${nextIdx}`,
+    const updated: SalaryItemConfig = {
+      ...item,
+      [field]: nextVal,
+      ...(field === 'showInPayslip' ? { isActive: nextVal, showInPayslip: nextVal } : {}),
+    };
+
+    onUpdateConfig(updated);
+    if (onSyncYearConfigsFromLaw) {
+      const nextList = currentYearConfigs.map((c) => (c.id === item.id ? updated : c));
+      onSyncYearConfigsFromLaw(selectedYear, nextList);
+    }
+  };
+
+  const handleSaveGlobalItemModal = () => {
+    if (!editingGlobalItem) return;
+    if (!editingGlobalItem.title.trim()) {
+      showToast('warning', 'لطفاً عنوان آیتم حقوقی را وارد کنید.');
+      return;
+    }
+    const showVal =
+      editingGlobalItem.showInPayslip !== undefined
+        ? editingGlobalItem.showInPayslip
+        : editingGlobalItem.isActive;
+    const normalized: SalaryItemConfig = {
+      ...editingGlobalItem,
+      isActive: showVal,
+      showInPayslip: showVal,
+    };
+
+    onUpdateConfig(normalized);
+    if (onSyncYearConfigsFromLaw) {
+      const nextList = currentYearConfigs.map((c) =>
+        c.id === normalized.id ? normalized : c
+      );
+      onSyncYearConfigsFromLaw(selectedYear, nextList);
+    }
+    setEditingGlobalItem(null);
+    showToast('success', `تغییرات آیتم «${normalized.title}» با موفقیت ذخیره شد.`);
+  };
+
+  const handleCreateCustomItem = () => {
+    const title = newItemDraft.title.trim();
+    if (!title) {
+      showToast('warning', 'لطفاً عنوان آیتم حقوقی جدید را وارد نمایید.');
+      return;
+    }
+    const cleanCode =
+      newItemDraft.code.trim().replace(/[^a-zA-Z0-9_]/g, '').toLowerCase() ||
+      `custom_item_${Date.now().toString().slice(-5)}`;
+    if (currentYearConfigs.some((c) => c.code === cleanCode)) {
+      showToast('warning', 'کد سیستمی این آیتم قبلاً ثبت شده است.');
+      return;
+    }
+
+    const created: SalaryItemConfig = {
+      ...newItemDraft,
+      id: `cfg-custom-${Date.now()}`,
+      code: cleanCode,
+      title,
+      isActive: newItemDraft.showInPayslip ?? true,
+      showInPayslip: newItemDraft.showInPayslip ?? true,
+      isEditable: true,
+      isStatutory: false,
+      syncedLawYear: selectedYear,
+    };
+
+    onAddConfig(created);
+    if (onSyncYearConfigsFromLaw) {
+      onSyncYearConfigsFromLaw(selectedYear, [...currentYearConfigs, created]);
+    }
+    setShowNewItemModal(false);
+    setNewItemDraft({
+      id: '',
+      code: '',
       title: '',
       category: 'earning',
       calcType: 'monthly',
-      defaultAmount: 2000000,
-      ratePercent: 10,
-      referenceItemCode: 'base_salary',
-      unit: 'تومان',
-      formulaExpression: 'base * 0.1',
+      defaultAmount: 0,
+      ratePercent: 0,
+      unit: 'تومان / ماه',
+      formulaExpression: '',
       isInsurable: true,
       isTaxable: true,
       applyPartTimeCoefficient: false,
       applyMonthlyWorkCoefficient: true,
-      applyWorkCoefficient: true,
       isActive: true,
+      showInPayslip: true,
       isEditable: true,
       isStatutory: false,
-      useCustomAmountOverride: false,
-      legalReference: 'آیتم سفارشی تعریف‌شده توسط کارفرما',
+      useCustomAmountOverride: true,
+      legalReference: 'توافق قرارداد کار و آیین‌نامه داخلی کارگاه',
       description: '',
-      isSeedData: false,
     });
-    setShowItemModal(true);
+    showToast('success', `آیتم حقوقی جدید «${created.title}» با موفقیت ایجاد شد.`);
   };
 
-  const openEditItemModal = (item: SalaryItemConfig) => {
-    setEditingItemId(item.id);
-    setItemForm({
-      ...item,
-      category: item.category || 'earning',
-      unit: item.unit || 'تومان',
-      ratePercent: item.ratePercent ?? 0,
-      referenceItemCode: item.referenceItemCode || 'base_salary',
-      formulaExpression: item.formulaExpression || '',
-      description: item.description || '',
-    });
-    setShowItemModal(true);
-  };
+  // ============================================================================
+  // تب ۲: «ساعت کار» — جدول ۱۰ ستونی پرسنل و مودال تنظیمات ساعت کار هر کارمند
+  // ============================================================================
+  const [tab2WorkshopFilter, setTab2WorkshopFilter] = useState<string>('ALL');
+  const [tab2SearchQuery, setTab2SearchQuery] = useState<string>('');
+  const [editingWorkHoursEmp, setEditingWorkHoursEmp] = useState<Employee | null>(null);
+  const [workHoursDraft, setWorkHoursDraft] = useState<EmployeeWorkHoursConfig | null>(null);
 
-  const handleSubmitItemForm = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!itemForm.title.trim() || !itemForm.code.trim()) return;
+  const referenceLawForTab2 = useMemo(() => {
+    return annualLaws[selectedYear] || annualLaws[activeYear] || annualLaws[1405] || annualLaws[1404];
+  }, [annualLaws, selectedYear, activeYear]);
 
-    const normalizedCode = itemForm.code
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9_]/g, '_');
-
-    const payload: SalaryItemConfig = {
-      ...itemForm,
-      code: editingItemId ? itemForm.code : normalizedCode || `custom_${Date.now()}`,
-      applyWorkCoefficient: itemForm.applyMonthlyWorkCoefficient,
-      isSeedData: false,
-    };
-
-    const actionText = editingItemId
-      ? `ویرایش آیتم حقوقی «${payload.title}» (${CALC_TYPE_LABELS[payload.calcType]})${
-          payload.isStatutory && payload.useCustomAmountOverride
-            ? ' [با اعمال مقدار دستی به جای بخشنامه قانونی]'
-            : ''
-        }`
-      : `افزودن آیتم حقوقی جدید «${payload.title}» (${
-          payload.category === 'deduction' ? 'کسورات' : 'مزایا'
-        } · ${CALC_TYPE_LABELS[payload.calcType]})`;
-
-    onSaveSalaryItemConfig(
-      payload,
-      makeAuditLog({
-        targetScopeLabel: 'تنظیمات عمومی سامانه (همه کارکنان)',
-        affectedEmployeeCount: employees.length,
-        timeScopeLabel: `از سال مالی ${toPersianDigits(scopeYear)} به بعد`,
-        summary: actionText,
-      })
-    );
-    setShowItemModal(false);
-    showSuccess(
-      editingItemId
-        ? `آیتم «${payload.title}» با موفقیت ویرایش و در موتور محاسباتی اعمال شد.`
-        : `آیتم جدید «${payload.title}» با موفقیت ایجاد شد و از این پس در محاسبه فیش حقوقی لحاظ می‌شود.`
-    );
-  };
-
-  const handleDeleteItem = (item: SalaryItemConfig) => {
-    if (BUILTIN_CODES.has(item.code)) return;
-    setPendingConfirm({
-      title: `حذف آیتم سفارشی «${item.title}»`,
-      summary: `آیتم سفارشی «${item.title}» از تنظیمات حقوق و مزایا حذف خواهد شد. فیش‌های قطعی‌شده قبلی بدون تغییر باقی می‌مانند.`,
-      targetScopeLabel: 'همه کارکنان',
-      affectedEmployeeCount: employees.length,
-      affectedEmployeeNames: employees.map((e) => e.fullName),
-      timeScopeLabel: 'فیش‌های آتی و غیرقطعی',
-      onConfirm: () => {
-        onDeleteCustomSalaryItem(
-          item.id,
-          makeAuditLog({
-            targetScopeLabel: 'همه کارکنان',
-            affectedEmployeeCount: employees.length,
-            timeScopeLabel: 'فیش‌های آتی',
-            summary: `حذف آیتم سفارشی «${item.title}» (${item.code})`,
-          })
-        );
-        showSuccess(`آیتم سفارشی «${item.title}» حذف شد.`);
-      },
-    });
-  };
-
-  // تولید کلید یکتا برای Override بر اساس کارمند، آیتم، سال و دامنه زمانی
-  const buildOverrideMatchPredicate = (
-    ov: EmployeeSalaryItemOverride,
-    empId: string,
-    itemCode: string
-  ) => {
-    if (ov.employeeId !== empId || ov.itemCode !== itemCode || ov.year !== scopeYear) {
-      return false;
-    }
-    if (ov.scopeType !== timeScope) return false;
-    if (timeScope === 'month') return ov.month === scopeMonth;
-    if (timeScope === 'year') return true;
-    const fromM = Math.min(scopeFromMonth, scopeToMonth);
-    const toM = Math.max(scopeFromMonth, scopeToMonth);
-    return ov.fromMonth === fromM && ov.toMonth === toM;
-  };
-
-  // اعمال تغییر روی یک ویژگی (به‌صورت عمومی برای همه یا اختصاصی برای کارکنان مشخص)
-  const applyPropertyChange = (
-    cfg: SalaryItemConfig,
-    prop:
-      | 'isActive'
-      | 'isInsurable'
-      | 'isTaxable'
-      | 'applyPartTimeCoefficient'
-      | 'applyMonthlyWorkCoefficient',
-    nextBoolValue: boolean,
-    explicitEmpIds?: string[]
-  ) => {
-    const propLabels: Record<typeof prop, string> = {
-      isActive: 'وضعیت فعال/غیرفعال',
-      isInsurable: 'مشمول بیمه',
-      isTaxable: 'مشمول مالیات',
-      applyPartTimeCoefficient: 'ضریب پاره‌وقت',
-      applyMonthlyWorkCoefficient: 'ضریب کارکرد ماهانه',
-    };
-
-    const targetIds =
-      explicitEmpIds || (audienceMode === 'specific' ? selectedEmpIds : []);
-
-    if (audienceMode === 'all' && !explicitEmpIds) {
-      // تغییر عمومی برای همه کارکنان ← با مودال تأیید
-      const timeLabel = getTimeScopeLabel();
-      setPendingConfirm({
-        title: `تأیید تغییر عمومی برای همه کارکنان`,
-        summary: `ویژگی «${propLabels[prop]}» برای آیتم «${cfg.title}» به حالت «${
-          nextBoolValue ? 'فعال' : 'غیرفعال'
-        }» تغییر می‌یابد.`,
-        targetScopeLabel: 'همه کارکنان',
-        affectedEmployeeCount: employees.length,
-        affectedEmployeeNames: employees.map((e) => e.fullName),
-        timeScopeLabel: timeLabel,
-        onConfirm: () => {
-          const nextConfigs = salaryItemConfigs.map((item) => {
-            if (item.id !== cfg.id) return item;
-            const updated = { ...item, [prop]: nextBoolValue };
-            if (prop === 'applyMonthlyWorkCoefficient') {
-              updated.applyWorkCoefficient = nextBoolValue;
-            }
-            return updated;
-          });
-          onUpdateGlobalSalaryItemConfigs(
-            nextConfigs,
-            makeAuditLog({
-              targetScopeLabel: 'همه کارکنان (تنظیم عمومی)',
-              affectedEmployeeCount: employees.length,
-              timeScopeLabel: timeLabel,
-              summary: `تغییر ${propLabels[prop]} آیتم «${cfg.title}» به «${
-                nextBoolValue ? 'فعال' : 'غیرفعال'
-              }» برای همه کارکنان`,
-            })
-          );
-          showSuccess(
-            `تنظیم «${propLabels[prop]}» برای آیتم «${cfg.title}» به‌صورت عمومی اعمال شد.`
-          );
-        },
-      });
-      return;
-    }
-
-    // تغییر اختصاصی برای ۱ یا چند کارمند مشخص در دامنه زمانی انتخاب‌شده
-    if (targetIds.length === 0) {
-      showSuccess('لطفاً حداقل یک کارمند را از لیست کارکنان مشخص انتخاب کنید.');
-      return;
-    }
-
-    const affectedEmployees = employees.filter((e) => targetIds.includes(e.id));
-    const timeLabel = getTimeScopeLabel();
-    const fromM = Math.min(scopeFromMonth, scopeToMonth);
-    const toM = Math.max(scopeFromMonth, scopeToMonth);
-
-    const executeOverride = () => {
-      let nextOverrides = [...salaryItemOverrides];
-      for (const empId of targetIds) {
-        const idx = nextOverrides.findIndex((ov) =>
-          buildOverrideMatchPredicate(ov, empId, cfg.code)
-        );
-        if (idx >= 0) {
-          nextOverrides[idx] = {
-            ...nextOverrides[idx],
-            [prop]: nextBoolValue,
-            updatedAt: new Date().toISOString(),
-            updatedBy: 'مدیر سیستم',
-          };
-        } else {
-          nextOverrides.push({
-            id: `ov-${empId}-${cfg.code}-${scopeYear}-${timeScope}-${
-              timeScope === 'month' ? scopeMonth : timeScope === 'range' ? `${fromM}_${toM}` : 'all'
-            }-${Date.now()}`,
-            employeeId: empId,
-            itemCode: cfg.code,
-            scopeType: timeScope,
-            year: scopeYear,
-            month: timeScope === 'month' ? scopeMonth : undefined,
-            fromMonth: timeScope === 'range' ? fromM : undefined,
-            toMonth: timeScope === 'range' ? toM : undefined,
-            [prop]: nextBoolValue,
-            updatedAt: new Date().toISOString(),
-            updatedBy: 'مدیر سیستم',
-          });
-        }
+  const filteredTab2Employees = useMemo(() => {
+    const q = tab2SearchQuery.trim();
+    return employees.filter((emp) => {
+      if (tab2WorkshopFilter !== 'ALL' && emp.workshopId !== tab2WorkshopFilter) {
+        return false;
       }
-
-      onApplyEmployeeOverrides(
-        nextOverrides,
-        makeAuditLog({
-          targetScopeLabel:
-            affectedEmployees.length === 1
-              ? `کارمند مشخص: ${affectedEmployees[0].fullName}`
-              : `${toPersianDigits(affectedEmployees.length)} کارمند مشخص`,
-          affectedEmployeeCount: affectedEmployees.length,
-          timeScopeLabel: timeLabel,
-          summary: `تنظیم اختصاصی «${propLabels[prop]}» آیتم «${cfg.title}» به «${
-            nextBoolValue ? 'فعال' : 'غیرفعال'
-          }» بدون تغییر در سایر کارکنان`,
-        })
+      if (!q) return true;
+      return (
+        emp.fullName.includes(q) ||
+        emp.personnelCode.includes(q) ||
+        (emp.nationalCode && emp.nationalCode.includes(q)) ||
+        (emp.jobTitle && emp.jobTitle.includes(q))
       );
-      showSuccess(
-        `تغییر اختصاصی برای ${toPersianDigits(affectedEmployees.length)} کارمند در بازه «${timeLabel}» ثبت شد (سایر کارکنان و ماه‌ها بدون تغییر ماندند).`
-      );
-    };
+    });
+  }, [employees, tab2WorkshopFilter, tab2SearchQuery]);
 
-    // اگر بیش از ۱ کارمند انتخاب شده یا تغییر گروهی است، مودال تأیید نمایش داده شود
-    if (affectedEmployees.length > 1) {
-      setPendingConfirm({
-        title: 'تأیید اعمال تغییر اختصاصی گروهی',
-        summary: `ویژگی «${propLabels[prop]}» برای آیتم «${cfg.title}» به «${
-          nextBoolValue ? 'فعال' : 'غیرفعال'
-        }» تغییر خواهد یافت و سایر کارکنان بدون تغییر می‌مانند.`,
-        targetScopeLabel: `${toPersianDigits(affectedEmployees.length)} کارمند انتخاب‌شده`,
-        affectedEmployeeCount: affectedEmployees.length,
-        affectedEmployeeNames: affectedEmployees.map((e) => e.fullName),
-        timeScopeLabel: timeLabel,
-        onConfirm: executeOverride,
+  const openWorkHoursModal = (emp: Employee) => {
+    const contract = contracts.find((c) => c.id === emp.currentContractId);
+    const computed = computeEmployeeWorkHourRates({
+      employee: emp,
+      contract,
+      law: referenceLawForTab2,
+    });
+    const existing = emp.workHoursConfig;
+
+    setEditingWorkHoursEmp(emp);
+    setWorkHoursDraft({
+      mode: existing?.mode || 'labor_law',
+      referenceYear: referenceLawForTab2.year,
+      normalHourlyRate: existing?.normalHourlyRate ?? computed.normalHourlyRate,
+      overtimeMultiplier: existing?.overtimeMultiplier ?? computed.overtimeMultiplier,
+      overtimeHourlyRate: existing?.overtimeHourlyRate ?? computed.overtimeHourlyRate,
+      undertimeHourlyRate: existing?.undertimeHourlyRate ?? computed.undertimeHourlyRate,
+      missionCalculationBasis:
+        existing?.missionCalculationBasis ?? computed.missionCalculationBasis,
+      missionRate: existing?.missionRate ?? computed.missionRate,
+      fridayWorkMultiplier: existing?.fridayWorkMultiplier ?? computed.fridayWorkMultiplier,
+      fridayWorkHourlyRate: existing?.fridayWorkHourlyRate ?? computed.fridayWorkHourlyRate,
+      officialHolidayMultiplier:
+        existing?.officialHolidayMultiplier ?? computed.officialHolidayMultiplier,
+      officialHolidayHourlyRate:
+        existing?.officialHolidayHourlyRate ?? computed.officialHolidayHourlyRate,
+      annualLeaveHours: existing?.annualLeaveHours ?? computed.annualLeaveHours,
+      dailyWorkHours: existing?.dailyWorkHours ?? computed.dailyWorkHours,
+      weeklyWorkHours: existing?.weeklyWorkHours ?? computed.weeklyWorkHours,
+      workingDaysPerWeek: existing?.workingDaysPerWeek ?? computed.workingDaysPerWeek,
+      workingDaysList: existing?.workingDaysList ?? computed.workingDaysList,
+      contractualRestDays: existing?.contractualRestDays ?? computed.contractualRestDays,
+      weeklyRestDay: existing?.weeklyRestDay ?? computed.weeklyRestDay,
+      note: existing?.note || '',
+    });
+  };
+
+  const handleSwitchWorkHoursMode = (mode: WorkHoursCalculationMode) => {
+    if (!editingWorkHoursEmp || !workHoursDraft) return;
+    const contract = contracts.find((c) => c.id === editingWorkHoursEmp.currentContractId);
+    if (mode === 'labor_law') {
+      // محاسبه مجدد خودکار طبق قانون کار و قرارداد فعال
+      const lawDerived = computeEmployeeWorkHourRates({
+        employee: { ...editingWorkHoursEmp, workHoursConfig: { mode: 'labor_law' } },
+        contract,
+        law: referenceLawForTab2,
+      });
+      setWorkHoursDraft({
+        ...workHoursDraft,
+        mode: 'labor_law',
+        normalHourlyRate: lawDerived.normalHourlyRate,
+        overtimeMultiplier: lawDerived.overtimeMultiplier,
+        overtimeHourlyRate: lawDerived.overtimeHourlyRate,
+        undertimeHourlyRate: lawDerived.undertimeHourlyRate,
+        missionCalculationBasis: lawDerived.missionCalculationBasis,
+        missionRate: lawDerived.missionRate,
+        fridayWorkMultiplier: lawDerived.fridayWorkMultiplier,
+        fridayWorkHourlyRate: lawDerived.fridayWorkHourlyRate,
+        officialHolidayMultiplier: lawDerived.officialHolidayMultiplier,
+        officialHolidayHourlyRate: lawDerived.officialHolidayHourlyRate,
+        annualLeaveHours: lawDerived.annualLeaveHours,
+        dailyWorkHours: lawDerived.dailyWorkHours,
+        weeklyWorkHours: lawDerived.weeklyWorkHours,
+        workingDaysPerWeek: lawDerived.workingDaysPerWeek,
+        workingDaysList: lawDerived.workingDaysList,
+        contractualRestDays: lawDerived.contractualRestDays,
+        weeklyRestDay: lawDerived.weeklyRestDay,
       });
     } else {
-      executeOverride();
+      setWorkHoursDraft({
+        ...workHoursDraft,
+        mode: 'manual',
+      });
     }
   };
 
-  // ذخیره مبلغ یا نرخ اختصاصی برای کارکنان انتخاب‌شده
-  const handleSaveSpecificAmountOverride = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!overrideEditItem || selectedEmpIds.length === 0) return;
+  const handleSaveEmployeeWorkHoursModal = () => {
+    if (!editingWorkHoursEmp || !workHoursDraft) return;
+    const nowDate = new Intl.DateTimeFormat('fa-IR-u-nu-latn', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
 
-    const parsedAmount =
-      overrideAmountInput.trim() === '' ? null : Number(overrideAmountInput);
-    const parsedRate =
-      overrideRateInput.trim() === '' ? null : Number(overrideRateInput);
-
-    const affectedEmployees = employees.filter((emp) =>
-      selectedEmpIds.includes(emp.id)
-    );
-    const timeLabel = getTimeScopeLabel();
-    const fromM = Math.min(scopeFromMonth, scopeToMonth);
-    const toM = Math.max(scopeFromMonth, scopeToMonth);
-
-    const commit = () => {
-      let nextOverrides = [...salaryItemOverrides];
-      for (const empId of selectedEmpIds) {
-        const idx = nextOverrides.findIndex((ov) =>
-          buildOverrideMatchPredicate(ov, empId, overrideEditItem.code)
-        );
-        if (idx >= 0) {
-          nextOverrides[idx] = {
-            ...nextOverrides[idx],
-            customAmount: parsedAmount,
-            ratePercent: parsedRate,
-            updatedAt: new Date().toISOString(),
-            updatedBy: 'مدیر سیستم',
-          };
-        } else {
-          nextOverrides.push({
-            id: `ov-${empId}-${overrideEditItem.code}-${scopeYear}-${timeScope}-${Date.now()}`,
-            employeeId: empId,
-            itemCode: overrideEditItem.code,
-            scopeType: timeScope,
-            year: scopeYear,
-            month: timeScope === 'month' ? scopeMonth : undefined,
-            fromMonth: timeScope === 'range' ? fromM : undefined,
-            toMonth: timeScope === 'range' ? toM : undefined,
-            customAmount: parsedAmount,
-            ratePercent: parsedRate,
-            updatedAt: new Date().toISOString(),
-            updatedBy: 'مدیر سیستم',
-          });
-        }
-      }
-
-      onApplyEmployeeOverrides(
-        nextOverrides,
-        makeAuditLog({
-          targetScopeLabel:
-            affectedEmployees.length === 1
-              ? `کارمند مشخص: ${affectedEmployees[0].fullName}`
-              : `${toPersianDigits(affectedEmployees.length)} کارمند مشخص`,
-          affectedEmployeeCount: affectedEmployees.length,
-          timeScopeLabel: timeLabel,
-          summary: `تنظیم مبلغ/نرخ اختصاصی برای آیتم «${overrideEditItem.title}» (${
-            parsedAmount !== null ? `${formatToman(parsedAmount)} تومان` : ''
-          }${parsedRate !== null ? ` نرخ ${toPersianDigits(parsedRate)}٪` : ''})`,
-        })
-      );
-      setOverrideEditItem(null);
-      showSuccess(
-        `مبلغ/نرخ اختصاصی آیتم «${overrideEditItem.title}» برای ${toPersianDigits(
-          affectedEmployees.length
-        )} کارمند در بازه «${timeLabel}» ذخیره شد.`
-      );
+    const payload: EmployeeWorkHoursConfig = {
+      ...workHoursDraft,
+      referenceYear: referenceLawForTab2.year,
+      updatedAt: nowDate,
+      updatedBy: 'مدیر سیستم',
     };
 
-    if (affectedEmployees.length > 1) {
-      setPendingConfirm({
-        title: 'تأیید ثبت مبلغ/نرخ اختصاصی گروهی',
-        summary: `مبلغ/نرخ اختصاصی آیتم «${overrideEditItem.title}» برای کارکنان انتخاب‌شده اعمال خواهد شد.`,
-        targetScopeLabel: `${toPersianDigits(affectedEmployees.length)} کارمند مشخص`,
-        affectedEmployeeCount: affectedEmployees.length,
-        affectedEmployeeNames: affectedEmployees.map((emp) => emp.fullName),
-        timeScopeLabel: timeLabel,
-        onConfirm: commit,
-      });
-    } else {
-      commit();
+    if (onSaveEmployeeWorkHours) {
+      onSaveEmployeeWorkHours(editingWorkHoursEmp.id, payload);
     }
+    setEditingWorkHoursEmp(null);
+    setWorkHoursDraft(null);
+    showToast(
+      'success',
+      `تنظیمات ساعت کار و نرخ‌های ساعتی «${editingWorkHoursEmp.fullName}» (${
+        payload.mode === 'labor_law' ? 'طبق قانون کار' : 'تنظیم دستی'
+      }) با موفقیت ذخیره شد.`
+    );
   };
 
-  // حذف Override اختصاصی (بازگشت به تنظیمات عمومی)
-  const handleClearSpecificOverride = (cfg: SalaryItemConfig) => {
-    if (selectedEmpIds.length === 0) return;
-    const nextOverrides = salaryItemOverrides.filter(
+  // ============================================================================
+  // تب ۳: «حقوق و مزایای اشخاص» — ارث‌بری هوشمند از تب اول + ویرایش اختصاصی هر شخص
+  // ============================================================================
+  const [tab3WorkshopFilter, setTab3WorkshopFilter] = useState<string>('ALL');
+  const [tab3EmployeeSearch, setTab3EmployeeSearch] = useState<string>('');
+  const [selectedPersonId, setSelectedPersonId] = useState<string>(
+    employees[0]?.id || ''
+  );
+  const [editingPersonItem, setEditingPersonItem] = useState<{
+    baseConfig: SalaryItemConfig;
+    effectiveAmount: number;
+    effectiveRatePercent: number;
+    effectivePartTime: boolean;
+    effectiveMonthlyWork: boolean;
+    effectiveInsurable: boolean;
+    effectiveTaxable: boolean;
+    effectiveShowInPayslip: boolean;
+    note: string;
+  } | null>(null);
+
+  const filteredTab3Employees = useMemo(() => {
+    const q = tab3EmployeeSearch.trim();
+    return employees.filter((emp) => {
+      if (tab3WorkshopFilter !== 'ALL' && emp.workshopId !== tab3WorkshopFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        emp.fullName.includes(q) ||
+        emp.personnelCode.includes(q) ||
+        (emp.nationalCode && emp.nationalCode.includes(q))
+      );
+    });
+  }, [employees, tab3WorkshopFilter, tab3EmployeeSearch]);
+
+  useEffect(() => {
+    if (
+      filteredTab3Employees.length > 0 &&
+      !filteredTab3Employees.some((e) => e.id === selectedPersonId)
+    ) {
+      setSelectedPersonId(filteredTab3Employees[0].id);
+    }
+  }, [filteredTab3Employees, selectedPersonId]);
+
+  const selectedPerson = useMemo(
+    () => employees.find((e) => e.id === selectedPersonId) || null,
+    [employees, selectedPersonId]
+  );
+
+  const selectedPersonWorkshop = useMemo(
+    () => workshops.find((w) => w.id === selectedPerson?.workshopId),
+    [workshops, selectedPerson]
+  );
+
+  const selectedPersonContract = useMemo(
+    () => contracts.find((c) => c.id === selectedPerson?.currentContractId),
+    [contracts, selectedPerson]
+  );
+
+  // یافتن override اختصاصی یک کارمند برای یک آیتم مشخص
+  const getPersonOverrideForItem = (empId: string, itemCode: string) => {
+    const matchingForYear = overrides.find(
       (ov) =>
-        !selectedEmpIds.some((empId) =>
-          buildOverrideMatchPredicate(ov, empId, cfg.code)
-        )
+        ov.employeeId === empId &&
+        ov.itemCode === itemCode &&
+        (ov.year === selectedYear || ov.scopeType === 'permanent')
     );
-    const timeLabel = getTimeScopeLabel();
-    onApplyEmployeeOverrides(
-      nextOverrides,
-      makeAuditLog({
-        targetScopeLabel: `${toPersianDigits(selectedEmpIds.length)} کارمند مشخص`,
-        affectedEmployeeCount: selectedEmpIds.length,
-        timeScopeLabel: timeLabel,
-        summary: `حذف استثنای اختصاصی آیتم «${cfg.title}» و بازگشت به تنظیم عمومی`,
-      })
-    );
-    showSuccess(`تنظیم اختصاصی آیتم «${cfg.title}» به حالت عمومی بازگشت.`);
+    if (matchingForYear) return matchingForYear;
+    return overrides.find((ov) => ov.employeeId === empId && ov.itemCode === itemCode);
   };
 
-  const handleResetRecommendedPolicy = () => {
-    setPendingConfirm({
-      title: 'بازنشانی سیاست نهایی کارفرما درباره ضرایب',
-      summary:
-        'سیاست ضرایب تمام آیتم‌ها مطابق سیاست نهایی کارفرما بازنشانی می‌شود: ضریب پاره‌وقت و ضریب کارکرد ماهانه فقط روی حقوق پایه اعمال می‌شوند و بن کارگری، حق مسکن، حق تأهل و فوق‌العاده نوبت‌کاری تحت تأثیر این دو ضریب قرار نمی‌گیرند.',
-      targetScopeLabel: 'همه کارکنان (تنظیمات عمومی)',
-      affectedEmployeeCount: employees.length,
-      affectedEmployeeNames: employees.map((e) => e.fullName),
-      timeScopeLabel: 'فیش‌های غیرقطعی و آتی',
-      onConfirm: () => {
-        const resetConfigs = salaryItemConfigs.map((item) => {
-          if (item.code === 'base_salary') {
-            return {
-              ...item,
-              applyPartTimeCoefficient: true,
-              applyMonthlyWorkCoefficient: true,
-              applyWorkCoefficient: true,
-            };
-          }
-          return {
-            ...item,
-            applyPartTimeCoefficient: false,
-            applyMonthlyWorkCoefficient: false,
-            applyWorkCoefficient: false,
-          };
-        });
-        onUpdateGlobalSalaryItemConfigs(
-          resetConfigs,
-          makeAuditLog({
-            targetScopeLabel: 'همه کارکنان',
-            affectedEmployeeCount: employees.length,
-            timeScopeLabel: 'فیش‌های غیرقطعی و آتی',
-            summary:
-              'بازنشانی سیاست نهایی ضرایب (اعمال ضریب پاره‌وقت و کارکرد ماهانه صرفاً روی حقوق پایه)',
-          })
-        );
-        showSuccess('سیاست نهایی ضرایب با موفقیت بازنشانی شد.');
-      },
-    });
-  };
+  const upsertPersonOverride = (
+    emp: Employee,
+    baseCfg: SalaryItemConfig,
+    patch: Partial<EmployeeSalaryItemOverride>
+  ) => {
+    const existing = getPersonOverrideForItem(emp.id, baseCfg.code);
+    const nowDate = new Intl.DateTimeFormat('fa-IR-u-nu-latn', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
 
-  // محاسبه مقدار مؤثر نمایشی یک آیتم در حالت فعلی (عمومی یا اولین کارمند انتخاب‌شده)
-  const getEffectiveItemState = (cfg: SalaryItemConfig) => {
-    if (audienceMode === 'all' || selectedEmpIds.length === 0) {
-      return {
-        isActive: cfg.isActive,
-        isInsurable: cfg.isInsurable,
-        isTaxable: cfg.isTaxable,
-        applyPartTimeCoefficient: cfg.applyPartTimeCoefficient,
-        applyMonthlyWorkCoefficient: cfg.applyMonthlyWorkCoefficient,
-        customAmount: cfg.useCustomAmountOverride ? cfg.defaultAmount : null,
-        ratePercent: cfg.ratePercent ?? null,
-        hasOverride: false,
-      };
-    }
+    const showVal =
+      patch.showInPayslip !== undefined
+        ? patch.showInPayslip
+        : patch.isActive !== undefined
+        ? patch.isActive
+        : existing?.showInPayslip !== undefined
+        ? existing.showInPayslip
+        : existing?.isActive !== undefined
+        ? existing.isActive
+        : baseCfg.showInPayslip !== undefined
+        ? baseCfg.showInPayslip
+        : baseCfg.isActive;
 
-    const firstEmpId = selectedEmpIds[0];
-    const ov = resolveEffectiveEmployeeItemOverride(
-      salaryItemOverrides,
-      firstEmpId,
-      cfg.code,
-      scopeYear,
-      activeReferenceMonth
-    );
-
-    return {
-      isActive: ov?.isActive !== undefined ? ov.isActive : cfg.isActive,
-      isInsurable: ov?.isInsurable !== undefined ? ov.isInsurable : cfg.isInsurable,
-      isTaxable: ov?.isTaxable !== undefined ? ov.isTaxable : cfg.isTaxable,
-      applyPartTimeCoefficient:
-        ov?.applyPartTimeCoefficient !== undefined
-          ? ov.applyPartTimeCoefficient
-          : cfg.applyPartTimeCoefficient,
-      applyMonthlyWorkCoefficient:
-        ov?.applyMonthlyWorkCoefficient !== undefined
-          ? ov.applyMonthlyWorkCoefficient
-          : cfg.applyMonthlyWorkCoefficient,
+    const record: EmployeeSalaryItemOverride = {
+      id: existing?.id || `ov-${emp.id}-${baseCfg.code}-${selectedYear}`,
+      employeeId: emp.id,
+      itemCode: baseCfg.code,
+      scopeType: 'year',
+      year: selectedYear,
+      isActive: showVal,
+      showInPayslip: showVal,
       customAmount:
-        ov?.customAmount !== undefined
-          ? ov.customAmount
-          : cfg.useCustomAmountOverride
-          ? cfg.defaultAmount
-          : null,
+        patch.customAmount !== undefined
+          ? patch.customAmount
+          : existing?.customAmount !== undefined
+          ? existing.customAmount
+          : baseCfg.defaultAmount,
       ratePercent:
-        ov?.ratePercent !== undefined ? ov.ratePercent : cfg.ratePercent ?? null,
-      hasOverride: Boolean(ov),
+        patch.ratePercent !== undefined
+          ? patch.ratePercent
+          : existing?.ratePercent !== undefined
+          ? existing.ratePercent
+          : baseCfg.ratePercent ?? null,
+      isInsurable:
+        patch.isInsurable !== undefined
+          ? patch.isInsurable
+          : existing?.isInsurable !== undefined
+          ? existing.isInsurable
+          : baseCfg.isInsurable,
+      applyPartTimeCoefficient:
+        patch.applyPartTimeCoefficient !== undefined
+          ? patch.applyPartTimeCoefficient
+          : existing?.applyPartTimeCoefficient !== undefined
+          ? existing.applyPartTimeCoefficient
+          : baseCfg.applyPartTimeCoefficient,
+      applyMonthlyWorkCoefficient:
+        patch.applyMonthlyWorkCoefficient !== undefined
+          ? patch.applyMonthlyWorkCoefficient
+          : existing?.applyMonthlyWorkCoefficient !== undefined
+          ? existing.applyMonthlyWorkCoefficient
+          : baseCfg.applyMonthlyWorkCoefficient,
+      isTaxable:
+        patch.isTaxable !== undefined
+          ? patch.isTaxable
+          : existing?.isTaxable !== undefined
+          ? existing.isTaxable
+          : baseCfg.isTaxable,
+      note: patch.note !== undefined ? patch.note : existing?.note || '',
+      updatedAt: nowDate,
+      updatedBy: 'مدیر سیستم',
     };
+
+    const logEntry: SalarySettingsAuditLog = {
+      id: `log-${Date.now()}`,
+      timestamp: nowDate,
+      actor: 'مدیر سیستم',
+      targetScopeLabel: `تنظیم اختصاصی ${emp.fullName} (${emp.personnelCode})`,
+      affectedEmployeeCount: 1,
+      timeScopeLabel: `سال مالی ${toPersianDigits(selectedYear)}`,
+      summary: `تخصیص تنظیم اختصاصی آیتم «${baseCfg.title}» برای ${emp.fullName}`,
+    };
+
+    onSaveBulkOverrides([record], null, logEntry);
   };
 
-  const matrixEmployees = useMemo(() => {
-    if (audienceMode === 'specific' && selectedEmpIds.length > 0) {
-      return employees.filter((e) => selectedEmpIds.includes(e.id));
-    }
-    return employees.slice(0, 8);
-  }, [audienceMode, selectedEmpIds, employees]);
+  const handleRevertPersonOverride = (emp: Employee, baseCfg: SalaryItemConfig) => {
+    const existing = getPersonOverrideForItem(emp.id, baseCfg.code);
+    if (!existing) return;
+    onDeleteOverride(existing.id);
+    showToast(
+      'success',
+      `تنظیم اختصاصی آیتم «${baseCfg.title}» برای «${emp.fullName}» حذف شد و به تنظیم عمومی تب اول بازگشت.`
+    );
+  };
 
-  const legalAmountForModal = getStatutoryLegalAmount(itemForm.code, currentLaw);
+  // شمارنده آیتم‌های اختصاصی کارمند انتخاب‌شده در تب ۳
+  const selectedPersonCustomCount = useMemo(() => {
+    if (!selectedPerson) return 0;
+    return currentYearConfigs.filter((c) =>
+      Boolean(getPersonOverrideForItem(selectedPerson.id, c.code))
+    ).length;
+  }, [selectedPerson, currentYearConfigs, overrides, selectedYear]);
 
   return (
     <div className="space-y-4">
-      {/* کارت عنوان متمایز و کم‌ارتفاع تنظیمات حقوق (هماهنگ با کارت عنوان صفحه اصلی) */}
-      <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
-            <Sliders className="w-4 h-4" />
+      {/* اعلان وضعیت */}
+      {toastMessage && (
+        <div
+          className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl border text-xs font-bold shadow-sm ${
+            toastMessage.type === 'error'
+              ? 'bg-rose-50 dark:bg-rose-950/60 border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+              : toastMessage.type === 'warning'
+              ? 'bg-amber-50 dark:bg-amber-950/60 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+              : 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {toastMessage.type === 'error' || toastMessage.type === 'warning' ? (
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+            )}
+            <span>{toastMessage.text}</span>
           </div>
-          <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
-            تنظیمات حقوق و مزایا (آیتم‌های سفارشی، فردی و دوره‌ای)
-          </h2>
-        </div>
-
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto">
           <button
             type="button"
-            onClick={openCreateItemModal}
-            className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white border border-emerald-400/30 text-[11px] sm:text-xs font-bold shadow-sm transition-colors cursor-pointer whitespace-nowrap"
+            onClick={() => setToastMessage(null)}
+            className="opacity-75 hover:opacity-100"
           >
-            <Plus className="w-4 h-4 shrink-0" />
-            <span className="truncate">افزودن آیتم حقوقی</span>
+            <X className="w-4 h-4" />
           </button>
-
-          <button
-            type="button"
-            onClick={() => setShowMatrixView((v) => !v)}
-            className={`inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl border text-[11px] sm:text-xs font-bold cursor-pointer transition-colors whitespace-nowrap ${
-              showMatrixView
-                ? 'bg-white text-[#12335D] border-white shadow-xs'
-                : 'border-white/25 bg-white/15 text-white hover:bg-white/25'
-            }`}
-          >
-            <Users className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">جدول تطبیق فردی</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowAuditLog((v) => !v)}
-            className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl border border-white/25 bg-white/15 hover:bg-white/25 text-white text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap"
-          >
-            <History className="w-3.5 h-3.5 text-sky-200 shrink-0" />
-            <span className="truncate">تاریخچه ({toPersianDigits(auditLogs.length)})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleResetRecommendedPolicy}
-            className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white border border-rose-400/40 shadow-xs text-[11px] sm:text-xs font-bold cursor-pointer transition-colors whitespace-nowrap"
-          >
-            <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">بازنشانی ضرایب</span>
-          </button>
-        </div>
-      </div>
-
-      {statusNotice && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs font-bold flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>{statusNotice}</span>
         </div>
       )}
 
-      {/* نوار فشرده انتخاب دامنه مخاطب (همه / کارکنان مشخص) + دامنه زمانی (ماه / کل سال / بازه) */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3.5">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          {/* ستون ۱: دامنه مخاطب (فشرده و یک‌ردیفه) */}
-          <div className="lg:col-span-5 space-y-2.5">
-            <div className="text-xs font-extrabold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-              <Users className="w-4 h-4 text-blue-600 shrink-0" />
-              <span>۱. دامنه اعمال روی کارکنان:</span>
+      {/* هدر منوی شماره ۷ («تنظیم حقوق و ساعت کار») و ساختار ۳ تب متمایز */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-11 h-11 rounded-xl bg-indigo-950 text-amber-400 flex items-center justify-center shrink-0 shadow-sm">
+              <Sliders className="w-5 h-5" />
             </div>
+            <div>
+              <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
+                تنظیم حقوق و ساعت کار
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                مدیریت یکپارچه آیتم‌های حقوق و مزایای عمومی، نرخ‌های ساعت کار پرسنل و تنظیمات اختصاصی اشخاص با ارث‌بری هوشمند
+              </p>
+            </div>
+          </div>
 
-            <div className="grid grid-cols-2 gap-2">
+          {/* ۳ تب اصلی با طراحی مدرن و تفکیک رنگی واضح */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-slate-100 dark:bg-slate-800/90 p-1.5 rounded-2xl border border-slate-200/80 dark:border-slate-700">
+            <button
+              type="button"
+              onClick={() => setActiveTab('tab1_global_items')}
+              className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                activeTab === 'tab1_global_items'
+                  ? 'bg-indigo-950 text-amber-300 shadow-md ring-2 ring-indigo-900/20'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700/60'
+              }`}
+            >
+              <Layers className="w-4 h-4 shrink-0" />
+              <span>۱. حقوق و مزایا</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('tab2_work_hours')}
+              className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                activeTab === 'tab2_work_hours'
+                  ? 'bg-emerald-700 text-white shadow-md ring-2 ring-emerald-600/25'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700/60'
+              }`}
+            >
+              <Clock className="w-4 h-4 shrink-0" />
+              <span>۲. ساعت کار</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('tab3_person_items')}
+              className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                activeTab === 'tab3_person_items'
+                  ? 'bg-amber-600 text-white shadow-md ring-2 ring-amber-500/25'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700/60'
+              }`}
+            >
+              <UserCheck className="w-4 h-4 shrink-0" />
+              <span>۳. حقوق و مزایای اشخاص</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* ========================================================================
+          تب اول: «حقوق و مزایا» (تنظیمات عمومی و مرکزی آیتم‌های حقوق و مزایا)
+         ======================================================================== */}
+      {activeTab === 'tab1_global_items' && (
+        <div className="space-y-4">
+          {/* نوار بالای تب اول: فقط فیلتر انتخاب سال + دکمه «برگزاری» + دکمه ایجاد آیتم حقوقی جدید */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex items-center gap-2 bg-slate-100 dark:bg-slate-800 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700">
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                  سال مالی:
+                </span>
+                <select
+                  value={selectedYear}
+                  onChange={(e) => setSelectedYear(Number(e.target.value))}
+                  className="bg-transparent text-xs font-black text-indigo-950 dark:text-amber-300 focus:outline-none cursor-pointer"
+                >
+                  {selectableYears.map((yr) => (
+                    <option key={yr} value={yr} className="bg-white text-slate-900">
+                      سال {toPersianDigits(yr)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <button
                 type="button"
-                onClick={() => setAudienceMode('all')}
-                className={`h-9 px-2.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold border transition-colors cursor-pointer truncate ${
-                  audienceMode === 'all'
-                    ? 'bg-[#163B6D] text-white border-[#163B6D] shadow-xs'
-                    : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
-                }`}
+                onClick={handleLoadFromMenu8}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition-colors cursor-pointer"
               >
-                همه کارکنان ({toPersianDigits(employees.length)})
+                <Download className="w-3.5 h-3.5" />
+                <span>برگزاری</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setAudienceMode('specific')}
-                disabled={employees.length === 0}
-                className={`h-9 px-2.5 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold border transition-colors cursor-pointer disabled:opacity-50 truncate ${
-                  audienceMode === 'specific'
-                    ? 'bg-[#163B6D] text-white border-[#163B6D] shadow-xs'
-                    : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
-                }`}
-              >
-                انتخاب کارکنان مشخص ({toPersianDigits(selectedEmpIds.length)})
-              </button>
+
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                {currentYearLaw
+                  ? `متصل به بخشنامه سال ${toPersianDigits(selectedYear)} در منوی «بیمه، مالیات و قوانین»`
+                  : `اطلاعات قانونی سال ${toPersianDigits(selectedYear)} هنوز در منوی شماره ۸ ثبت نشده است`}
+              </span>
             </div>
 
-            {audienceMode === 'specific' && (
-              <div className="p-3 rounded-xl bg-blue-50/50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900 space-y-2">
-                {employees.length === 0 ? (
-                  <p className="text-xs text-slate-500">
-                    هنوز کارمندی ثبت نشده است. ابتدا در بخش «پرسنل و کارگاه» کارمند تعریف کنید.
-                  </p>
-                ) : (
-                  <>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="relative flex-1 min-w-[150px]">
-                        <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-                        <input
-                          type="text"
-                          value={empSearch}
-                          onChange={(e) => setEmpSearch(e.target.value)}
-                          placeholder="جستجوی نام یا کد پرسنلی..."
-                          className="w-full pr-8 pl-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                        />
+            <button
+              type="button"
+              onClick={() => setShowNewItemModal(true)}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-indigo-950 hover:bg-indigo-900 text-amber-300 shadow-sm transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>تعریف آیتم حقوقی جدید</span>
+            </button>
+          </div>
+
+          {/* نمای کارتی موبایل تب اول (ریسپانسیو بدون نیاز به اسکرول افقی) */}
+          <div className="md:hidden space-y-3">
+            {currentYearConfigs.map((item) => {
+              const isEarning = (item.category || 'earning') === 'earning';
+              const isStatutory = Boolean(item.isStatutory || BUILTIN_CODES.has(item.code));
+              const showInSlip =
+                item.showInPayslip !== undefined ? item.showInPayslip : item.isActive;
+              return (
+                <div
+                  key={item.id}
+                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-xs space-y-3 text-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-black text-slate-900 dark:text-white text-sm">
+                          {item.title}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                            isEarning
+                              ? 'bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300'
+                              : 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300'
+                          }`}
+                        >
+                          {isEarning ? 'مزایا / پرداختی' : 'کسورات'}
+                        </span>
                       </div>
-                      <div className="flex items-center gap-2 text-[11px] font-bold shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedEmpIds(employees.map((e) => e.id))}
-                          className="text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
-                        >
-                          انتخاب همه
-                        </button>
-                        <span className="text-slate-300">|</span>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedEmpIds([])}
-                          className="text-rose-600 hover:underline cursor-pointer"
-                        >
-                          پاک کردن
-                        </button>
+                      <div className="text-[11px] text-slate-500 mt-1">
+                        {item.legalReference || 'ماده ۳۵ و ۴۱ قانون کار'}
                       </div>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setEditingGlobalItem({ ...item })}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-50 text-indigo-900 border border-indigo-200 shrink-0"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>ویرایش</span>
+                    </button>
+                  </div>
 
-                    <div className="max-h-36 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                      {filteredEmployeesForPicker.map((emp) => {
-                        const checked = selectedEmpIds.includes(emp.id);
-                        return (
-                          <button
-                            key={emp.id}
-                            type="button"
-                            onClick={() => toggleEmployeeSelection(emp.id)}
-                            className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-right text-xs transition-colors cursor-pointer ${
-                              checked
-                                ? 'bg-blue-100/80 dark:bg-blue-900/50 border-blue-400 text-slate-900 dark:text-white font-bold'
-                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300'
+                  <div
+                    className={`px-3 py-2 rounded-xl border ${
+                      isStatutory && !item.useCustomAmountOverride
+                        ? 'bg-emerald-50/90 dark:bg-emerald-950/40 border-emerald-200 text-emerald-900 dark:text-emerald-200'
+                        : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 text-slate-800 dark:text-slate-100'
+                    }`}
+                  >
+                    <div className="font-black">
+                      {item.calcType === 'percentage' || item.calcType === 'percent_of_item'
+                        ? `${toPersianDigits(item.ratePercent ?? 0)}٪ (${item.unit || 'درصد'})`
+                        : item.defaultAmount > 0
+                        ? `${formatToman(item.defaultAmount)} ${item.unit || 'تومان'}`
+                        : `بر اساس کارکرد (${item.unit || 'تومان'})`}
+                    </div>
+                    <div className="text-[10px] opacity-80">
+                      {isStatutory && !item.useCustomAmountOverride
+                        ? `مبلغ قانونی سال ${toPersianDigits(selectedYear)}`
+                        : 'مبلغ سفارشی کارفرما'}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
+                    <label className="flex items-center gap-2 py-1 font-bold text-[11px]">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(item.applyPartTimeCoefficient)}
+                        onChange={() => handleToggleGlobalField(item, 'applyPartTimeCoefficient')}
+                        className="w-4 h-4 rounded accent-indigo-900"
+                      />
+                      <span>ضریب پاره‌وقت</span>
+                    </label>
+                    <label className="flex items-center gap-2 py-1 font-bold text-[11px]">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(item.applyMonthlyWorkCoefficient)}
+                        onChange={() => handleToggleGlobalField(item, 'applyMonthlyWorkCoefficient')}
+                        className="w-4 h-4 rounded accent-indigo-900"
+                      />
+                      <span>ضریب کارکرد</span>
+                    </label>
+                    <label className="flex items-center gap-2 py-1 font-bold text-[11px]">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(item.isInsurable)}
+                        onChange={() => handleToggleGlobalField(item, 'isInsurable')}
+                        className="w-4 h-4 rounded accent-emerald-600"
+                      />
+                      <span>مشمول بیمه</span>
+                    </label>
+                    <label className="flex items-center gap-2 py-1 font-bold text-[11px]">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(item.isTaxable)}
+                        onChange={() => handleToggleGlobalField(item, 'isTaxable')}
+                        className="w-4 h-4 rounded accent-amber-600"
+                      />
+                      <span>مشمول مالیات</span>
+                    </label>
+                    <label className="flex items-center gap-2 py-1 font-bold text-[11px] col-span-2">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(showInSlip)}
+                        onChange={() => handleToggleGlobalField(item, 'showInPayslip')}
+                        className="w-4 h-4 rounded accent-indigo-600"
+                      />
+                      <span>نمایش در فیش حقوقی</span>
+                    </label>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* جدول ۸ ستونی استاندارد تب اول (دسکتاپ - بدون نمایش کدهای انگلیسی سیستمی در جدول) */}
+          <div className="hidden md:block bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-right border-collapse min-w-[940px]">
+                <thead>
+                  <tr className="bg-slate-100/90 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 text-xs font-black border-b border-slate-200 dark:border-slate-700">
+                    <th className="py-3 px-4">۱. عنوان و دسته‌بندی آیتم</th>
+                    <th className="py-3 px-3">۲. مبلغ ثابت ماهانه / مبلغ مبنا</th>
+                    <th className="py-3 px-2.5 text-center">۳. ضریب پاره‌وقت</th>
+                    <th className="py-3 px-2.5 text-center">۴. ضریب کارکرد ماهانه</th>
+                    <th className="py-3 px-2.5 text-center">۵. مشمول بیمه</th>
+                    <th className="py-3 px-2.5 text-center">۶. مشمول مالیات</th>
+                    <th className="py-3 px-2.5 text-center">۷. نمایش در فیش حقوقی</th>
+                    <th className="py-3 px-3 text-center">۸. عملیات</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
+                  {currentYearConfigs.map((item) => {
+                    const isEarning = (item.category || 'earning') === 'earning';
+                    const isStatutory = Boolean(item.isStatutory || BUILTIN_CODES.has(item.code));
+                    const showInSlip =
+                      item.showInPayslip !== undefined ? item.showInPayslip : item.isActive;
+
+                    return (
+                      <tr
+                        key={item.id}
+                        className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                      >
+                        {/* ستون ۱: عنوان و دسته‌بندی + مستند قانونی زیر عنوان (بدون کد انگلیسی) */}
+                        <td className="py-3 px-4">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-black text-slate-900 dark:text-white text-xs sm:text-sm">
+                              {item.title}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                                isEarning
+                                  ? 'bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800'
+                                  : 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800'
+                              }`}
+                            >
+                              {isEarning ? 'مزایا / پرداختی' : 'کسورات'}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                              {CALC_TYPE_LABELS[item.calcType] || 'ماهانه'}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1.5">
+                            <Scale className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span>{item.legalReference || 'ماده ۳۵ و ۴۱ قانون کار'}</span>
+                          </div>
+                        </td>
+
+                        {/* ستون ۲: مبلغ ثابت ماهانه / مبلغ مبنا (هایلایت سبز ملایم برای مبالغ قانونی) */}
+                        <td className="py-3 px-3">
+                          <div
+                            className={`inline-flex flex-col px-3 py-1.5 rounded-xl border ${
+                              isStatutory && !item.useCustomAmountOverride
+                                ? 'bg-emerald-50/90 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/70 text-emerald-900 dark:text-emerald-200'
+                                : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100'
                             }`}
                           >
-                            {checked ? (
-                              <CheckSquare className="w-4 h-4 text-blue-600 shrink-0" />
-                            ) : (
-                              <Square className="w-4 h-4 text-slate-400 shrink-0" />
+                            <div className="font-black text-xs">
+                              {item.calcType === 'percentage' || item.calcType === 'percent_of_item'
+                                ? `${toPersianDigits(item.ratePercent ?? 0)}٪ (${item.unit || 'درصد'})`
+                                : item.defaultAmount > 0
+                                ? `${formatToman(item.defaultAmount)} ${item.unit || 'تومان'}`
+                                : item.ratePercent
+                                ? `نرخ ${toPersianDigits(item.ratePercent)}٪ (${item.unit || 'ساعت'})`
+                                : `بر اساس کارکرد (${item.unit || 'تومان'})`}
+                            </div>
+                            <div className="text-[10px] opacity-80 mt-0.5">
+                              {isStatutory && !item.useCustomAmountOverride
+                                ? `مبلغ قانونی سال ${toPersianDigits(selectedYear)}`
+                                : 'مبلغ سفارشی کارفرما'}
+                            </div>
+                          </div>
+                        </td>
+
+                        {/* ستون ۳: ضریب پاره‌وقت */}
+                        <td className="py-3 px-2.5 text-center">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(item.applyPartTimeCoefficient)}
+                            onChange={() =>
+                              handleToggleGlobalField(item, 'applyPartTimeCoefficient')
+                            }
+                            className="w-4 h-4 rounded accent-indigo-900 cursor-pointer"
+                          />
+                        </td>
+
+                        {/* ستون ۴: ضریب کارکرد ماهانه */}
+                        <td className="py-3 px-2.5 text-center">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(item.applyMonthlyWorkCoefficient)}
+                            onChange={() =>
+                              handleToggleGlobalField(item, 'applyMonthlyWorkCoefficient')
+                            }
+                            className="w-4 h-4 rounded accent-indigo-900 cursor-pointer"
+                          />
+                        </td>
+
+                        {/* ستون ۵: مشمول بیمه */}
+                        <td className="py-3 px-2.5 text-center">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(item.isInsurable)}
+                            onChange={() => handleToggleGlobalField(item, 'isInsurable')}
+                            className="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+                          />
+                        </td>
+
+                        {/* ستون ۶: مشمول مالیات */}
+                        <td className="py-3 px-2.5 text-center">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(item.isTaxable)}
+                            onChange={() => handleToggleGlobalField(item, 'isTaxable')}
+                            className="w-4 h-4 rounded accent-amber-600 cursor-pointer"
+                          />
+                        </td>
+
+                        {/* ستون ۷: نمایش در فیش حقوقی */}
+                        <td className="py-3 px-2.5 text-center">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(showInSlip)}
+                            onChange={() => handleToggleGlobalField(item, 'showInPayslip')}
+                            className="w-4 h-4 rounded accent-indigo-600 cursor-pointer"
+                          />
+                        </td>
+
+                        {/* ستون ۸: عملیات */}
+                        <td className="py-3 px-3 text-center">
+                          <div className="flex items-center justify-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditingGlobalItem({ ...item })}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-900 dark:bg-indigo-950/60 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800 cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>ویرایش</span>
+                            </button>
+                            {!BUILTIN_CODES.has(item.code) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDeleteConfig(item.id);
+                                  if (onSyncYearConfigsFromLaw) {
+                                    onSyncYearConfigsFromLaw(
+                                      selectedYear,
+                                      currentYearConfigs.filter((c) => c.id !== item.id)
+                                    );
+                                  }
+                                  showToast('success', `آیتم «${item.title}» حذف شد.`);
+                                }}
+                                title="حذف آیتم سفارشی"
+                                className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
                             )}
-                            <span className="truncate">{emp.fullName}</span>
-                            <span className="text-[10px] text-slate-500 mr-auto tabular-nums">
-                              {toPersianDigits(emp.personnelCode)}
-                            </span>
-                          </button>
-                        );
-                      })}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================
+          تب دوم: «ساعت کار» (مدیریت ساعات کاری، نرخ‌های ساعتی و مرخصی استحقاقی پرسنل)
+         ======================================================================== */}
+      {activeTab === 'tab2_work_hours' && (
+        <div className="space-y-4">
+          {/* نوار بالای تب دوم: فیلتر کارگاه + جستجوی پرسنل + راهنمای سال مبنا */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              {/* فیلتر کارگاه */}
+              <div className="flex items-center gap-2 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
+                <Building2 className="w-3.5 h-3.5 text-slate-500" />
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                  کارگاه:
+                </span>
+                <select
+                  value={tab2WorkshopFilter}
+                  onChange={(e) => setTab2WorkshopFilter(e.target.value)}
+                  className="bg-transparent text-xs font-black text-slate-900 dark:text-white focus:outline-none cursor-pointer"
+                >
+                  <option value="ALL" className="bg-white text-slate-900">
+                    همه کارگاه‌ها
+                  </option>
+                  {workshops.map((ws) => (
+                    <option key={ws.id} value={ws.id} className="bg-white text-slate-900">
+                      {ws.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* فیلد جستجوی پرسنل */}
+              <div className="relative w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={tab2SearchQuery}
+                  onChange={(e) => setTab2SearchQuery(e.target.value)}
+                  placeholder="جستجوی نام یا کد پرسنلی..."
+                  className="w-full pr-8 pl-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 px-3 py-1.5 rounded-xl">
+              <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+              <span>
+                مبنای قوانین: سال{' '}
+                <strong className="font-black">{toPersianDigits(referenceLawForTab2.year)}</strong>{' '}
+                (مزد ساعتی پایه قانون کار: {formatToman(referenceLawForTab2.hourlyWage)} تومان)
+              </span>
+            </div>
+          </div>
+
+          {/* نمای کارتی موبایل تب «ساعت کار» */}
+          <div className="md:hidden space-y-3">
+            {filteredTab2Employees.map((emp) => {
+              const ws = workshops.find((w) => w.id === emp.workshopId);
+              const contract = contracts.find((c) => c.id === emp.currentContractId);
+              const rates = computeEmployeeWorkHourRates({
+                employee: emp,
+                contract,
+                law: referenceLawForTab2,
+              });
+              const isManual = rates.mode === 'manual';
+              return (
+                <div
+                  key={emp.id}
+                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-xs space-y-2.5 text-xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-black text-slate-900 dark:text-white text-sm">
+                        {emp.fullName}
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        کد: {toPersianDigits(emp.personnelCode)} · {ws?.name || '—'}
+                      </div>
+                      <span
+                        className={`inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-bold border ${
+                          isManual
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        }`}
+                      >
+                        {rates.modeLabel} ({toPersianDigits(rates.weeklyWorkHours)} ساعت/هفته)
+                      </span>
                     </div>
-                  </>
-                )}
+                    <button
+                      type="button"
+                      onClick={() => openWorkHoursModal(emp)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-50 text-emerald-900 border border-emerald-200 shrink-0"
+                    >
+                      <Settings2 className="w-3.5 h-3.5" />
+                      <span>ویرایش</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <div className="bg-slate-50 dark:bg-slate-800/70 p-2 rounded-lg">
+                      <div className="text-[10px] text-slate-400">ساعت عادی</div>
+                      <div className="font-black text-emerald-800 dark:text-emerald-300">
+                        {formatToman(rates.normalHourlyRate)} ت
+                      </div>
+                    </div>
+                    <div className="bg-slate-50 dark:bg-slate-800/70 p-2 rounded-lg">
+                      <div className="text-[10px] text-slate-400">اضافه‌کاری</div>
+                      <div className="font-black">{formatToman(rates.overtimeHourlyRate)} ت</div>
+                    </div>
+                    <div className="bg-slate-50 dark:bg-slate-800/70 p-2 rounded-lg">
+                      <div className="text-[10px] text-slate-400">کسر کار</div>
+                      <div className="font-black text-rose-700">
+                        {formatToman(rates.undertimeHourlyRate)} ت
+                      </div>
+                    </div>
+                    <div className="bg-slate-50 dark:bg-slate-800/70 p-2 rounded-lg">
+                      <div className="text-[10px] text-slate-400">مأموریت / تعطیل</div>
+                      <div className="font-black">{formatToman(rates.missionRate)} ت</div>
+                    </div>
+                    <div className="bg-indigo-50/70 dark:bg-indigo-950/40 p-2 rounded-lg col-span-2 flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-indigo-900 dark:text-indigo-200">
+                        مرخصی استحقاقی سالانه:
+                      </span>
+                      <span className="font-black text-indigo-900 dark:text-indigo-200">
+                        {toPersianDigits(rates.annualLeaveHours)} ساعت در سال
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* جدول ۱۰ ستونی تب «ساعت کار» (دسکتاپ) */}
+          <div className="hidden md:block bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-right border-collapse min-w-[1120px]">
+                <thead>
+                  <tr className="bg-slate-100/90 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 text-xs font-black border-b border-slate-200 dark:border-slate-700">
+                    <th className="py-3 px-3">۱. کد پرسنلی</th>
+                    <th className="py-3 px-3">۲. نام و نام خانوادگی</th>
+                    <th className="py-3 px-3">۳. کارگاه</th>
+                    <th className="py-3 px-3">۴. نرخ یک ساعت کار عادی</th>
+                    <th className="py-3 px-3">۵. نرخ یک ساعت اضافه‌کاری</th>
+                    <th className="py-3 px-3">۶. نرخ یک ساعت کسر کار</th>
+                    <th className="py-3 px-3">۷. نرخ مأموریت</th>
+                    <th className="py-3 px-3">۸. نرخ کار در روز تعطیل</th>
+                    <th className="py-3 px-3">۹. مرخصی استحقاقی سالانه</th>
+                    <th className="py-3 px-3 text-center">۱۰. عملیات</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
+                  {filteredTab2Employees.map((emp) => {
+                    const ws = workshops.find((w) => w.id === emp.workshopId);
+                    const contract = contracts.find((c) => c.id === emp.currentContractId);
+                    const rates = computeEmployeeWorkHourRates({
+                      employee: emp,
+                      contract,
+                      law: referenceLawForTab2,
+                    });
+                    const isManual = rates.mode === 'manual';
+
+                    return (
+                      <tr
+                        key={emp.id}
+                        className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                      >
+                        <td className="py-3 px-3 font-black text-slate-700 dark:text-slate-200">
+                          {toPersianDigits(emp.personnelCode)}
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="font-black text-slate-900 dark:text-white">
+                            {emp.fullName}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                                isManual
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800'
+                                  : 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'
+                              }`}
+                            >
+                              {rates.modeLabel}
+                            </span>
+                            <span className="text-[10px] text-slate-500">
+                              {toPersianDigits(rates.weeklyWorkHours)} ساعت/هفته ({toPersianDigits(rates.workingDaysPerWeek)} روز)
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 text-slate-600 dark:text-slate-300 font-bold">
+                          {ws?.name || '—'}
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="font-black text-emerald-800 dark:text-emerald-300">
+                            {formatToman(rates.normalHourlyRate)} تومان
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            روزانه {toPersianDigits(rates.dailyWorkHours)} ساعت
+                          </div>
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="font-black text-slate-800 dark:text-slate-100">
+                            {formatToman(rates.overtimeHourlyRate)} تومان
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            ضریب {toPersianDigits(rates.overtimeMultiplier)} (+{toPersianDigits(rates.overtimeRatePercent)}٪)
+                          </div>
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="font-black text-rose-700 dark:text-rose-300">
+                            {formatToman(rates.undertimeHourlyRate)} تومان
+                          </div>
+                          <div className="text-[10px] text-slate-400">در هر ساعت کسری مجاز</div>
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="font-black text-slate-800 dark:text-slate-100">
+                            {formatToman(rates.missionRate)}{' '}
+                            {rates.missionCalculationBasis === 'hourly_custom'
+                              ? 'تومان/ساعت'
+                              : 'تومان/روز'}
+                          </div>
+                          <div className="text-[10px] text-slate-400">{rates.missionBasisLabel}</div>
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="font-black text-slate-800 dark:text-slate-100">
+                            جمعه: {formatToman(rates.fridayWorkHourlyRate)} تومان
+                          </div>
+                          <div className="text-[10px] text-slate-400">
+                            تعطیل رسمی: {formatToman(rates.officialHolidayHourlyRate)} (×
+                            {toPersianDigits(rates.officialHolidayMultiplier)})
+                          </div>
+                        </td>
+                        <td className="py-3 px-3">
+                          <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-900 dark:text-indigo-200 font-black border border-indigo-200 dark:border-indigo-800">
+                            <span>{toPersianDigits(rates.annualLeaveHours)}</span>
+                            <span>ساعت در سال</span>
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 text-center">
+                          <button
+                            type="button"
+                            onClick={() => openWorkHoursModal(emp)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800 cursor-pointer"
+                          >
+                            <Settings2 className="w-3.5 h-3.5" />
+                            <span>ویرایش</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================
+          تب سوم: «حقوق و مزایای اشخاص» (ارث‌بری هوشمند از تب اول + شخصی‌سازی هر کارمند)
+         ======================================================================== */}
+      {activeTab === 'tab3_person_items' && (
+        <div className="space-y-4">
+          {/* نوار فیلتر بالای تب سوم: ۱. فیلتر انتخاب کارگاه + ۲. فیلتر انتخاب پرسنل */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+              {/* ۱. فیلتر کارگاه */}
+              <div className="md:col-span-4 flex items-center gap-2 bg-slate-100 dark:bg-slate-800 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700">
+                <Building2 className="w-4 h-4 text-slate-500 shrink-0" />
+                <span className="text-xs font-bold text-slate-600 dark:text-slate-300 shrink-0">
+                  کارگاه:
+                </span>
+                <select
+                  value={tab3WorkshopFilter}
+                  onChange={(e) => setTab3WorkshopFilter(e.target.value)}
+                  className="w-full bg-transparent text-xs font-black text-slate-900 dark:text-white focus:outline-none cursor-pointer"
+                >
+                  <option value="ALL" className="bg-white text-slate-900">
+                    همه کارگاه‌ها
+                  </option>
+                  {workshops.map((ws) => (
+                    <option key={ws.id} value={ws.id} className="bg-white text-slate-900">
+                      {ws.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* جستجوی سریع پرسنل */}
+              <div className="md:col-span-3 relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={tab3EmployeeSearch}
+                  onChange={(e) => setTab3EmployeeSearch(e.target.value)}
+                  placeholder="فیلتر نام یا کد پرسنلی..."
+                  className="w-full pr-8 pl-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                />
+              </div>
+
+              {/* ۲. انتخاب پرسنل */}
+              <div className="md:col-span-5 flex items-center gap-2 bg-amber-50/80 dark:bg-amber-950/30 px-3 py-2 rounded-xl border border-amber-200 dark:border-amber-800">
+                <Users className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
+                <span className="text-xs font-bold text-amber-900 dark:text-amber-200 shrink-0">
+                  انتخاب پرسنل:
+                </span>
+                <select
+                  value={selectedPersonId}
+                  onChange={(e) => setSelectedPersonId(e.target.value)}
+                  className="w-full bg-transparent text-xs font-black text-slate-900 dark:text-white focus:outline-none cursor-pointer"
+                >
+                  {filteredTab3Employees.length === 0 ? (
+                    <option value="" className="bg-white text-slate-900">
+                      پرسنلی با این فیلتر یافت نشد
+                    </option>
+                  ) : (
+                    filteredTab3Employees.map((emp) => (
+                      <option key={emp.id} value={emp.id} className="bg-white text-slate-900">
+                        {emp.fullName} — کد پرسنلی: {toPersianDigits(emp.personnelCode)}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+            </div>
+
+            {/* کارت خلاصه اطلاعات کارمند انتخاب‌شده در بالای جدول */}
+            {selectedPerson ? (
+              <div className="mt-3.5 pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+                <div className="bg-slate-50 dark:bg-slate-800/60 px-3 py-2 rounded-xl">
+                  <div className="text-[10px] text-slate-400">نام و نام خانوادگی</div>
+                  <div className="font-black text-slate-900 dark:text-white mt-0.5">
+                    {selectedPerson.fullName}
+                  </div>
+                </div>
+                <div className="bg-slate-50 dark:bg-slate-800/60 px-3 py-2 rounded-xl">
+                  <div className="text-[10px] text-slate-400">شناسه / کد پرسنلی</div>
+                  <div className="font-black text-slate-900 dark:text-white mt-0.5">
+                    {toPersianDigits(selectedPerson.personnelCode)}
+                  </div>
+                </div>
+                <div className="bg-slate-50 dark:bg-slate-800/60 px-3 py-2 rounded-xl">
+                  <div className="text-[10px] text-slate-400">نام کارگاه</div>
+                  <div className="font-bold text-slate-800 dark:text-slate-200 mt-0.5 truncate">
+                    {selectedPersonWorkshop?.name || '—'}
+                  </div>
+                </div>
+                <div className="bg-slate-50 dark:bg-slate-800/60 px-3 py-2 rounded-xl">
+                  <div className="text-[10px] text-slate-400">عنوان قرارداد فعال</div>
+                  <div className="font-bold text-slate-800 dark:text-slate-200 mt-0.5 truncate">
+                    {selectedPersonContract?.title || '—'}
+                  </div>
+                </div>
+                <div className="bg-slate-50 dark:bg-slate-800/60 px-3 py-2 rounded-xl">
+                  <div className="text-[10px] text-slate-400">نوع قرارداد</div>
+                  <div className="font-bold text-indigo-900 dark:text-amber-300 mt-0.5">
+                    {selectedPersonContract?.method === 'labor_law'
+                      ? 'مطابق قانون کار'
+                      : 'اختصاصی کارفرما'}{' '}
+                    ({toPersianDigits(selectedPersonContract?.weeklyWorkHours || 44)} ساعت)
+                  </div>
+                </div>
+                <div className="bg-slate-50 dark:bg-slate-800/60 px-3 py-2 rounded-xl">
+                  <div className="text-[10px] text-slate-400">وضعیت اشتغال و شخصی‌سازی</div>
+                  <div className="flex items-center gap-1.5 mt-0.5">
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-black ${
+                        selectedPerson.isActive
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-rose-100 text-rose-800'
+                      }`}
+                    >
+                      {selectedPerson.isActive ? 'فعال' : 'غیرفعال'}
+                    </span>
+                    <span className="text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                      {toPersianDigits(selectedPersonCustomCount)} آیتم اختصاصی
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-3 p-4 rounded-xl bg-slate-50 dark:bg-slate-800 text-center text-xs text-slate-500">
+                لطفاً یک کارمند را از فیلتر بالا انتخاب کنید تا جدول حقوق و مزایای او نمایش داده شود.
               </div>
             )}
           </div>
 
-          {/* ستون ۲: دامنه زمانی اعمال (فیلترها در یک ردیف منظم کنار سال مالی) */}
-          <div className="lg:col-span-7 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs font-extrabold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                <Calendar className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>۲. دامنه زمانی اعمال تغییرات:</span>
-              </div>
-              <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-0.5 rounded-lg border border-emerald-200/80 dark:border-emerald-800">
-                بازه فعال: {getTimeScopeLabel()}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 xl:grid-cols-12 gap-2 items-center">
-              <div className="xl:col-span-6 grid grid-cols-3 gap-1.5">
-                {[
-                  { id: 'month' as const, label: 'ماه مشخص' },
-                  { id: 'year' as const, label: 'کل سال مالی' },
-                  { id: 'range' as const, label: 'بازه ماه‌ها' },
-                ].map((sc) => (
-                  <button
-                    key={sc.id}
-                    type="button"
-                    onClick={() => setTimeScope(sc.id)}
-                    className={`h-9 px-2 rounded-xl text-[11px] font-bold border transition-colors cursor-pointer truncate ${
-                      timeScope === sc.id
-                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                        : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
-                    }`}
-                  >
-                    {sc.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="xl:col-span-6 grid grid-cols-2 sm:flex sm:flex-wrap lg:flex-nowrap items-center gap-2 p-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span className="font-bold text-slate-600 dark:text-slate-400 text-[11px] shrink-0">
-                    سال:
-                  </span>
-                  <select
-                    value={scopeYear}
-                    onChange={(e) => setScopeYear(Number(e.target.value))}
-                    className="w-full sm:w-auto min-w-0 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold"
-                  >
-                    {sortedFiscalYears.map((yr) => (
-                      <option key={yr} value={yr}>
-                        {toPersianDigits(yr)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {timeScope === 'month' && (
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="font-bold text-slate-600 dark:text-slate-400 text-[11px] shrink-0">
-                      ماه:
-                    </span>
-                    <select
-                      value={scopeMonth}
-                      onChange={(e) => setScopeMonth(Number(e.target.value))}
-                      className="w-full sm:w-auto min-w-0 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold"
-                    >
-                      {PERSIAN_MONTHS.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
-                {timeScope === 'range' && (
-                  <>
-                    <div className="flex items-center gap-1 min-w-0">
-                      <span className="font-bold text-slate-600 dark:text-slate-400 text-[11px] shrink-0">
-                        از:
-                      </span>
-                      <select
-                        value={scopeFromMonth}
-                        onChange={(e) => setScopeFromMonth(Number(e.target.value))}
-                        className="w-full sm:w-auto min-w-0 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold"
-                      >
-                        {PERSIAN_MONTHS.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="flex items-center gap-1 min-w-0 col-span-2 sm:col-span-1">
-                      <span className="font-bold text-slate-600 dark:text-slate-400 text-[11px] shrink-0">
-                        تا:
-                      </span>
-                      <select
-                        value={scopeToMonth}
-                        onChange={(e) => setScopeToMonth(Number(e.target.value))}
-                        className="w-full sm:w-auto min-w-0 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-xs font-bold"
-                      >
-                        {PERSIAN_MONTHS.map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </>
-                )}
-
-                {timeScope === 'year' && (
-                  <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                    تمام ۱۲ ماه سال مالی
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* نوار وضعیت خلاصه دامنه جاری */}
-        <div
-          className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold flex flex-wrap items-center justify-between gap-2 ${
-            audienceMode === 'specific'
-              ? 'bg-blue-50 dark:bg-blue-950/30 border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-200'
-              : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
-          }`}
-        >
-          <span className="leading-relaxed">
-            {audienceMode === 'specific'
-              ? `حالت تنظیم اختصاصی: تغییرات جدول زیر صرفاً روی ${toPersianDigits(
-                  selectedEmpIds.length
-                )} کارمند انتخاب‌شده در بازه «${getTimeScopeLabel()}» اعمال می‌شود و سایر کارکنان و ماه‌ها بدون تغییر می‌مانند.`
-              : `حالت تنظیم عمومی: تغییرات جدول زیر روی سیاست پایه «همه کارکنان» اعمال می‌شود (با حفظ فیش‌های قطعی‌شده قبلی).`}
-          </span>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            {(
-              [
-                { id: 'all', label: `همه (${toPersianDigits(salaryItemConfigs.length)})` },
-                { id: 'earning', label: 'مزایا' },
-                { id: 'deduction', label: 'کسورات' },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setCategoryFilter(tab.id)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
-                  categoryFilter === tab.id
-                    ? 'bg-[#163B6D] text-white'
-                    : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* جدول ماتریس تطبیق سریع وضعیت آیتم‌ها به تفکیک کارکنان */}
-      {showMatrixView && employees.length > 0 && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                ماتریس کنترل سریع آیتم‌ها به تفکیک هر کارمند — {getTimeScopeLabel()}
-              </h3>
-              <p className="text-[11px] text-slate-500">
-                روی هر خانه کلیک کنید تا آن آیتم فقط برای همان کارمند در بازه انتخاب‌شده فعال یا غیرفعال شود.
-              </p>
-            </div>
-            <span className="text-[11px] font-bold text-slate-500">
-              نمایش {toPersianDigits(matrixEmployees.length)} کارمند
-            </span>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700">
-                  <th className="py-2.5 px-3 text-right min-w-[180px]">عنوان آیتم حقوقی</th>
-                  {matrixEmployees.map((emp) => (
-                    <th key={emp.id} className="py-2.5 px-2.5 text-center min-w-[110px]">
-                      <div className="font-extrabold text-slate-900 dark:text-white">
-                        {emp.fullName}
-                      </div>
-                      <div className="text-[10px] font-normal text-slate-500 tabular-nums">
-                        کد {toPersianDigits(emp.personnelCode)}
-                      </div>
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {filteredItems.map((cfg) => (
-                  <tr key={cfg.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                    <td className="py-2 px-3 font-bold text-slate-800 dark:text-slate-200">
-                      {cfg.title}
-                    </td>
-                    {matrixEmployees.map((emp) => {
-                      const ov = resolveEffectiveEmployeeItemOverride(
-                        salaryItemOverrides,
-                        emp.id,
-                        cfg.code,
-                        scopeYear,
-                        activeReferenceMonth
-                      );
-                      const isOn =
-                        ov?.isActive !== undefined ? ov.isActive : cfg.isActive;
-                      return (
-                        <td key={emp.id} className="py-2 px-2.5 text-center">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              applyPropertyChange(cfg, 'isActive', !isOn, [emp.id])
-                            }
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer border transition-colors ${
-                              isOn
-                                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
-                                : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-300'
-                            }`}
-                          >
-                            {isOn ? 'فعال' : 'غیرفعال'}
-                            {ov && ov.isActive !== undefined ? ' *' : ''}
-                          </button>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* جدول جامع آیتم‌های حقوق و مزایا و کسورات */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs border-collapse">
-            <thead>
-              <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
-                <th className="py-3 px-3 text-right">عنوان و دسته‌بندی آیتم</th>
-                <th className="py-3 px-3 text-center">روش محاسبه و مبلغ مبنا</th>
-                <th className="py-3 px-2.5 text-center bg-blue-50/70 dark:bg-blue-950/40">
-                  ضریب پاره‌وقت
-                  <span className="block text-[10px] font-normal text-slate-500">
-                    (ساعات ÷ ۴۴)
-                  </span>
-                </th>
-                <th className="py-3 px-2.5 text-center bg-emerald-50/70 dark:bg-emerald-950/40">
-                  ضریب ماهانه
-                  <span className="block text-[10px] font-normal text-slate-500">
-                    (روزها ÷ ماه)
-                  </span>
-                </th>
-                <th className="py-3 px-2.5 text-center">بیمه</th>
-                <th className="py-3 px-2.5 text-center">مالیات</th>
-                <th className="py-3 px-2.5 text-center">فعال</th>
-                <th className="py-3 px-3 text-center">عملیات</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {filteredItems.map((cfg) => {
-                const eff = getEffectiveItemState(cfg);
-                const legalVal = getStatutoryLegalAmount(cfg.code, currentLaw);
-                const isCustomItem = !BUILTIN_CODES.has(cfg.code);
-                const isDeduction = (cfg.category || 'earning') === 'deduction';
+          {/* نمای کارتی موبایل تب سوم («حقوق و مزایای اشخاص») */}
+          {selectedPerson && (
+            <div className="md:hidden space-y-3">
+              {currentYearConfigs.map((baseItem) => {
+                const personOv = getPersonOverrideForItem(selectedPerson.id, baseItem.code);
+                const isCustomized = Boolean(personOv);
+                const effectiveAmount =
+                  personOv?.customAmount !== undefined && personOv.customAmount !== null
+                    ? personOv.customAmount
+                    : baseItem.defaultAmount;
+                const effectiveRate =
+                  personOv?.ratePercent !== undefined && personOv.ratePercent !== null
+                    ? personOv.ratePercent
+                    : baseItem.ratePercent ?? 0;
+                const effectivePartTime =
+                  personOv?.applyPartTimeCoefficient !== undefined
+                    ? personOv.applyPartTimeCoefficient
+                    : baseItem.applyPartTimeCoefficient;
+                const effectiveMonthlyWork =
+                  personOv?.applyMonthlyWorkCoefficient !== undefined
+                    ? personOv.applyMonthlyWorkCoefficient
+                    : baseItem.applyMonthlyWorkCoefficient;
+                const effectiveInsurable =
+                  personOv?.isInsurable !== undefined
+                    ? personOv.isInsurable
+                    : baseItem.isInsurable;
+                const effectiveTaxable =
+                  personOv?.isTaxable !== undefined ? personOv.isTaxable : baseItem.isTaxable;
+                const effectiveShowInPayslip =
+                  personOv?.showInPayslip !== undefined
+                    ? personOv.showInPayslip
+                    : personOv?.isActive !== undefined
+                    ? personOv.isActive
+                    : baseItem.showInPayslip !== undefined
+                    ? baseItem.showInPayslip
+                    : baseItem.isActive;
 
                 return (
-                  <tr key={cfg.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                    <td className="py-3 px-3">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-bold text-slate-900 dark:text-white">
-                          {cfg.title}
-                        </span>
+                  <div
+                    key={baseItem.id}
+                    className={`rounded-2xl p-3.5 border shadow-xs space-y-2.5 text-xs ${
+                      isCustomized
+                        ? 'bg-amber-50/40 dark:bg-amber-950/20 border-amber-300 dark:border-amber-800'
+                        : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-black text-slate-900 dark:text-white text-sm">
+                          {baseItem.title}
+                        </div>
                         <span
-                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                            isDeduction
-                              ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
-                              : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                          className={`inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-bold border ${
+                            isCustomized
+                              ? 'bg-amber-100 text-amber-900 border-amber-300'
+                              : 'bg-slate-100 text-slate-600 border-slate-200'
                           }`}
                         >
-                          {isDeduction ? 'کسورات' : 'مزایا'}
+                          {isCustomized ? 'تنظیم اختصاصی این کارمند' : 'عمومی (ارث‌بری از تب اول)'}
                         </span>
-                        {isCustomItem && (
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 dark:bg-purple-950/60 dark:text-purple-300">
-                            سفارشی
-                          </span>
-                        )}
-                        {eff.hasOverride && (
-                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300">
-                            تنظیم اختصاصی
-                          </span>
-                        )}
                       </div>
-                      <div className="text-[10px] text-slate-500 mt-0.5">
-                        کد: <span className="font-mono">{cfg.code}</span> · {cfg.legalReference}
-                      </div>
-                    </td>
-
-                    <td className="py-3 px-3 text-center">
-                      <div className="font-semibold text-slate-700 dark:text-slate-300">
-                        {CALC_TYPE_LABELS[cfg.calcType] || cfg.calcType}
-                      </div>
-                      <div className="text-[11px] tabular-nums mt-0.5">
-                        {eff.customAmount !== null && eff.customAmount !== undefined ? (
-                          <span className="font-bold text-amber-700 dark:text-amber-400">
-                            دستی: {formatToman(eff.customAmount)} {cfg.unit || 'تومان'}
-                          </span>
-                        ) : cfg.calcType === 'percentage' || cfg.calcType === 'percent_of_item' ? (
-                          <span className="font-bold text-blue-700 dark:text-blue-400">
-                            {toPersianDigits(eff.ratePercent ?? cfg.ratePercent ?? 0)}٪
-                          </span>
-                        ) : cfg.calcType === 'formula' ? (
-                          <span className="font-mono text-[10px] text-purple-700 dark:text-purple-300" dir="ltr">
-                            {cfg.formulaExpression || '—'}
-                          </span>
-                        ) : legalVal !== null ? (
-                          <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
-                            قانونی: {formatToman(legalVal)} تومان
-                          </span>
-                        ) : cfg.defaultAmount > 0 ? (
-                          <span className="font-bold text-slate-800 dark:text-slate-200">
-                            {formatToman(cfg.defaultAmount)} {cfg.unit || 'تومان'}
-                          </span>
-                        ) : (
-                          <span className="text-slate-400">محاسبه خودکار / کارکرد</span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingPersonItem({
+                              baseConfig: baseItem,
+                              effectiveAmount,
+                              effectiveRatePercent: effectiveRate,
+                              effectivePartTime,
+                              effectiveMonthlyWork,
+                              effectiveInsurable,
+                              effectiveTaxable,
+                              effectiveShowInPayslip,
+                              note: personOv?.note || '',
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-amber-50 text-amber-900 border border-amber-200"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>ویرایش</span>
+                        </button>
+                        {isCustomized && (
+                          <button
+                            type="button"
+                            onClick={() => handleRevertPersonOverride(selectedPerson, baseItem)}
+                            className="p-1.5 rounded-lg bg-slate-100 text-rose-700 border border-slate-200"
+                            title="بازگردانی به عمومی"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                          </button>
                         )}
                       </div>
-                    </td>
+                    </div>
 
-                    <td className="py-3 px-2.5 text-center bg-blue-50/30 dark:bg-blue-950/20">
-                      <input
-                        type="checkbox"
-                        checked={eff.applyPartTimeCoefficient}
-                        onChange={() =>
-                          applyPropertyChange(
-                            cfg,
-                            'applyPartTimeCoefficient',
-                            !eff.applyPartTimeCoefficient
-                          )
-                        }
-                        className="w-4 h-4 accent-[#163B6D] cursor-pointer"
-                      />
-                    </td>
+                    <div className="font-black text-emerald-800 dark:text-emerald-300">
+                      {baseItem.calcType === 'percentage' || baseItem.calcType === 'percent_of_item'
+                        ? `${toPersianDigits(effectiveRate)}٪ (${baseItem.unit || 'درصد'})`
+                        : effectiveAmount > 0
+                        ? `${formatToman(effectiveAmount)} ${baseItem.unit || 'تومان'}`
+                        : `بر اساس کارکرد (${baseItem.unit || 'تومان'})`}
+                    </div>
 
-                    <td className="py-3 px-2.5 text-center bg-emerald-50/30 dark:bg-emerald-950/20">
-                      <input
-                        type="checkbox"
-                        checked={eff.applyMonthlyWorkCoefficient}
-                        onChange={() =>
-                          applyPropertyChange(
-                            cfg,
-                            'applyMonthlyWorkCoefficient',
-                            !eff.applyMonthlyWorkCoefficient
-                          )
-                        }
-                        className="w-4 h-4 accent-emerald-600 cursor-pointer"
-                      />
-                    </td>
-
-                    <td className="py-3 px-2.5 text-center">
-                      <input
-                        type="checkbox"
-                        checked={eff.isInsurable}
-                        onChange={() =>
-                          applyPropertyChange(cfg, 'isInsurable', !eff.isInsurable)
-                        }
-                        className="w-4 h-4 accent-blue-600 cursor-pointer"
-                      />
-                    </td>
-
-                    <td className="py-3 px-2.5 text-center">
-                      <input
-                        type="checkbox"
-                        checked={eff.isTaxable}
-                        onChange={() =>
-                          applyPropertyChange(cfg, 'isTaxable', !eff.isTaxable)
-                        }
-                        className="w-4 h-4 accent-blue-600 cursor-pointer"
-                      />
-                    </td>
-
-                    <td className="py-3 px-2.5 text-center">
-                      <input
-                        type="checkbox"
-                        checked={eff.isActive}
-                        onChange={() =>
-                          applyPropertyChange(cfg, 'isActive', !eff.isActive)
-                        }
-                        className="w-4 h-4 accent-emerald-600 cursor-pointer"
-                      />
-                    </td>
-
-                    <td className="py-3 px-3 text-center">
-                      <div className="flex items-center justify-center gap-1">
-                        {audienceMode === 'specific' ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOverrideEditItem(cfg);
-                                setOverrideAmountInput(
-                                  eff.customAmount !== null && eff.customAmount !== undefined
-                                    ? String(eff.customAmount)
-                                    : ''
-                                );
-                                setOverrideRateInput(
-                                  eff.ratePercent !== null && eff.ratePercent !== undefined
-                                    ? String(eff.ratePercent)
-                                    : ''
-                                );
-                              }}
-                              title="تعیین مبلغ یا نرخ اختصاصی برای کارکنان انتخاب‌شده"
-                              className="px-2 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 hover:bg-blue-100 text-[11px] font-bold cursor-pointer"
-                            >
-                              مبلغ اختصاصی
-                            </button>
-                            {eff.hasOverride && (
-                              <button
-                                type="button"
-                                onClick={() => handleClearSpecificOverride(cfg)}
-                                title="بازگشت به تنظیم عمومی"
-                                className="p-1.5 rounded-lg text-amber-600 hover:bg-amber-50 cursor-pointer"
-                              >
-                                <RotateCcw className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => openEditItemModal(cfg)}
-                              title="ویرایش کامل آیتم"
-                              className="p-1.5 rounded-lg text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 cursor-pointer"
-                            >
-                              <Edit3 className="w-4 h-4" />
-                            </button>
-                            {isCustomItem && (
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteItem(cfg)}
-                                title="حذف آیتم سفارشی"
-                                className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
+                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                      <label className="flex items-center gap-2 font-bold text-[11px]">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(effectivePartTime)}
+                          onChange={() =>
+                            upsertPersonOverride(selectedPerson, baseItem, {
+                              applyPartTimeCoefficient: !effectivePartTime,
+                            })
+                          }
+                          className="w-4 h-4 rounded accent-amber-600"
+                        />
+                        <span>ضریب پاره‌وقت</span>
+                      </label>
+                      <label className="flex items-center gap-2 font-bold text-[11px]">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(effectiveMonthlyWork)}
+                          onChange={() =>
+                            upsertPersonOverride(selectedPerson, baseItem, {
+                              applyMonthlyWorkCoefficient: !effectiveMonthlyWork,
+                            })
+                          }
+                          className="w-4 h-4 rounded accent-amber-600"
+                        />
+                        <span>ضریب کارکرد</span>
+                      </label>
+                      <label className="flex items-center gap-2 font-bold text-[11px]">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(effectiveInsurable)}
+                          onChange={() =>
+                            upsertPersonOverride(selectedPerson, baseItem, {
+                              isInsurable: !effectiveInsurable,
+                            })
+                          }
+                          className="w-4 h-4 rounded accent-emerald-600"
+                        />
+                        <span>مشمول بیمه</span>
+                      </label>
+                      <label className="flex items-center gap-2 font-bold text-[11px]">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(effectiveTaxable)}
+                          onChange={() =>
+                            upsertPersonOverride(selectedPerson, baseItem, {
+                              isTaxable: !effectiveTaxable,
+                            })
+                          }
+                          className="w-4 h-4 rounded accent-amber-600"
+                        />
+                        <span>مشمول مالیات</span>
+                      </label>
+                      <label className="flex items-center gap-2 font-bold text-[11px] col-span-2">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(effectiveShowInPayslip)}
+                          onChange={() =>
+                            upsertPersonOverride(selectedPerson, baseItem, {
+                              isActive: !effectiveShowInPayslip,
+                              showInPayslip: !effectiveShowInPayslip,
+                            })
+                          }
+                          className="w-4 h-4 rounded accent-indigo-600"
+                        />
+                        <span>نمایش در فیش حقوقی</span>
+                      </label>
+                    </div>
+                  </div>
                 );
               })}
-            </tbody>
-          </table>
-        </div>
-      </div>
+            </div>
+          )}
 
-      {/* پنل تاریخچه تغییرات تنظیمات حقوق و مزایا */}
-      {showAuditLog && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-              <History className="w-4 h-4 text-blue-600" />
-              <span>تاریخچه تغییرات تنظیمات حقوق و مزایا (Audit Log)</span>
-            </h3>
-            <button
-              type="button"
-              onClick={() => setShowAuditLog(false)}
-              className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          {auditLogs.length === 0 ? (
-            <p className="text-xs text-slate-500 py-4 text-center">
-              هنوز تغییری در تاریخچه ثبت نشده است. هر تغییر در آیتم‌ها یا تنظیمات فردی به‌صورت خودکار اینجا ثبت می‌شود.
-            </p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs border-collapse">
-                <thead>
-                  <tr className="bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700">
-                    <th className="py-2 px-3 text-right">تاریخ و زمان</th>
-                    <th className="py-2 px-3 text-right">دامنه مخاطب</th>
-                    <th className="py-2 px-3 text-right">بازه زمانی</th>
-                    <th className="py-2 px-3 text-right">شرح تغییر</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {auditLogs.slice(0, 30).map((log) => (
-                    <tr key={log.id}>
-                      <td className="py-2 px-3 tabular-nums text-slate-500 whitespace-nowrap">
-                        {log.timestamp}
-                      </td>
-                      <td className="py-2 px-3 font-bold text-slate-800 dark:text-slate-200">
-                        {log.targetScopeLabel}
-                      </td>
-                      <td className="py-2 px-3 text-blue-700 dark:text-blue-400 font-semibold">
-                        {log.timeScopeLabel}
-                      </td>
-                      <td className="py-2 px-3 text-slate-700 dark:text-slate-300">
-                        {log.summary}
-                      </td>
+          {/* جدول ۸ ستونی تب سوم (دسکتاپ - دقیقاً هم‌ساختار با تب اول + نشانگر ارث‌بری عمومی یا تنظیم اختصاصی) */}
+          {selectedPerson && (
+            <div className="hidden md:block bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-right border-collapse min-w-[960px]">
+                  <thead>
+                    <tr className="bg-slate-100/90 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 text-xs font-black border-b border-slate-200 dark:border-slate-700">
+                      <th className="py-3 px-4">۱. عنوان و دسته‌بندی آیتم</th>
+                      <th className="py-3 px-3">۲. مبلغ ثابت ماهانه / مبلغ مبنا</th>
+                      <th className="py-3 px-2.5 text-center">۳. ضریب پاره‌وقت</th>
+                      <th className="py-3 px-2.5 text-center">۴. ضریب کارکرد ماهانه</th>
+                      <th className="py-3 px-2.5 text-center">۵. مشمول بیمه</th>
+                      <th className="py-3 px-2.5 text-center">۶. مشمول مالیات</th>
+                      <th className="py-3 px-2.5 text-center">۷. نمایش در فیش حقوقی</th>
+                      <th className="py-3 px-3 text-center">۸. عملیات و ویرایش</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
+                    {currentYearConfigs.map((baseItem) => {
+                      const personOv = getPersonOverrideForItem(
+                        selectedPerson.id,
+                        baseItem.code
+                      );
+                      const isCustomized = Boolean(personOv);
+
+                      const effectiveAmount =
+                        personOv?.customAmount !== undefined && personOv.customAmount !== null
+                          ? personOv.customAmount
+                          : baseItem.defaultAmount;
+                      const effectiveRate =
+                        personOv?.ratePercent !== undefined && personOv.ratePercent !== null
+                          ? personOv.ratePercent
+                          : baseItem.ratePercent ?? 0;
+                      const effectivePartTime =
+                        personOv?.applyPartTimeCoefficient !== undefined
+                          ? personOv.applyPartTimeCoefficient
+                          : baseItem.applyPartTimeCoefficient;
+                      const effectiveMonthlyWork =
+                        personOv?.applyMonthlyWorkCoefficient !== undefined
+                          ? personOv.applyMonthlyWorkCoefficient
+                          : baseItem.applyMonthlyWorkCoefficient;
+                      const effectiveInsurable =
+                        personOv?.isInsurable !== undefined
+                          ? personOv.isInsurable
+                          : baseItem.isInsurable;
+                      const effectiveTaxable =
+                        personOv?.isTaxable !== undefined
+                          ? personOv.isTaxable
+                          : baseItem.isTaxable;
+                      const effectiveShowInPayslip =
+                        personOv?.showInPayslip !== undefined
+                          ? personOv.showInPayslip
+                          : personOv?.isActive !== undefined
+                          ? personOv.isActive
+                          : baseItem.showInPayslip !== undefined
+                          ? baseItem.showInPayslip
+                          : baseItem.isActive;
+
+                      return (
+                        <tr
+                          key={baseItem.id}
+                          className={`transition-colors ${
+                            isCustomized
+                              ? 'bg-amber-50/40 dark:bg-amber-950/20 hover:bg-amber-50/70'
+                              : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
+                          }`}
+                        >
+                          {/* ستون ۱: عنوان و دسته‌بندی + نشانگر عمومی/اختصاصی (بدون کد انگلیسی) */}
+                          <td className="py-3 px-4">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-black text-slate-900 dark:text-white text-xs sm:text-sm">
+                                {baseItem.title}
+                              </span>
+                              {isCustomized ? (
+                                <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-700">
+                                  تنظیم اختصاصی این کارمند
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
+                                  عمومی (ارث‌بری از تب اول)
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1.5">
+                              <Scale className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span>{baseItem.legalReference || 'ماده ۳۵ و ۴۱ قانون کار'}</span>
+                              {personOv?.updatedAt && (
+                                <span className="text-[10px] text-amber-700 dark:text-amber-300 font-bold">
+                                  · آخرین ویرایش اختصاصی: {toPersianDigits(personOv.updatedAt)}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+
+                          {/* ستون ۲: مبلغ ثابت ماهانه / مبلغ مبنا */}
+                          <td className="py-3 px-3">
+                            <div
+                              className={`inline-flex flex-col px-3 py-1.5 rounded-xl border ${
+                                isCustomized
+                                  ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-950 dark:text-amber-200'
+                                  : 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60 text-emerald-900 dark:text-emerald-200'
+                              }`}
+                            >
+                              <div className="font-black text-xs">
+                                {baseItem.calcType === 'percentage' ||
+                                baseItem.calcType === 'percent_of_item'
+                                  ? `${toPersianDigits(effectiveRate)}٪ (${baseItem.unit || 'درصد'})`
+                                  : effectiveAmount > 0
+                                  ? `${formatToman(effectiveAmount)} ${baseItem.unit || 'تومان'}`
+                                  : `بر اساس کارکرد (${baseItem.unit || 'تومان'})`}
+                              </div>
+                              <div className="text-[10px] opacity-80 mt-0.5">
+                                {isCustomized ? 'مبلغ اختصاصی شخص' : 'مبلغ عمومی تب اول'}
+                              </div>
+                            </div>
+                          </td>
+
+                          {/* ستون ۳: ضریب پاره‌وقت */}
+                          <td className="py-3 px-2.5 text-center">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(effectivePartTime)}
+                              onChange={() =>
+                                upsertPersonOverride(selectedPerson, baseItem, {
+                                  applyPartTimeCoefficient: !effectivePartTime,
+                                })
+                              }
+                              className="w-4 h-4 rounded accent-amber-600 cursor-pointer"
+                            />
+                          </td>
+
+                          {/* ستون ۴: ضریب کارکرد ماهانه */}
+                          <td className="py-3 px-2.5 text-center">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(effectiveMonthlyWork)}
+                              onChange={() =>
+                                upsertPersonOverride(selectedPerson, baseItem, {
+                                  applyMonthlyWorkCoefficient: !effectiveMonthlyWork,
+                                })
+                              }
+                              className="w-4 h-4 rounded accent-amber-600 cursor-pointer"
+                            />
+                          </td>
+
+                          {/* ستون ۵: مشمول بیمه */}
+                          <td className="py-3 px-2.5 text-center">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(effectiveInsurable)}
+                              onChange={() =>
+                                upsertPersonOverride(selectedPerson, baseItem, {
+                                  isInsurable: !effectiveInsurable,
+                                })
+                              }
+                              className="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+                            />
+                          </td>
+
+                          {/* ستون ۶: مشمول مالیات */}
+                          <td className="py-3 px-2.5 text-center">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(effectiveTaxable)}
+                              onChange={() =>
+                                upsertPersonOverride(selectedPerson, baseItem, {
+                                  isTaxable: !effectiveTaxable,
+                                })
+                              }
+                              className="w-4 h-4 rounded accent-amber-600 cursor-pointer"
+                            />
+                          </td>
+
+                          {/* ستون ۷: نمایش در فیش حقوقی */}
+                          <td className="py-3 px-2.5 text-center">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(effectiveShowInPayslip)}
+                              onChange={() =>
+                                upsertPersonOverride(selectedPerson, baseItem, {
+                                  isActive: !effectiveShowInPayslip,
+                                  showInPayslip: !effectiveShowInPayslip,
+                                })
+                              }
+                              className="w-4 h-4 rounded accent-indigo-600 cursor-pointer"
+                            />
+                          </td>
+
+                          {/* ستون ۸: عملیات و ویرایش + بازگردانی به تنظیم عمومی */}
+                          <td className="py-3 px-3 text-center">
+                            <div className="flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditingPersonItem({
+                                    baseConfig: baseItem,
+                                    effectiveAmount,
+                                    effectiveRatePercent: effectiveRate,
+                                    effectivePartTime,
+                                    effectiveMonthlyWork,
+                                    effectiveInsurable,
+                                    effectiveTaxable,
+                                    effectiveShowInPayslip,
+                                    note: personOv?.note || '',
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200 border border-amber-200 dark:border-amber-800 cursor-pointer"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                                <span>ویرایش</span>
+                              </button>
+
+                              {isCustomized && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleRevertPersonOverride(selectedPerson, baseItem)
+                                  }
+                                  title="بازگردانی به تنظیم عمومی تب اول"
+                                  className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-200 hover:border-rose-200 transition-colors cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  <span>عمومی</span>
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>
       )}
 
-      {/* مودال افزودن / ویرایش کامل آیتم حقوقی */}
-      {showItemModal && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
-          onClick={() => setShowItemModal(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-3xl w-full p-4 sm:p-5 space-y-4 max-h-[92vh] overflow-y-auto shadow-2xl"
-          >
-            <div className="flex items-center justify-between pb-2.5 border-b border-slate-200 dark:border-slate-800 gap-2">
-              <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2 truncate">
-                <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span className="truncate">
-                  {editingItemId
-                    ? `ویرایش آیتم حقوقی: ${itemForm.title}`
-                    : 'افزودن آیتم حقوقی جدید'}
-                </span>
+      {/* ========================================================================
+          پنجره پاپ‌آپ فشرده ویرایش آیتم حقوقی (تب ۱) — ۲ ردیف × ۳ ستون + کد سیستمی در عنوان مودال
+         ======================================================================== */}
+      {editingGlobalItem && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-2xl sm:rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-2xl">
+            {/* هدر مودال با نمایش کد سیستمی داخل پرانتز */}
+            <div className="px-5 py-3.5 bg-indigo-950 text-white flex items-center justify-between">
+              <h3 className="text-sm font-black">
+                ویرایش آیتم حقوقی: {editingGlobalItem.title} (
+                {editingGlobalItem.code.toUpperCase()})
               </h3>
               <button
                 type="button"
-                aria-label="بستن"
-                onClick={() => setShowItemModal(false)}
-                className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                onClick={() => setEditingGlobalItem(null)}
+                className="text-slate-300 hover:text-white"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmitItemForm} className="space-y-4 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="sm:col-span-2">
-                  <label className="block font-bold mb-1">عنوان آیتم *</label>
-                  <input
-                    type="text"
-                    value={itemForm.title}
-                    onChange={(e) => setItemForm({ ...itemForm, title: e.target.value })}
-                    placeholder="مثلاً: حق ایاب‌وذهاب، حق غذا، حق مسئولیت، کسر صندوق رفاه..."
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-semibold"
-                    required
-                  />
-                </div>
+            <div className="p-5 space-y-4 text-xs">
+              {/* ۶ فیلد اصلی در ۲ ردیف و ۳ ستون */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {/* ردیف اول: ۱. عنوان آیتم | ۲. دسته‌بندی آیتم | ۳. روش محاسبه */}
                 <div>
-                  <label className="block font-bold mb-1">کد سیستمی *</label>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    عنوان آیتم
+                  </label>
                   <input
                     type="text"
-                    value={itemForm.code}
-                    onChange={(e) => setItemForm({ ...itemForm, code: e.target.value })}
-                    disabled={Boolean(editingItemId)}
-                    dir="ltr"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono disabled:opacity-60"
-                    required
+                    value={editingGlobalItem.title}
+                    onChange={(e) =>
+                      setEditingGlobalItem({ ...editingGlobalItem, title: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
                   />
                 </div>
 
                 <div>
-                  <label className="block font-bold mb-1">دسته‌بندی آیتم</label>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    دسته‌بندی آیتم
+                  </label>
                   <select
-                    value={itemForm.category || 'earning'}
+                    value={editingGlobalItem.category || 'earning'}
                     onChange={(e) =>
-                      setItemForm({
-                        ...itemForm,
+                      setEditingGlobalItem({
+                        ...editingGlobalItem,
                         category: e.target.value as SalaryItemCategory,
                       })
                     }
-                    disabled={Boolean(editingItemId && BUILTIN_CODES.has(itemForm.code))}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
                   >
-                    <option value="earning">مزایا و پرداختی‌ها (افزایش حقوق)</option>
-                    <option value="deduction">کسورات (کاهش از خالص پرداختی)</option>
+                    <option value="earning">مزایا و پرداختی‌ها</option>
+                    <option value="deduction">کسورات</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="block font-bold mb-1">روش محاسبه</label>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    روش محاسبه
+                  </label>
                   <select
-                    value={itemForm.calcType}
+                    value={editingGlobalItem.calcType}
                     onChange={(e) =>
-                      setItemForm({
-                        ...itemForm,
+                      setEditingGlobalItem({
+                        ...editingGlobalItem,
                         calcType: e.target.value as SalaryItemCalcType,
                       })
                     }
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
                   >
-                    <option value="monthly">مبلغ ثابت ماهانه</option>
-                    <option value="daily">مبلغ روزانه (× روزهای کارکرد مؤثر)</option>
-                    <option value="hourly">مبلغ ساعتی (× ساعات حضور واقعی)</option>
-                    <option value="percentage">درصدی از حقوق پایه</option>
-                    <option value="percent_of_item">درصدی از یک آیتم دیگر</option>
-                    <option value="formula">محاسبه بر اساس فرمول</option>
-                    <option value="agreed">مبلغ توافقی</option>
+                    {Object.entries(CALC_TYPE_LABELS).map(([k, lbl]) => (
+                      <option key={k} value={k}>
+                        {lbl}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* ردیف دوم: ۴. واحد نمایش | ۵. مبلغ پیش‌فرض | ۶. مستند قانونی */}
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    واحد نمایش (تومان، درصد، ساعت...)
+                  </label>
+                  <input
+                    type="text"
+                    value={editingGlobalItem.unit || ''}
+                    onChange={(e) =>
+                      setEditingGlobalItem({ ...editingGlobalItem, unit: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    مبلغ پیش‌فرض / مبنا (تومان)
+                  </label>
+                  <NumericInput
+                    value={editingGlobalItem.defaultAmount}
+                    onChange={(val) =>
+                      setEditingGlobalItem({ ...editingGlobalItem, defaultAmount: val })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50/50 dark:bg-emerald-950/30 font-black text-emerald-900 dark:text-emerald-200"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    مستند قانونی
+                  </label>
+                  <input
+                    type="text"
+                    value={editingGlobalItem.legalReference || ''}
+                    onChange={(e) =>
+                      setEditingGlobalItem({
+                        ...editingGlobalItem,
+                        legalReference: e.target.value,
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
+                  />
+                </div>
+              </div>
+
+              {/* فیلد نرخ درصد یا فرمول در صورت انتخاب روش درصدی/فرمولی */}
+              {(editingGlobalItem.calcType === 'percentage' ||
+                editingGlobalItem.calcType === 'percent_of_item' ||
+                editingGlobalItem.calcType === 'hourly') && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      نرخ / درصد محاسبه (٪)
+                    </label>
+                    <NumericInput
+                      value={editingGlobalItem.ratePercent ?? 0}
+                      onChange={(val) =>
+                        setEditingGlobalItem({ ...editingGlobalItem, ratePercent: val })
+                      }
+                      className="w-full px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-black"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* گزینه‌های تیکی در بخش پایین */}
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <label className="flex items-center gap-2 font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(editingGlobalItem.applyPartTimeCoefficient)}
+                    onChange={(e) =>
+                      setEditingGlobalItem({
+                        ...editingGlobalItem,
+                        applyPartTimeCoefficient: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 rounded accent-indigo-900"
+                  />
+                  <span>اعمال ضریب پاره‌وقت</span>
+                </label>
+
+                <label className="flex items-center gap-2 font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(editingGlobalItem.applyMonthlyWorkCoefficient)}
+                    onChange={(e) =>
+                      setEditingGlobalItem({
+                        ...editingGlobalItem,
+                        applyMonthlyWorkCoefficient: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 rounded accent-indigo-900"
+                  />
+                  <span>اعمال ضریب کارکرد ماهانه</span>
+                </label>
+
+                <label className="flex items-center gap-2 font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(editingGlobalItem.isInsurable)}
+                    onChange={(e) =>
+                      setEditingGlobalItem({
+                        ...editingGlobalItem,
+                        isInsurable: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 rounded accent-emerald-600"
+                  />
+                  <span>مشمول بیمه</span>
+                </label>
+
+                <label className="flex items-center gap-2 font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(editingGlobalItem.isTaxable)}
+                    onChange={(e) =>
+                      setEditingGlobalItem({
+                        ...editingGlobalItem,
+                        isTaxable: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 rounded accent-amber-600"
+                  />
+                  <span>مشمول مالیات</span>
+                </label>
+
+                <label className="flex items-center gap-2 font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(
+                      editingGlobalItem.showInPayslip !== undefined
+                        ? editingGlobalItem.showInPayslip
+                        : editingGlobalItem.isActive
+                    )}
+                    onChange={(e) =>
+                      setEditingGlobalItem({
+                        ...editingGlobalItem,
+                        isActive: e.target.checked,
+                        showInPayslip: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 rounded accent-indigo-600"
+                  />
+                  <span>نمایش در فیش حقوقی</span>
+                </label>
+
+                <label className="flex items-center gap-2 font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(editingGlobalItem.useCustomAmountOverride)}
+                    onChange={(e) =>
+                      setEditingGlobalItem({
+                        ...editingGlobalItem,
+                        useCustomAmountOverride: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 rounded accent-indigo-600"
+                  />
+                  <span>جایگزینی مبلغ دستی به‌جای بخشنامه</span>
+                </label>
+              </div>
+
+              {/* توضیحات تکمیلی */}
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  توضیحات تکمیلی
+                </label>
+                <input
+                  type="text"
+                  value={editingGlobalItem.description || ''}
+                  onChange={(e) =>
+                    setEditingGlobalItem({
+                      ...editingGlobalItem,
+                      description: e.target.value,
+                    })
+                  }
+                  placeholder="توضیحات دلخواه درباره نحوه محاسبه یا ضوابط داخلی..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                />
+              </div>
+            </div>
+
+            <div className="px-5 py-3 bg-slate-50 dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingGlobalItem(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveGlobalItemModal}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-black bg-indigo-950 hover:bg-indigo-900 text-amber-300 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>ذخیره تغییرات</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================
+          پنجره تعریف آیتم حقوقی جدید (تب ۱)
+         ======================================================================== */}
+      {showNewItemModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-2xl sm:rounded-2xl max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-2xl">
+            <div className="px-5 py-3.5 bg-indigo-950 text-white flex items-center justify-between">
+              <h3 className="text-sm font-black">تعریف آیتم حقوقی سفارشی جدید</h3>
+              <button
+                type="button"
+                onClick={() => setShowNewItemModal(false)}
+                className="text-slate-300 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    عنوان آیتم
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="مثلاً فوق‌العاده جذب یا حق ایاب و ذهاب"
+                    value={newItemDraft.title}
+                    onChange={(e) =>
+                      setNewItemDraft({ ...newItemDraft, title: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    دسته‌بندی آیتم
+                  </label>
+                  <select
+                    value={newItemDraft.category || 'earning'}
+                    onChange={(e) =>
+                      setNewItemDraft({
+                        ...newItemDraft,
+                        category: e.target.value as SalaryItemCategory,
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
+                  >
+                    <option value="earning">مزایا و پرداختی‌ها</option>
+                    <option value="deduction">کسورات</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="block font-bold mb-1">واحد نمایش</label>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    روش محاسبه
+                  </label>
+                  <select
+                    value={newItemDraft.calcType}
+                    onChange={(e) =>
+                      setNewItemDraft({
+                        ...newItemDraft,
+                        calcType: e.target.value as SalaryItemCalcType,
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
+                  >
+                    {Object.entries(CALC_TYPE_LABELS).map(([k, lbl]) => (
+                      <option key={k} value={k}>
+                        {lbl}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    واحد نمایش
+                  </label>
                   <input
                     type="text"
-                    value={itemForm.unit || 'تومان'}
-                    onChange={(e) => setItemForm({ ...itemForm, unit: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                    value={newItemDraft.unit || ''}
+                    onChange={(e) =>
+                      setNewItemDraft({ ...newItemDraft, unit: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    مبلغ پیش‌فرض (تومان)
+                  </label>
+                  <NumericInput
+                    value={newItemDraft.defaultAmount}
+                    onChange={(val) =>
+                      setNewItemDraft({ ...newItemDraft, defaultAmount: val })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50/50 dark:bg-emerald-950/30 font-black"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    مستند قانونی
+                  </label>
+                  <input
+                    type="text"
+                    value={newItemDraft.legalReference || ''}
+                    onChange={(e) =>
+                      setNewItemDraft({ ...newItemDraft, legalReference: e.target.value })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
                   />
                 </div>
               </div>
 
-              {/* تفکیک مقدار قانونی از بخشنامه در برابر مقدار دستی/توافقی + هشدار مغایرت قانونی */}
-              {legalAmountForModal !== null && (
-                <div className="p-4 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="font-extrabold text-amber-900 dark:text-amber-200 flex items-center gap-2">
-                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                      <span>
-                        مقدار قانونی سال {toPersianDigits(currentLaw.year)} از بخشنامه:{' '}
-                        <span className="tabular-nums">
-                          {formatToman(legalAmountForModal)} تومان
-                        </span>
-                      </span>
-                    </div>
-                    <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={Boolean(itemForm.useCustomAmountOverride)}
-                        onChange={(e) =>
-                          setItemForm({
-                            ...itemForm,
-                            useCustomAmountOverride: e.target.checked,
-                            defaultAmount:
-                              e.target.checked && itemForm.defaultAmount === 0
-                                ? legalAmountForModal
-                                : itemForm.defaultAmount,
-                          })
-                        }
-                        className="w-4 h-4 accent-amber-600"
-                      />
-                      <span>جایگزینی با مقدار دستی/توافقی به جای بخشنامه</span>
-                    </label>
-                  </div>
-
-                  {itemForm.useCustomAmountOverride && (
-                    <div className="text-[11px] text-rose-700 dark:text-rose-300 font-bold flex items-start gap-1.5">
-                      <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>
-                        هشدار مغایرت قانونی: این آیتم جزو اقلام مصوب قانونی است. در صورت وارد کردن مبلغ کمتر از مصوبه شورای عالی کار ({formatToman(legalAmountForModal)} تومان)، مسئولیت مغایرت قانونی بر عهده کارفرما خواهد بود.
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* فیلدهای اختصاصی بر اساس نوع محاسبه */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {(itemForm.calcType === 'monthly' ||
-                  itemForm.calcType === 'fixed' ||
-                  itemForm.calcType === 'daily' ||
-                  itemForm.calcType === 'hourly' ||
-                  itemForm.calcType === 'agreed') && (
-                  <div>
-                    <label className="block font-bold mb-1">
-                      مبلغ پیش‌فرض ({itemForm.unit || 'تومان'})
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={itemForm.defaultAmount}
-                      onChange={(e) =>
-                        setItemForm({
-                          ...itemForm,
-                          defaultAmount: Number(e.target.value),
-                        })
-                      }
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold tabular-nums"
-                    />
-                  </div>
-                )}
-
-                {(itemForm.calcType === 'percentage' ||
-                  itemForm.calcType === 'percent_of_item') && (
-                  <div>
-                    <label className="block font-bold mb-1">نرخ درصدی (٪)</label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      min={0}
-                      value={itemForm.ratePercent ?? 0}
-                      onChange={(e) =>
-                        setItemForm({
-                          ...itemForm,
-                          ratePercent: Number(e.target.value),
-                        })
-                      }
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold tabular-nums"
-                    />
-                  </div>
-                )}
-
-                {itemForm.calcType === 'percent_of_item' && (
-                  <div>
-                    <label className="block font-bold mb-1">آیتم مرجع برای محاسبه درصد</label>
-                    <select
-                      value={itemForm.referenceItemCode || 'base_salary'}
-                      onChange={(e) =>
-                        setItemForm({
-                          ...itemForm,
-                          referenceItemCode: e.target.value,
-                        })
-                      }
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
-                    >
-                      {salaryItemConfigs
-                        .filter((c) => c.code !== itemForm.code)
-                        .map((c) => (
-                          <option key={c.code} value={c.code}>
-                            {c.title} ({c.code})
-                          </option>
-                        ))}
-                    </select>
-                  </div>
-                )}
-
-                {itemForm.calcType === 'formula' && (
-                  <div className="sm:col-span-2 space-y-2">
-                    <label className="block font-bold">عبارت فرمول محاسباتی</label>
-                    <input
-                      type="text"
-                      value={itemForm.formulaExpression || ''}
-                      onChange={(e) =>
-                        setItemForm({
-                          ...itemForm,
-                          formulaExpression: e.target.value,
-                        })
-                      }
-                      dir="ltr"
-                      placeholder="مثلاً: base * 0.15 + days * 50000"
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-mono"
-                    />
-                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                      <span className="text-slate-500">متغیرهای مجاز (کلیک برای درج):</span>
-                      {[
-                        { k: 'base', lbl: 'base (حقوق پایه)' },
-                        { k: 'daily', lbl: 'daily (مزد روزانه)' },
-                        { k: 'hourly', lbl: 'hourly (مزد ساعتی)' },
-                        { k: 'days', lbl: 'days (روزهای مؤثر)' },
-                        { k: 'hours', lbl: 'hours (ساعات کار)' },
-                        { k: 'seniority', lbl: 'seniority (پایه سنوات)' },
-                        { k: 'gross', lbl: 'gross (ناخالص فعلی)' },
-                      ].map((v) => (
-                        <button
-                          key={v.k}
-                          type="button"
-                          onClick={() =>
-                            setItemForm((prev) => ({
-                              ...prev,
-                              formulaExpression: `${prev.formulaExpression || ''}${
-                                prev.formulaExpression ? ' + ' : ''
-                              }${v.k}`,
-                            }))
-                          }
-                          className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:border-blue-500 font-mono cursor-pointer"
-                        >
-                          {v.lbl}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* تیک‌های کنترل مشمولیت و ضرایب */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-                <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <label className="flex items-center gap-2 font-bold cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={itemForm.isInsurable}
+                    checked={Boolean(newItemDraft.applyPartTimeCoefficient)}
                     onChange={(e) =>
-                      setItemForm({ ...itemForm, isInsurable: e.target.checked })
-                    }
-                    className="w-4 h-4 accent-blue-600"
-                  />
-                  <span>مشمول بیمه تأمین اجتماعی</span>
-                </label>
-                <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={itemForm.isTaxable}
-                    onChange={(e) =>
-                      setItemForm({ ...itemForm, isTaxable: e.target.checked })
-                    }
-                    className="w-4 h-4 accent-blue-600"
-                  />
-                  <span>مشمول مالیات حقوق</span>
-                </label>
-                <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={itemForm.applyPartTimeCoefficient}
-                    onChange={(e) =>
-                      setItemForm({
-                        ...itemForm,
+                      setNewItemDraft({
+                        ...newItemDraft,
                         applyPartTimeCoefficient: e.target.checked,
                       })
                     }
-                    className="w-4 h-4 accent-[#163B6D]"
+                    className="w-4 h-4 rounded accent-indigo-900"
                   />
                   <span>اعمال ضریب پاره‌وقت</span>
                 </label>
-                <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
+
+                <label className="flex items-center gap-2 font-bold cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={itemForm.applyMonthlyWorkCoefficient}
+                    checked={Boolean(newItemDraft.applyMonthlyWorkCoefficient)}
                     onChange={(e) =>
-                      setItemForm({
-                        ...itemForm,
+                      setNewItemDraft({
+                        ...newItemDraft,
                         applyMonthlyWorkCoefficient: e.target.checked,
-                        applyWorkCoefficient: e.target.checked,
                       })
                     }
-                    className="w-4 h-4 accent-emerald-600"
+                    className="w-4 h-4 rounded accent-indigo-900"
                   />
                   <span>اعمال ضریب کارکرد ماهانه</span>
                 </label>
-                <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
+
+                <label className="flex items-center gap-2 font-bold cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={itemForm.isEditable}
+                    checked={Boolean(newItemDraft.isInsurable)}
                     onChange={(e) =>
-                      setItemForm({ ...itemForm, isEditable: e.target.checked })
+                      setNewItemDraft({ ...newItemDraft, isInsurable: e.target.checked })
                     }
-                    className="w-4 h-4 accent-blue-600"
+                    className="w-4 h-4 rounded accent-emerald-600"
                   />
-                  <span>قابل ویرایش</span>
+                  <span>مشمول بیمه</span>
                 </label>
-                <label className="inline-flex items-center gap-2 font-bold cursor-pointer">
+
+                <label className="flex items-center gap-2 font-bold cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={itemForm.isActive}
+                    checked={Boolean(newItemDraft.isTaxable)}
                     onChange={(e) =>
-                      setItemForm({ ...itemForm, isActive: e.target.checked })
+                      setNewItemDraft({ ...newItemDraft, isTaxable: e.target.checked })
                     }
-                    className="w-4 h-4 accent-emerald-600"
+                    className="w-4 h-4 rounded accent-amber-600"
                   />
-                  <span>فعال در محاسبات</span>
+                  <span>مشمول مالیات</span>
+                </label>
+
+                <label className="flex items-center gap-2 font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(newItemDraft.showInPayslip)}
+                    onChange={(e) =>
+                      setNewItemDraft({
+                        ...newItemDraft,
+                        isActive: e.target.checked,
+                        showInPayslip: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 rounded accent-indigo-600"
+                  />
+                  <span>نمایش در فیش حقوقی</span>
                 </label>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block font-bold mb-1">مستند قانونی / منبع</label>
-                  <input
-                    type="text"
-                    value={itemForm.legalReference}
-                    onChange={(e) =>
-                      setItemForm({ ...itemForm, legalReference: e.target.value })
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                  />
-                </div>
-                <div>
-                  <label className="block font-bold mb-1">توضیحات تکمیلی</label>
-                  <input
-                    type="text"
-                    value={itemForm.description || ''}
-                    onChange={(e) =>
-                      setItemForm({ ...itemForm, description: e.target.value })
-                    }
-                    placeholder="توضیحات اختیاری درباره نحوه پرداخت یا کسر..."
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setShowItemModal(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 font-bold cursor-pointer"
-                >
-                  انصراف
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white font-bold cursor-pointer"
-                >
-                  {editingItemId ? 'ذخیره تغییرات آیتم' : 'ایجاد و فعال‌سازی آیتم جدید'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* مودال تعیین مبلغ/نرخ اختصاصی برای کارمند(ان) مشخص */}
-      {overrideEditItem && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setOverrideEditItem(null)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full p-4 sm:p-5 space-y-4 shadow-2xl"
-          >
-            <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800 gap-2">
-              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
-                تنظیم مبلغ/نرخ اختصاصی — {overrideEditItem.title}
-              </h3>
-              <button
-                type="button"
-                aria-label="بستن"
-                onClick={() => setOverrideEditItem(null)}
-                className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-3 rounded-xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 text-xs text-blue-900 dark:text-blue-200 space-y-1">
               <div>
-                <strong>تعداد کارکنان انتخاب‌شده:</strong>{' '}
-                {toPersianDigits(selectedEmpIds.length)} نفر
-              </div>
-              <div>
-                <strong>بازه زمانی اعمال:</strong> {getTimeScopeLabel()}
-              </div>
-            </div>
-
-            <form onSubmit={handleSaveSpecificAmountOverride} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-bold mb-1">
-                  مبلغ اختصاصی ({overrideEditItem.unit || 'تومان'}) — خالی برای پیروی از پیش‌فرض
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  توضیحات تکمیلی
                 </label>
                 <input
-                  type="number"
-                  min={0}
-                  value={overrideAmountInput}
-                  onChange={(e) => setOverrideAmountInput(e.target.value)}
-                  placeholder="مثلاً: 4500000"
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold tabular-nums"
+                  type="text"
+                  value={newItemDraft.description || ''}
+                  onChange={(e) =>
+                    setNewItemDraft({ ...newItemDraft, description: e.target.value })
+                  }
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
                 />
               </div>
+            </div>
 
-              {(overrideEditItem.calcType === 'percentage' ||
-                overrideEditItem.calcType === 'percent_of_item') && (
-                <div>
-                  <label className="block font-bold mb-1">نرخ درصدی اختصاصی (٪)</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    min={0}
-                    value={overrideRateInput}
-                    onChange={(e) => setOverrideRateInput(e.target.value)}
-                    placeholder="مثلاً: 15"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold tabular-nums"
-                  />
-                </div>
-              )}
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setOverrideEditItem(null)}
-                  className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 font-bold cursor-pointer"
-                >
-                  انصراف
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white font-bold cursor-pointer"
-                >
-                  ثبت تنظیم اختصاصی
-                </button>
-              </div>
-            </form>
+            <div className="px-5 py-3 bg-slate-50 dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowNewItemModal(false)}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                onClick={handleCreateCustomItem}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>ثبت آیتم جدید</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* مودال تأیید شفاف پیش از اعمال تغییرات گروهی / عمومی */}
-      {pendingConfirm && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
-          onClick={() => setPendingConfirm(null)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-lg w-full p-4 sm:p-5 space-y-4 shadow-2xl"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-600 flex items-center justify-center shrink-0">
-                  <AlertTriangle className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                    {pendingConfirm.title}
-                  </h3>
-                  <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
-                    {pendingConfirm.summary}
-                  </p>
-                </div>
+      {/* ========================================================================
+          پنجره تنظیمات ساعت کار کارمند (تب ۲) — محاسبه طبق قانون کار یا تنظیم دستی
+         ======================================================================== */}
+      {editingWorkHoursEmp && workHoursDraft && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-2xl sm:rounded-2xl max-w-3xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+            {/* هدر پنجره ساعت کار */}
+            <div className="px-5 py-4 bg-emerald-900 text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-black">
+                  تنظیمات ساعت کار و نرخ‌های ساعتی: {editingWorkHoursEmp.fullName}
+                </h3>
+                <p className="text-[11px] text-emerald-200 mt-0.5">
+                  کد پرسنلی: {toPersianDigits(editingWorkHoursEmp.personnelCode)} | کارگاه:{' '}
+                  {workshops.find((w) => w.id === editingWorkHoursEmp.workshopId)?.name || '—'} |
+                  قرارداد فعال:{' '}
+                  {contracts.find((c) => c.id === editingWorkHoursEmp.currentContractId)?.title ||
+                    '—'}{' '}
+                  | سال مبنا: {toPersianDigits(referenceLawForTab2.year)}
+                </p>
               </div>
               <button
                 type="button"
-                aria-label="بستن"
-                onClick={() => setPendingConfirm(null)}
-                className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                onClick={() => {
+                  setEditingWorkHoursEmp(null);
+                  setWorkHoursDraft(null);
+                }}
+                className="text-emerald-200 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4 text-xs">
+              {/* انتخاب حالت محاسبه: الف) محاسبه طبق قانون کار | ب) تنظیم دستی */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => handleSwitchWorkHoursMode('labor_law')}
+                  className={`p-3.5 rounded-xl border text-right transition-all cursor-pointer ${
+                    workHoursDraft.mode === 'labor_law'
+                      ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-500 ring-2 ring-emerald-500/20'
+                      : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-black text-emerald-900 dark:text-emerald-200">
+                      الف) محاسبه طبق قانون کار
+                    </span>
+                    {workHoursDraft.mode === 'labor_law' && (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">
+                    محاسبه خودکار نرخ ساعت عادی، اضافه‌کاری (۱.۴)، کسر کار، مأموریت، تعطیل‌کاری و مرخصی از روی بخشنامه سال و قرارداد فعال
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSwitchWorkHoursMode('manual')}
+                  className={`p-3.5 rounded-xl border text-right transition-all cursor-pointer ${
+                    workHoursDraft.mode === 'manual'
+                      ? 'bg-amber-50 dark:bg-amber-950/50 border-amber-500 ring-2 ring-amber-500/20'
+                      : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-black text-amber-900 dark:text-amber-200">
+                      ب) تنظیم دستی (توافقی کارمند)
+                    </span>
+                    {workHoursDraft.mode === 'manual' && (
+                      <CheckCircle2 className="w-4 h-4 text-amber-600" />
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">
+                    تنظیم دستی نرخ ساعت کار، اضافه‌کاری، مأموریت یا الگوی روزهای کاری برای این کارمند بدون تغییر قوانین مرکزی
+                  </p>
+                </button>
+              </div>
+
+              {/* بخش ۱: نرخ‌های ساعتی و مرخصی استحقاقی */}
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+                <div className="font-black text-slate-800 dark:text-slate-100">
+                  ۱. نرخ‌های ساعتی، فوق‌العاده‌ها و مرخصی استحقاقی سالانه
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      نرخ ساعت کار عادی (تومان)
+                    </label>
+                    <NumericInput
+                      value={workHoursDraft.normalHourlyRate ?? 0}
+                      disabled={workHoursDraft.mode === 'labor_law'}
+                      onChange={(val) => {
+                        const mult = workHoursDraft.overtimeMultiplier || 1.4;
+                        const friMult = workHoursDraft.fridayWorkMultiplier || 1.4;
+                        setWorkHoursDraft({
+                          ...workHoursDraft,
+                          normalHourlyRate: val,
+                          overtimeHourlyRate: Math.round(val * mult),
+                          undertimeHourlyRate: val,
+                          fridayWorkHourlyRate: Math.round(val * friMult),
+                        });
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-black disabled:opacity-70"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      ضریب و نرخ یک ساعت اضافه‌کاری (تومان)
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <NumericInput
+                        value={workHoursDraft.overtimeHourlyRate ?? 0}
+                        disabled={workHoursDraft.mode === 'labor_law'}
+                        onChange={(val) =>
+                          setWorkHoursDraft({ ...workHoursDraft, overtimeHourlyRate: val })
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-black disabled:opacity-70"
+                      />
+                      <span className="px-2 py-2 rounded-lg bg-slate-200 dark:bg-slate-700 font-bold text-[11px] shrink-0">
+                        ×{toPersianDigits(workHoursDraft.overtimeMultiplier ?? 1.4)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      نرخ یک ساعت کسر کار (تومان)
+                    </label>
+                    <NumericInput
+                      value={workHoursDraft.undertimeHourlyRate ?? 0}
+                      disabled={workHoursDraft.mode === 'labor_law'}
+                      onChange={(val) =>
+                        setWorkHoursDraft({ ...workHoursDraft, undertimeHourlyRate: val })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-black disabled:opacity-70"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      مبنای محاسبه مأموریت
+                    </label>
+                    <select
+                      value={workHoursDraft.missionCalculationBasis || 'daily_salary'}
+                      disabled={workHoursDraft.mode === 'labor_law'}
+                      onChange={(e) =>
+                        setWorkHoursDraft({
+                          ...workHoursDraft,
+                          missionCalculationBasis: e.target
+                            .value as MissionRateCalculationBasis,
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-bold disabled:opacity-70"
+                    >
+                      <option value="daily_salary">مزد روزانه قرارداد (ماده ۴۶)</option>
+                      <option value="daily_law_min">حداقل روزانه بخشنامه سال</option>
+                      <option value="hourly_custom">نرخ ساعتی توافقی مأموریت</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      نرخ مأموریت (تومان)
+                    </label>
+                    <NumericInput
+                      value={workHoursDraft.missionRate ?? 0}
+                      disabled={workHoursDraft.mode === 'labor_law'}
+                      onChange={(val) =>
+                        setWorkHoursDraft({ ...workHoursDraft, missionRate: val })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-black disabled:opacity-70"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      نرخ کار در روز تعطیل / جمعه (تومان/ساعت)
+                    </label>
+                    <NumericInput
+                      value={workHoursDraft.fridayWorkHourlyRate ?? 0}
+                      disabled={workHoursDraft.mode === 'labor_law'}
+                      onChange={(val) =>
+                        setWorkHoursDraft({
+                          ...workHoursDraft,
+                          fridayWorkHourlyRate: val,
+                          officialHolidayHourlyRate: val,
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-black disabled:opacity-70"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      مرخصی استحقاقی سالانه (بر حسب ساعت)
+                    </label>
+                    <NumericInput
+                      value={workHoursDraft.annualLeaveHours ?? 190.67}
+                      disabled={workHoursDraft.mode === 'labor_law'}
+                      onChange={(val) =>
+                        setWorkHoursDraft({ ...workHoursDraft, annualLeaveHours: val })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-indigo-300 dark:border-indigo-700 bg-indigo-50/50 dark:bg-indigo-950/40 font-black text-indigo-900 dark:text-indigo-200 disabled:opacity-70"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* بخش ۲: الگوی ساعات و روزهای کاری هفته و محاسبه ساعات موظفی ماه */}
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+                <div className="font-black text-slate-800 dark:text-slate-100">
+                  ۲. الگوی ساعت کار روزانه، هفتگی و روزهای کاری قرارداد
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      تعداد روزهای کاری هفته
+                    </label>
+                    <select
+                      value={workHoursDraft.workingDaysPerWeek ?? 6}
+                      disabled={workHoursDraft.mode === 'labor_law'}
+                      onChange={(e) => {
+                        const days = Number(e.target.value) || 6;
+                        const daily = workHoursDraft.dailyWorkHours || 7.33;
+                        const weekly = Number((days * daily).toFixed(2));
+                        const wList =
+                          days === 5
+                            ? ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه']
+                            : ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه'];
+                        const cRest = days === 5 ? ['پنجشنبه'] : [];
+                        setWorkHoursDraft({
+                          ...workHoursDraft,
+                          workingDaysPerWeek: days,
+                          weeklyWorkHours: weekly,
+                          workingDaysList: wList,
+                          contractualRestDays: cRest,
+                        });
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-bold disabled:opacity-70"
+                    >
+                      <option value={6}>۶ روز کاری در هفته (شنبه تا پنجشنبه)</option>
+                      <option value={5}>
+                        ۵ روز کاری در هفته (شنبه تا چهارشنبه — پنجشنبه استراحت قراردادی)
+                      </option>
+                      <option value={4}>۴ روز کاری در هفته (پاره‌وقت)</option>
+                      <option value={3}>۳ روز کاری در هفته (پاره‌وقت)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      ساعت کار روزانه قرارداد
+                    </label>
+                    <NumericInput
+                      value={workHoursDraft.dailyWorkHours ?? 7.33}
+                      disabled={workHoursDraft.mode === 'labor_law'}
+                      onChange={(val) => {
+                        const days = workHoursDraft.workingDaysPerWeek || 6;
+                        setWorkHoursDraft({
+                          ...workHoursDraft,
+                          dailyWorkHours: val,
+                          weeklyWorkHours: Number((val * days).toFixed(2)),
+                        });
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-black disabled:opacity-70"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                      ساعات کار هفتگی قرارداد
+                    </label>
+                    <NumericInput
+                      value={workHoursDraft.weeklyWorkHours ?? 44}
+                      disabled={workHoursDraft.mode === 'labor_law'}
+                      onChange={(val) => {
+                        const days = workHoursDraft.workingDaysPerWeek || 6;
+                        setWorkHoursDraft({
+                          ...workHoursDraft,
+                          weeklyWorkHours: val,
+                          dailyWorkHours: Number((val / Math.max(1, days)).toFixed(2)),
+                        });
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-black disabled:opacity-70"
+                    />
+                  </div>
+                </div>
+
+                {/* نمایش تفکیکی روزهای کاری، استراحت قراردادی و تعطیل هفتگی + پیش‌نمایش ساعات موظفی ماه */}
+                <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-slate-600 dark:text-slate-300">
+                      وضعیت روزهای هفته:
+                    </span>
+                    {ALL_WEEK_DAYS.map((dayName) => {
+                      const isFriday = dayName === (workHoursDraft.weeklyRestDay || 'جمعه');
+                      const isContractualRest = (
+                        workHoursDraft.contractualRestDays || []
+                      ).includes(dayName);
+                      return (
+                        <span
+                          key={dayName}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-bold border ${
+                            isFriday
+                              ? 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/50 dark:text-rose-200'
+                              : isContractualRest
+                              ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-200'
+                              : 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-200'
+                          }`}
+                        >
+                          {dayName}:{' '}
+                          {isFriday
+                            ? 'تعطیل هفتگی قانونی'
+                            : isContractualRest
+                            ? 'استراحت قراردادی'
+                            : `روز کاری (${toPersianDigits(workHoursDraft.dailyWorkHours ?? 7.33)} ساعت)`}
+                        </span>
+                      );
+                    })}
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      ساعات موظفی نمونه در یک ماه ۳۰ روزه (با ۴ جمعه و بدون تعطیل رسمی):
+                    </span>
+                    <span className="font-black text-emerald-700 dark:text-emerald-300 text-xs">
+                      {toPersianDigits(
+                        calculateMonthlyDutyHours({
+                          calendarEmploymentDays: 30,
+                          weeklyPaidFridays: 4,
+                          officialHolidayDays: 0,
+                          dailyWorkHours: workHoursDraft.dailyWorkHours || 7.3333,
+                          workingDaysPerWeek: workHoursDraft.workingDaysPerWeek || 6,
+                        })
+                      )}{' '}
+                      ساعت موظفی در ماه
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingWorkHoursEmp(null);
+                  setWorkHoursDraft(null);
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
+              >
+                انصراف
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveEmployeeWorkHoursModal}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-black bg-emerald-700 hover:bg-emerald-800 text-white shadow-sm cursor-pointer"
+              >
+                <Save className="w-4 h-4" />
+                <span>ذخیره تنظیمات ساعت کار {editingWorkHoursEmp.fullName}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================
+          پنجره پاپ‌آپ ویرایش اختصاصی یک آیتم برای کارمند انتخاب‌شده (تب ۳)
+         ======================================================================== */}
+      {editingPersonItem && selectedPerson && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-2xl sm:rounded-2xl max-w-xl w-full max-h-[92vh] overflow-y-auto shadow-2xl">
+            <div className="px-5 py-3.5 bg-amber-700 text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-black">
+                  ویرایش اختصاصی آیتم: {editingPersonItem.baseConfig.title} (
+                  {editingPersonItem.baseConfig.code.toUpperCase()})
+                </h3>
+                <p className="text-[11px] text-amber-100 mt-0.5">
+                  کارمند: {selectedPerson.fullName} (کد پرسنلی:{' '}
+                  {toPersianDigits(selectedPerson.personnelCode)}) — سال مالی{' '}
+                  {toPersianDigits(selectedYear)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingPersonItem(null)}
+                className="text-amber-100 hover:text-white"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs space-y-1.5">
-              <div>
-                <strong>دامنه مخاطب:</strong> {pendingConfirm.targetScopeLabel} (
-                {toPersianDigits(pendingConfirm.affectedEmployeeCount)} نفر)
-              </div>
-              <div>
-                <strong>بازه زمانی:</strong> {pendingConfirm.timeScopeLabel}
-              </div>
-              {pendingConfirm.affectedEmployeeNames.length > 0 && (
-                <div className="text-[11px] text-slate-500">
-                  <strong>کارکنان مشمول:</strong>{' '}
-                  {pendingConfirm.affectedEmployeeNames.slice(0, 6).join('، ')}
-                  {pendingConfirm.affectedEmployeeNames.length > 6
-                    ? ` و ${toPersianDigits(
-                        pendingConfirm.affectedEmployeeNames.length - 6
-                      )} نفر دیگر`
-                    : ''}
+            <div className="p-5 space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    مبلغ اختصاصی برای این کارمند (تومان)
+                  </label>
+                  <NumericInput
+                    value={editingPersonItem.effectiveAmount}
+                    onChange={(val) =>
+                      setEditingPersonItem({ ...editingPersonItem, effectiveAmount: val })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50/50 dark:bg-amber-950/30 font-black"
+                  />
+                  <div className="text-[10px] text-slate-400 mt-1">
+                    مبلغ عمومی تب اول: {formatToman(editingPersonItem.baseConfig.defaultAmount)}{' '}
+                    تومان
+                  </div>
                 </div>
-              )}
+
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    نرخ / درصد اختصاصی (در صورت درصدی بودن)
+                  </label>
+                  <NumericInput
+                    value={editingPersonItem.effectiveRatePercent}
+                    onChange={(val) =>
+                      setEditingPersonItem({
+                        ...editingPersonItem,
+                        effectiveRatePercent: val,
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-black"
+                  />
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 grid grid-cols-2 sm:grid-cols-3 gap-3">
+                <label className="flex items-center gap-2 font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(editingPersonItem.effectivePartTime)}
+                    onChange={(e) =>
+                      setEditingPersonItem({
+                        ...editingPersonItem,
+                        effectivePartTime: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 rounded accent-amber-600"
+                  />
+                  <span>اعمال ضریب پاره‌وقت</span>
+                </label>
+
+                <label className="flex items-center gap-2 font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(editingPersonItem.effectiveMonthlyWork)}
+                    onChange={(e) =>
+                      setEditingPersonItem({
+                        ...editingPersonItem,
+                        effectiveMonthlyWork: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 rounded accent-amber-600"
+                  />
+                  <span>اعمال ضریب کارکرد ماهانه</span>
+                </label>
+
+                <label className="flex items-center gap-2 font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(editingPersonItem.effectiveInsurable)}
+                    onChange={(e) =>
+                      setEditingPersonItem({
+                        ...editingPersonItem,
+                        effectiveInsurable: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 rounded accent-emerald-600"
+                  />
+                  <span>مشمول بیمه</span>
+                </label>
+
+                <label className="flex items-center gap-2 font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(editingPersonItem.effectiveTaxable)}
+                    onChange={(e) =>
+                      setEditingPersonItem({
+                        ...editingPersonItem,
+                        effectiveTaxable: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 rounded accent-amber-600"
+                  />
+                  <span>مشمول مالیات</span>
+                </label>
+
+                <label className="flex items-center gap-2 font-bold cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(editingPersonItem.effectiveShowInPayslip)}
+                    onChange={(e) =>
+                      setEditingPersonItem({
+                        ...editingPersonItem,
+                        effectiveShowInPayslip: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 rounded accent-indigo-600"
+                  />
+                  <span>نمایش در فیش حقوقی</span>
+                </label>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  توضیحات اختصاصی
+                </label>
+                <input
+                  type="text"
+                  value={editingPersonItem.note}
+                  onChange={(e) =>
+                    setEditingPersonItem({ ...editingPersonItem, note: e.target.value })
+                  }
+                  placeholder="علت یا توضیح تنظیم اختصاصی برای این کارمند..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                />
+              </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2.5 pt-2">
+            <div className="px-5 py-3 bg-slate-50 dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setPendingConfirm(null)}
-                className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold cursor-pointer"
+                onClick={() => setEditingPersonItem(null)}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
               >
                 انصراف
               </button>
               <button
                 type="button"
                 onClick={() => {
-                  const fn = pendingConfirm.onConfirm;
-                  setPendingConfirm(null);
-                  fn();
+                  upsertPersonOverride(selectedPerson, editingPersonItem.baseConfig, {
+                    customAmount: editingPersonItem.effectiveAmount,
+                    ratePercent: editingPersonItem.effectiveRatePercent,
+                    applyPartTimeCoefficient: editingPersonItem.effectivePartTime,
+                    applyMonthlyWorkCoefficient: editingPersonItem.effectiveMonthlyWork,
+                    isInsurable: editingPersonItem.effectiveInsurable,
+                    isTaxable: editingPersonItem.effectiveTaxable,
+                    isActive: editingPersonItem.effectiveShowInPayslip,
+                    showInPayslip: editingPersonItem.effectiveShowInPayslip,
+                    note: editingPersonItem.note,
+                  });
+                  setEditingPersonItem(null);
+                  showToast(
+                    'success',
+                    `تنظیم اختصاصی آیتم «${editingPersonItem.baseConfig.title}» برای «${selectedPerson.fullName}» ذخیره شد.`
+                  );
                 }}
-                className="px-5 py-2 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-black bg-amber-600 hover:bg-amber-700 text-white cursor-pointer"
               >
-                تأیید و اعمال تغییر
+                <Check className="w-4 h-4" />
+                <span>ذخیره تنظیم اختصاصی</span>
               </button>
             </div>
           </div>

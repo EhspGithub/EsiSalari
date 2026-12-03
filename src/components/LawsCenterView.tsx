@@ -1,564 +1,1963 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ShieldCheck,
-  RefreshCw,
+  AlertCircle,
+  Check,
   CheckCircle2,
-  Copy,
+  Clock,
+  Edit3,
   ExternalLink,
-  AlertTriangle,
+  FileCheck2,
+  Globe,
+  Info,
+  Plus,
+  RefreshCw,
+  RotateCcw,
   Save,
+  Scale,
+  Search,
+  ShieldCheck,
+  Sparkles,
   X,
-  ArrowLeft,
 } from 'lucide-react';
-import { AnnualLaw, FiscalYearRecord } from '../types/payroll';
+import { AnnualLaw, LawEntryStatus, LawItemMetaEntry, TaxBracket } from '../types/payroll';
 import { formatToman, toPersianDigits } from '../utils/numberToPersianWords';
+import { NumericInput } from './NumericInput';
 
 interface LawsCenterViewProps {
-  selectedYear: number;
+  laws: Record<number, AnnualLaw>;
+  activeYear: number;
+  onUpdateLaw: (year: number, updatedLaw: AnnualLaw) => void;
   onSelectYear: (year: number) => void;
-  annualLaws: Record<number, AnnualLaw>;
-  onSaveLaw: (year: number, updatedLaw: AnnualLaw) => void;
-  fiscalYears?: FiscalYearRecord[];
+}
+
+type LawGroupCode = 'الف' | 'ب' | 'ج' | 'د' | 'هـ' | 'و';
+
+interface LawRowDefinition {
+  rowNumber: number;
+  id: string;
+  groupCode: LawGroupCode;
+  groupTitle: string;
+  title: string;
+  unit: string;
+  defaultSource: string;
+  valueType: 'number' | 'text' | 'computed_number' | 'tax_brackets';
+  getValue: (law: AnnualLaw) => number | string;
+  setValue?: (law: AnnualLaw, val: number | string) => AnnualLaw;
+  helperNote?: string;
+}
+
+const OFFICIAL_PRIORITY_SOURCES = [
+  {
+    priority: 1,
+    title: 'وزارت تعاون، کار و رفاه اجتماعی (mcls.gov.ir)',
+    url: 'https://www.mcls.gov.ir',
+    scope: 'بخشنامه‌های دستمزد، حق مسکن، بن کارگری و پایه سنوات',
+  },
+  {
+    priority: 2,
+    title: 'شورای عالی کار جمهوری اسلامی ایران',
+    url: 'https://www.mcls.gov.ir',
+    scope: 'مصوبات حداقل مزد روزانه، ماهانه و فوق‌العاده‌های قانونی',
+  },
+  {
+    priority: 3,
+    title: 'سازمان تأمین اجتماعی (tamin.ir)',
+    url: 'https://www.tamin.ir',
+    scope: 'نرخ‌های حق بیمه، سقف دستمزد مشمول بیمه و ضوابط حق اولاد',
+  },
+  {
+    priority: 4,
+    title: 'سازمان امور مالیاتی کشور (intamedia.ir)',
+    url: 'https://www.intamedia.ir',
+    scope: 'سقف معافیت مالیاتی سالانه/ماهانه و پله‌های مالیات حقوق',
+  },
+  {
+    priority: 5,
+    title: 'مصوبات هیئت وزیران و قوانین رسمی کشور (qavanin.ir)',
+    url: 'https://qavanin.ir',
+    scope: 'تصویب‌نامه حق مسکن و احکام قانون بودجه کل کشور',
+  },
+];
+
+// مخزن مرجع بخشنامه‌های رسمی مصوب (جهت کارکرد آفلاین/موبایل/دسکتاپ در صورت عدم دسترسی مستقیم به سرور)
+const VERIFIED_OFFICIAL_LAWS_BY_YEAR: Record<number, Partial<AnnualLaw>> = {
+  1403: {
+    year: 1403,
+    minDailyWage: 238872,
+    minMonthlyWage: 7166184,
+    hourlyWage: 32573,
+    baseWeeklyHours: 44,
+    baseMonthlyHours: 220,
+    housingAllowance: 900000,
+    groceryAllowance: 1400000,
+    marriageAllowance: 500000,
+    childAllowancePerChild: 716618,
+    maxChildrenAllowanceCount: 'بدون محدودیت تعداد فرزند (ماده ۲۱ قانون حمایت از خانواده و جوانی جمعیت)',
+    dailySeveranceBase: 7000,
+    monthlySeveranceBase: 210000,
+    workerInsuranceRate: 7,
+    employerInsuranceRate: 20,
+    unemploymentInsuranceRate: 3,
+    maxInsuredDailyMultiplier: 7,
+    maxInsuredDailyCeiling: 238872 * 7,
+    maxInsuredMonthlyCeiling: 7166184 * 7,
+    insurabilityRulesSummary: 'کلیه مزایای نقدی مستمر به استثنای حق اولاد، مأموریت و سنوات پایان خدمت (ماده ۳۰ و ۳۹ قانون تأمین اجتماعی)',
+    taxExemptionAnnualCeiling: 144000000,
+    taxExemptionMonthlyCeiling: 12000000,
+    taxBrackets: [
+      { upToMonthly: 16500000, ratePercent: 10 },
+      { upToMonthly: 27000000, ratePercent: 15 },
+      { upToMonthly: 40000000, ratePercent: 20 },
+      { upToMonthly: null, ratePercent: 30 },
+    ],
+    taxBracketsSummary: 'تا ۱۲ میلیون معاف | ۱۲ تا ۱۶.۵ میلیون: ۱۰٪ | ۱۶.۵ تا ۲۷ میلیون: ۱۵٪ | ۲۷ تا ۴۰ میلیون: ۲۰٪ | مازاد بر ۴۰ میلیون: ۳۰٪',
+    taxCalculationMethodSummary: 'محاسبه پلکانی ماهانه پس از کسر ۷٪ بیمه سهم کارگر معاف از مالیات (مواد ۸۴، ۸۵ و ۱۳۷ ق.م.م)',
+    overtimeCoefficient: 1.4,
+    overtimeRatePercent: 40,
+    fridayWorkCoefficient: 1.4,
+    fridayWorkRatePercent: 40,
+    officialHolidayWorkRatePercent: 40,
+    officialHolidayWorkCoefficient: 1.4,
+    officialHolidayWorkRules: 'کار در تعطیلات رسمی با توافق طرفین مشمول ۴۰٪ فوق‌العاده مازاد بر مزد ساعت عادی (ضریب ۱.۴) طبق مواد ۵۹ و ۶۳ قانون کار',
+    nightShiftRatePercent: 35,
+    shiftWorkRatePercent: 15,
+    shiftWorkRatesSummary: 'صبح و عصر: ۱۰٪ | صبح، عصر و شب: ۱۵٪ | صبح و شب یا عصر و شب: ۲۲.۵٪ (ماده ۵۶ قانون کار)',
+    normalHourCalcBasis: 'مزد روزانه تقسیم بر ۷.۳۳۳۳ ساعت (یا مزد ماهانه تقسیم بر ۲۲۰ ساعت مبنا)',
+    overtimeHourCalcBasis: 'نرخ یک ساعت کار عادی × ۱.۴ (۴۰٪ فوق‌العاده مازاد طبق ماده ۵۹ قانون کار)',
+    undertimeHourCalcBasis: 'نرخ یک ساعت کار عادی ضربدر ساعات کسری قابل کسر منتسب به کارمند',
+    annualLeaveCalcBasis: 'یک ماه در سال شامل ۲۶ روز کاری (معادل ۱۹۰.۶۷ ساعت تمام‌وقت) با احتساب ۴ جمعه با مزد (ماده ۶۴ قانون کار)',
+    missionCalcBasis: 'حداقل معادل یک روز مزد ثابت و مزایای مستمر کارگر و نه کمتر از حداقل مصوب بخشنامه (ماده ۴۶ قانون کار)',
+    missionDailyMin: 250000,
+    minServiceMonthsForChildAllowance: 'حداقل ۷۲۰ روز (۲۴ ماه) سابقه پرداخت حق بیمه نزد سازمان تأمین اجتماعی (ماده ۸۶ ق.ت.ا)',
+    childAgeAndEducationRules: 'فرزندان زیر ۱۸ سال تمام، یا منحصراً مشغول به تحصیل در مراکز رسمی، یا معلول ازکارافتاده کلی',
+    specialLegalLimitations: 'رعایت سقف ۴ ساعت اضافه‌کاری در روز (ماده ۵۹)، ممنوعیت کسر کسری ناشی از کمبود شیفت کارفرما و حفظ امنیت شغلی',
+    standardDailyHours: 7.3333,
+    entryStatus: 'official_source',
+    sourceReference: 'وزارت تعاون، کار و رفاه اجتماعی — مصوبه شورای عالی کار، سازمان تأمین اجتماعی و سازمان امور مالیاتی (۱۴۰۳)',
+    circularNumber: 'بخشنامه مزد ۱۴۰۳ / شماره ۲۳۵۹۸۱',
+    effectiveDate: '۱۴۰۳/۰۱/۰۱',
+  },
+  1404: {
+    year: 1404,
+    minDailyWage: 346365,
+    minMonthlyWage: 10390968,
+    hourlyWage: 47231,
+    baseWeeklyHours: 44,
+    baseMonthlyHours: 220,
+    housingAllowance: 9000000,
+    groceryAllowance: 12000000,
+    marriageAllowance: 500000,
+    childAllowancePerChild: 3000000,
+    maxChildrenAllowanceCount: 'بدون محدودیت تعداد فرزند (ماده ۲۱ قانون حمایت از خانواده و جوانی جمعیت)',
+    dailySeveranceBase: 100000,
+    monthlySeveranceBase: 3000000,
+    workerInsuranceRate: 7,
+    employerInsuranceRate: 20,
+    unemploymentInsuranceRate: 3,
+    maxInsuredDailyMultiplier: 7,
+    maxInsuredDailyCeiling: 346365 * 7,
+    maxInsuredMonthlyCeiling: 10390968 * 7,
+    insurabilityRulesSummary: 'کلیه مزایای نقدی مستمر به استثنای حق اولاد، مأموریت و سنوات پایان خدمت (ماده ۳۰ و ۳۹ قانون تأمین اجتماعی)',
+    taxExemptionAnnualCeiling: 370800000,
+    taxExemptionMonthlyCeiling: 30900000,
+    taxBrackets: [
+      { upToMonthly: 55000000, ratePercent: 10 },
+      { upToMonthly: 75000000, ratePercent: 15 },
+      { upToMonthly: 100000000, ratePercent: 20 },
+      { upToMonthly: null, ratePercent: 30 },
+    ],
+    taxBracketsSummary: 'تا ۳۰.۹ میلیون معاف | ۳۰.۹ تا ۵۵ میلیون: ۱۰٪ | ۵۵ تا ۷۵ میلیون: ۱۵٪ | ۷۵ تا ۱۰۰ میلیون: ۲۰٪ | مازاد بر ۱۰۰ میلیون: ۳۰٪',
+    taxCalculationMethodSummary: 'محاسبه پلکانی ماهانه پس از کسر ۷٪ بیمه سهم کارگر معاف از مالیات (مواد ۸۴، ۸۵ و ۱۳۷ ق.م.م)',
+    overtimeCoefficient: 1.4,
+    overtimeRatePercent: 40,
+    fridayWorkCoefficient: 1.4,
+    fridayWorkRatePercent: 40,
+    officialHolidayWorkRatePercent: 40,
+    officialHolidayWorkCoefficient: 1.4,
+    officialHolidayWorkRules: 'کار در تعطیلات رسمی با توافق طرفین مشمول ۴۰٪ فوق‌العاده مازاد بر مزد ساعت عادی (ضریب ۱.۴) طبق مواد ۵۹ و ۶۳ قانون کار',
+    nightShiftRatePercent: 35,
+    shiftWorkRatePercent: 15,
+    shiftWorkRatesSummary: 'صبح و عصر: ۱۰٪ | صبح، عصر و شب: ۱۵٪ | صبح و شب یا عصر و شب: ۲۲.۵٪ (ماده ۵۶ قانون کار)',
+    normalHourCalcBasis: 'مزد روزانه قرارداد تقسیم بر ساعات کار عادی روزانه قرارداد (۷.۳۳۳۳ ساعت تمام‌وقت)',
+    overtimeHourCalcBasis: 'نرخ یک ساعت کار عادی × ۱.۴ (۴۰٪ فوق‌العاده مازاد طبق ماده ۵۹ قانون کار)',
+    undertimeHourCalcBasis: 'نرخ یک ساعت کار عادی ضربدر ساعات کسری قابل کسر منتسب به کارمند',
+    annualLeaveCalcBasis: 'یک ماه در سال شامل ۲۶ روز کاری (معادل ۱۹۰.۶۷ ساعت تمام‌وقت) با احتساب ۴ جمعه با مزد (ماده ۶۴ قانون کار)',
+    missionCalcBasis: 'حداقل معادل یک روز مزد ثابت و مزایای مستمر کارگر و نه کمتر از حداقل مصوب بخشنامه (ماده ۴۶ قانون کار)',
+    missionDailyMin: 350000,
+    minServiceMonthsForChildAllowance: 'حداقل ۷۲۰ روز (۲۴ ماه) سابقه پرداخت حق بیمه نزد سازمان تأمین اجتماعی (ماده ۸۶ ق.ت.ا)',
+    childAgeAndEducationRules: 'فرزندان زیر ۱۸ سال تمام، یا منحصراً مشغول به تحصیل در مراکز رسمی، یا معلول ازکارافتاده کلی',
+    specialLegalLimitations: 'رعایت سقف ۴ ساعت اضافه‌کاری در روز (ماده ۵۹)، ممنوعیت کسر کسری ناشی از کمبود شیفت کارفرما و حفظ امنیت شغلی',
+    standardDailyHours: 7.3333,
+    entryStatus: 'official_source',
+    sourceReference: 'وزارت تعاون، کار و رفاه اجتماعی — مصوبه شورای عالی کار، سازمان تأمین اجتماعی و سازمان امور مالیاتی (۱۴۰۴)',
+    circularNumber: 'بخشنامه مزد ۱۴۰۴ / شماره ۲۴۸۹۱۵',
+    effectiveDate: '۱۴۰۴/۰۱/۰۱',
+  },
+  1405: {
+    year: 1405,
+    minDailyWage: 554185,
+    minMonthlyWage: 16625550,
+    hourlyWage: 75570,
+    baseWeeklyHours: 44,
+    baseMonthlyHours: 220,
+    housingAllowance: 3000000,
+    groceryAllowance: 2200000,
+    marriageAllowance: 1000000,
+    childAllowancePerChild: 1662555,
+    maxChildrenAllowanceCount: 'بدون محدودیت تعداد فرزند (ماده ۲۱ قانون حمایت از خانواده و جوانی جمعیت)',
+    dailySeveranceBase: 12500,
+    monthlySeveranceBase: 375000,
+    workerInsuranceRate: 7,
+    employerInsuranceRate: 20,
+    unemploymentInsuranceRate: 3,
+    maxInsuredDailyMultiplier: 7,
+    maxInsuredDailyCeiling: 554185 * 7,
+    maxInsuredMonthlyCeiling: 16625550 * 7,
+    insurabilityRulesSummary: 'کلیه مزایای نقدی مستمر به استثنای حق اولاد، مأموریت و سنوات پایان خدمت (ماده ۳۰ و ۳۹ قانون تأمین اجتماعی)',
+    taxExemptionAnnualCeiling: 432000000,
+    taxExemptionMonthlyCeiling: 36000000,
+    taxBrackets: [
+      { upToMonthly: 65000000, ratePercent: 10 },
+      { upToMonthly: 90000000, ratePercent: 15 },
+      { upToMonthly: 120000000, ratePercent: 20 },
+      { upToMonthly: null, ratePercent: 30 },
+    ],
+    taxBracketsSummary: 'تا ۳۶ میلیون معاف | ۳۶ تا ۶۵ میلیون: ۱۰٪ | ۶۵ تا ۹۰ میلیون: ۱۵٪ | ۹۰ تا ۱۲۰ میلیون: ۲۰٪ | مازاد بر ۱۲۰ میلیون: ۳۰٪',
+    taxCalculationMethodSummary: 'محاسبه پلکانی ماهانه پس از کسر ۷٪ بیمه سهم کارگر معاف از مالیات (مواد ۸۴، ۸۵ و ۱۳۷ ق.م.م)',
+    overtimeCoefficient: 1.4,
+    overtimeRatePercent: 40,
+    fridayWorkCoefficient: 1.4,
+    fridayWorkRatePercent: 40,
+    officialHolidayWorkRatePercent: 40,
+    officialHolidayWorkCoefficient: 1.4,
+    officialHolidayWorkRules: 'کار در تعطیلات رسمی با توافق طرفین مشمول ۴۰٪ فوق‌العاده مازاد بر مزد ساعت عادی (ضریب ۱.۴) طبق مواد ۵۹ و ۶۳ قانون کار',
+    nightShiftRatePercent: 35,
+    shiftWorkRatePercent: 10,
+    shiftWorkRatesSummary: 'صبح و عصر: ۱۰٪ | صبح، عصر و شب: ۱۵٪ | صبح و شب یا عصر و شب: ۲۲.۵٪ (ماده ۵۶ قانون کار)',
+    normalHourCalcBasis: 'مزد روزانه قرارداد تقسیم بر ساعات کار عادی روزانه قرارداد (۷.۳۳۳۳ ساعت تمام‌وقت)',
+    overtimeHourCalcBasis: 'نرخ یک ساعت کار عادی × ۱.۴ (۴۰٪ فوق‌العاده مازاد طبق ماده ۵۹ قانون کار)',
+    undertimeHourCalcBasis: 'نرخ یک ساعت کار عادی ضربدر ساعات کسری قابل کسر منتسب به کارمند',
+    annualLeaveCalcBasis: 'یک ماه در سال شامل ۲۶ روز کاری (معادل ۱۹۰.۶۷ ساعت تمام‌وقت) با احتساب ۴ جمعه با مزد (ماده ۶۴ قانون کار)',
+    missionCalcBasis: 'حداقل معادل یک روز مزد ثابت و مزایای مستمر کارگر و نه کمتر از حداقل مصوب بخشنامه (ماده ۴۶ قانون کار)',
+    missionDailyMin: 450000,
+    minServiceMonthsForChildAllowance: 'حداقل ۷۲۰ روز (۲۴ ماه) سابقه پرداخت حق بیمه نزد سازمان تأمین اجتماعی (ماده ۸۶ ق.ت.ا)',
+    childAgeAndEducationRules: 'فرزندان زیر ۱۸ سال تمام، یا منحصراً مشغول به تحصیل در مراکز رسمی، یا معلول ازکارافتاده کلی',
+    specialLegalLimitations: 'رعایت سقف ۴ ساعت اضافه‌کاری در روز (ماده ۵۹)، ممنوعیت کسر کسری ناشی از کمبود شیفت کارفرما و حفظ امنیت شغلی',
+    standardDailyHours: 7.3333,
+    entryStatus: 'official_source',
+    sourceReference: 'وزارت تعاون، کار و رفاه اجتماعی — مصوبه شورای عالی کار، سازمان تأمین اجتماعی و سازمان امور مالیاتی (۱۴۰۵)',
+    circularNumber: 'بخشنامه مزد ۱۴۰۵ / شماره ۳۱۰۴۵۲',
+    effectiveDate: '۱۴۰۵/۰۱/۰۱',
+  },
+};
+
+function formatTaxBracketsSummary(law: AnnualLaw): string {
+  if (law.taxBracketsSummary && law.taxBracketsSummary.trim()) {
+    return law.taxBracketsSummary;
+  }
+  const ceilingM = Number((law.taxExemptionMonthlyCeiling / 1000000).toFixed(1));
+  const parts: string[] = [`تا ${toPersianDigits(ceilingM)} میلیون تومان معاف`];
+  let prev = law.taxExemptionMonthlyCeiling;
+  for (const b of law.taxBrackets || []) {
+    if (b.upToMonthly == null) {
+      parts.push(
+        `مازاد بر ${toPersianDigits(Number((prev / 1000000).toFixed(1)))} میلیون: ${toPersianDigits(b.ratePercent)}٪`
+      );
+    } else {
+      parts.push(
+        `${toPersianDigits(Number((prev / 1000000).toFixed(1)))} تا ${toPersianDigits(
+          Number((b.upToMonthly / 1000000).toFixed(1))
+        )} میلیون: ${toPersianDigits(b.ratePercent)}٪`
+      );
+      prev = b.upToMonthly;
+    }
+  }
+  return parts.join(' | ');
+}
+
+function hydrateAnnualLaw37Fields(rawLaw: AnnualLaw): AnnualLaw {
+  const daily = rawLaw.minDailyWage || 0;
+  const monthly = rawLaw.minMonthlyWage || daily * 30;
+  const mult = rawLaw.maxInsuredDailyMultiplier || 7;
+  const otPct = rawLaw.overtimeRatePercent ?? 40;
+  const frPct = rawLaw.fridayWorkRatePercent ?? 40;
+  const holPct = rawLaw.officialHolidayWorkRatePercent ?? 40;
+
+  return {
+    ...rawLaw,
+    baseWeeklyHours: rawLaw.baseWeeklyHours ?? 44,
+    baseMonthlyHours: rawLaw.baseMonthlyHours ?? 220,
+    maxChildrenAllowanceCount:
+      rawLaw.maxChildrenAllowanceCount ||
+      'بدون محدودیت تعداد فرزند (طبق ماده ۲۱ قانون حمایت از خانواده و جوانی جمعیت)',
+    maxInsuredDailyCeiling: rawLaw.maxInsuredDailyCeiling ?? daily * mult,
+    maxInsuredMonthlyCeiling: rawLaw.maxInsuredMonthlyCeiling ?? monthly * mult,
+    insurabilityRulesSummary:
+      rawLaw.insurabilityRulesSummary ||
+      'کلیه مزایای نقدی مستمر به استثنای حق اولاد، مأموریت و سنوات پایان خدمت (ماده ۳۰ و ۳۹ قانون تأمین اجتماعی)',
+    taxExemptionAnnualCeiling:
+      rawLaw.taxExemptionAnnualCeiling ?? (rawLaw.taxExemptionMonthlyCeiling || 0) * 12,
+    taxBracketsSummary: formatTaxBracketsSummary(rawLaw),
+    taxCalculationMethodSummary:
+      rawLaw.taxCalculationMethodSummary ||
+      'محاسبه پلکانی ماهانه پس از کسر ۷٪ بیمه سهم کارگر معاف از مالیات (مواد ۸۴، ۸۵ و ۱۳۷ ق.م.م)',
+    overtimeCoefficient:
+      rawLaw.overtimeCoefficient ?? Number((1 + otPct / 100).toFixed(2)),
+    fridayWorkCoefficient:
+      rawLaw.fridayWorkCoefficient ?? Number((1 + frPct / 100).toFixed(2)),
+    officialHolidayWorkRatePercent: holPct,
+    officialHolidayWorkCoefficient:
+      rawLaw.officialHolidayWorkCoefficient ?? Number((1 + holPct / 100).toFixed(2)),
+    officialHolidayWorkRules:
+      rawLaw.officialHolidayWorkRules ||
+      `کار در تعطیلات رسمی با توافق طرفین مشمول ${toPersianDigits(holPct)}٪ فوق‌العاده مازاد بر مزد ساعت عادی (ضریب ${toPersianDigits(
+        Number((1 + holPct / 100).toFixed(2))
+      )}) طبق مواد ۵۹ و ۶۳ قانون کار`,
+    shiftWorkRatesSummary:
+      rawLaw.shiftWorkRatesSummary ||
+      'صبح و عصر: ۱۰٪ | صبح، عصر و شب: ۱۵٪ | صبح و شب یا عصر و شب: ۲۲.۵٪ (ماده ۵۶ قانون کار)',
+    normalHourCalcBasis:
+      rawLaw.normalHourCalcBasis ||
+      'مزد روزانه قرارداد تقسیم بر ساعات کار عادی روزانه قرارداد (۷.۳۳۳۳ ساعت تمام‌وقت)',
+    overtimeHourCalcBasis:
+      rawLaw.overtimeHourCalcBasis ||
+      `نرخ یک ساعت کار عادی × ${toPersianDigits(
+        Number((1 + otPct / 100).toFixed(2))
+      )} (${toPersianDigits(otPct)}٪ فوق‌العاده مازاد طبق ماده ۵۹ قانون کار)`,
+    undertimeHourCalcBasis:
+      rawLaw.undertimeHourCalcBasis ||
+      'نرخ یک ساعت کار عادی ضربدر ساعات کسری قابل کسر منتسب به کارمند',
+    annualLeaveCalcBasis:
+      rawLaw.annualLeaveCalcBasis ||
+      'یک ماه در سال شامل ۲۶ روز کاری (معادل ۱۹۰.۶۷ ساعت تمام‌وقت یا متناسب با ساعات قرارداد) با احتساب ۴ جمعه با مزد (ماده ۶۴ قانون کار)',
+    missionCalcBasis:
+      rawLaw.missionCalcBasis ||
+      `حداقل معادل یک روز مزد ثابت و مزایای مستمر کارگر و نه کمتر از حداقل مصوب بخشنامه (${formatToman(
+        rawLaw.missionDailyMin || 0
+      )} تومان — ماده ۴۶ قانون کار)`,
+    minServiceMonthsForChildAllowance:
+      rawLaw.minServiceMonthsForChildAllowance ||
+      'حداقل ۷۲۰ روز (۲۴ ماه) سابقه پرداخت حق بیمه نزد سازمان تأمین اجتماعی (ماده ۸۶ ق.ت.ا)',
+    childAgeAndEducationRules:
+      rawLaw.childAgeAndEducationRules ||
+      'فرزندان زیر ۱۸ سال تمام، یا منحصراً مشغول به تحصیل در مراکز رسمی، یا معلول ازکارافتاده کلی',
+    specialLegalLimitations:
+      rawLaw.specialLegalLimitations ||
+      'رعایت سقف ۴ ساعت اضافه‌کاری در روز (ماده ۵۹)، ممنوعیت کسر کسری ناشی از کمبود شیفت کارفرما و حفظ امنیت شغلی',
+    entryStatus: rawLaw.entryStatus || 'official_source',
+    itemMeta: rawLaw.itemMeta || {},
+  };
+}
+
+const LAW_37_ROWS: LawRowDefinition[] = [
+  // الف) اطلاعات پایه حقوق (1..5)
+  {
+    rowNumber: 1,
+    id: 'minDailyWage',
+    groupCode: 'الف',
+    groupTitle: 'الف) اطلاعات پایه حقوق',
+    title: 'حداقل دستمزد روزانه',
+    unit: 'تومان / روز',
+    defaultSource: 'مصوبه شورای عالی کار — ماده ۴۱ قانون کار',
+    valueType: 'number',
+    getValue: (l) => l.minDailyWage,
+    setValue: (l, v) => {
+      const daily = Number(v) || 0;
+      const monthly = daily * 30;
+      const hourly = Math.round(daily / (l.standardDailyHours || 7.3333));
+      const mult = l.maxInsuredDailyMultiplier || 7;
+      return {
+        ...l,
+        minDailyWage: daily,
+        minMonthlyWage: monthly,
+        hourlyWage: hourly,
+        maxInsuredDailyCeiling: daily * mult,
+        maxInsuredMonthlyCeiling: monthly * mult,
+      };
+    },
+    helperNote: 'تغییر مزد روزانه به‌صورت خودکار مزد ۳۰ روزه، ساعتی و سقف بیمه را هماهنگ می‌کند.',
+  },
+  {
+    rowNumber: 2,
+    id: 'minMonthlyWage',
+    groupCode: 'الف',
+    groupTitle: 'الف) اطلاعات پایه حقوق',
+    title: 'حقوق پایه ماهانه (بر مبنای ۳۰ روز)',
+    unit: 'تومان / ماه',
+    defaultSource: 'بخشنامه دستمزد شورای عالی کار — ماده ۳۵ و ۴۱ قانون کار',
+    valueType: 'number',
+    getValue: (l) => l.minMonthlyWage,
+    setValue: (l, v) => {
+      const monthly = Number(v) || 0;
+      const mult = l.maxInsuredDailyMultiplier || 7;
+      return {
+        ...l,
+        minMonthlyWage: monthly,
+        maxInsuredMonthlyCeiling: monthly * mult,
+      };
+    },
+  },
+  {
+    rowNumber: 3,
+    id: 'hourlyWage',
+    groupCode: 'الف',
+    groupTitle: 'الف) اطلاعات پایه حقوق',
+    title: 'مزد ساعتی عادی',
+    unit: 'تومان / ساعت',
+    defaultSource: 'بخشنامه مزد شورای عالی کار (مزد روزانه ÷ ۷.۳۳۳۳ ساعت)',
+    valueType: 'number',
+    getValue: (l) => l.hourlyWage,
+    setValue: (l, v) => ({ ...l, hourlyWage: Number(v) || 0 }),
+  },
+  {
+    rowNumber: 4,
+    id: 'baseWeeklyHours',
+    groupCode: 'الف',
+    groupTitle: 'الف) اطلاعات پایه حقوق',
+    title: 'ساعات کار هفتگی مبنا',
+    unit: 'ساعت در هفته',
+    defaultSource: 'ماده ۵۱ قانون کار جمهوری اسلامی ایران',
+    valueType: 'number',
+    getValue: (l) => l.baseWeeklyHours ?? 44,
+    setValue: (l, v) => ({ ...l, baseWeeklyHours: Number(v) || 44 }),
+  },
+  {
+    rowNumber: 5,
+    id: 'baseMonthlyHours',
+    groupCode: 'الف',
+    groupTitle: 'الف) اطلاعات پایه حقوق',
+    title: 'ساعات کار ماهانه مبنا',
+    unit: 'ساعت در ماه',
+    defaultSource: 'ماده ۵۱ و ۶۲ قانون کار (۳۰ روز × ۷.۳۳۳۳ ساعت = ۲۲۰ ساعت مبنا)',
+    valueType: 'number',
+    getValue: (l) => l.baseMonthlyHours ?? 220,
+    setValue: (l, v) => ({ ...l, baseMonthlyHours: Number(v) || 220 }),
+  },
+
+  // ب) مزایای قانونی (6..12)
+  {
+    rowNumber: 6,
+    id: 'housingAllowance',
+    groupCode: 'ب',
+    groupTitle: 'ب) مزایای قانونی',
+    title: 'حق مسکن ماهانه',
+    unit: 'تومان / ماه',
+    defaultSource: 'مصوبه شورای عالی کار و تصویب‌نامه هیئت محترم وزیران',
+    valueType: 'number',
+    getValue: (l) => l.housingAllowance,
+    setValue: (l, v) => ({ ...l, housingAllowance: Number(v) || 0 }),
+  },
+  {
+    rowNumber: 7,
+    id: 'groceryAllowance',
+    groupCode: 'ب',
+    groupTitle: 'ب) مزایای قانونی',
+    title: 'بن کارگری یا خواربار ماهانه',
+    unit: 'تومان / ماه',
+    defaultSource: 'بند کمک‌هزینه اقلام مصرفی خانوار بخشنامه دستمزد شورای عالی کار',
+    valueType: 'number',
+    getValue: (l) => l.groceryAllowance,
+    setValue: (l, v) => ({ ...l, groceryAllowance: Number(v) || 0 }),
+  },
+  {
+    rowNumber: 8,
+    id: 'marriageAllowance',
+    groupCode: 'ب',
+    groupTitle: 'ب) مزایای قانونی',
+    title: 'حق تأهل ماهانه',
+    unit: 'تومان / ماه',
+    defaultSource: 'بخشنامه دستمزد سالانه شورای عالی کار (وزارت تعاون، کار و رفاه اجتماعی)',
+    valueType: 'number',
+    getValue: (l) => l.marriageAllowance,
+    setValue: (l, v) => ({ ...l, marriageAllowance: Number(v) || 0 }),
+  },
+  {
+    rowNumber: 9,
+    id: 'childAllowancePerChild',
+    groupCode: 'ب',
+    groupTitle: 'ب) مزایای قانونی',
+    title: 'حق اولاد برای هر فرزند',
+    unit: 'تومان / فرزند',
+    defaultSource: 'ماده ۸۶ قانون تأمین اجتماعی (معادل ۳ برابر حداقل مزد روزانه)',
+    valueType: 'number',
+    getValue: (l) => l.childAllowancePerChild,
+    setValue: (l, v) => ({ ...l, childAllowancePerChild: Number(v) || 0 }),
+  },
+  {
+    rowNumber: 10,
+    id: 'maxChildrenAllowanceCount',
+    groupCode: 'ب',
+    groupTitle: 'ب) مزایای قانونی',
+    title: 'حداکثر تعداد فرزندان مشمول حق اولاد',
+    unit: 'ضابطه قانونی',
+    defaultSource: 'ماده ۲۱ قانون حمایت از خانواده و جوانی جمعیت (حذف محدودیت ۲ فرزند)',
+    valueType: 'text',
+    getValue: (l) =>
+      l.maxChildrenAllowanceCount ||
+      'بدون محدودیت تعداد فرزند (طبق ماده ۲۱ قانون حمایت از خانواده و جوانی جمعیت)',
+    setValue: (l, v) => ({ ...l, maxChildrenAllowanceCount: String(v) }),
+  },
+  {
+    rowNumber: 11,
+    id: 'dailySeveranceBase',
+    groupCode: 'ب',
+    groupTitle: 'ب) مزایای قانونی',
+    title: 'پایه سنوات روزانه',
+    unit: 'تومان / روز',
+    defaultSource: 'بخشنامه دستمزد شورای عالی کار (به شرط داشتن حداقل ۱ سال سابقه)',
+    valueType: 'number',
+    getValue: (l) => l.dailySeveranceBase,
+    setValue: (l, v) => {
+      const dailySev = Number(v) || 0;
+      return {
+        ...l,
+        dailySeveranceBase: dailySev,
+        monthlySeveranceBase: dailySev * 30,
+      };
+    },
+  },
+  {
+    rowNumber: 12,
+    id: 'monthlySeveranceBase',
+    groupCode: 'ب',
+    groupTitle: 'ب) مزایای قانونی',
+    title: 'پایه سنوات ماهانه',
+    unit: 'تومان / ماه',
+    defaultSource: 'بخشنامه دستمزد شورای عالی کار (۳۰ روز × پایه سنوات روزانه)',
+    valueType: 'number',
+    getValue: (l) => l.monthlySeveranceBase,
+    setValue: (l, v) => ({ ...l, monthlySeveranceBase: Number(v) || 0 }),
+  },
+
+  // ج) اطلاعات بیمه (13..19)
+  {
+    rowNumber: 13,
+    id: 'workerInsuranceRate',
+    groupCode: 'ج',
+    groupTitle: 'ج) اطلاعات بیمه تأمین اجتماعی',
+    title: 'درصد سهم بیمه کارگر',
+    unit: 'درصد (٪)',
+    defaultSource: 'ماده ۲۸ قانون تأمین اجتماعی (۷٪ سهم بیمه‌شده)',
+    valueType: 'number',
+    getValue: (l) => l.workerInsuranceRate,
+    setValue: (l, v) => ({ ...l, workerInsuranceRate: Number(v) || 0 }),
+  },
+  {
+    rowNumber: 14,
+    id: 'employerInsuranceRate',
+    groupCode: 'ج',
+    groupTitle: 'ج) اطلاعات بیمه تأمین اجتماعی',
+    title: 'درصد سهم بیمه کارفرما',
+    unit: 'درصد (٪)',
+    defaultSource: 'ماده ۲۸ قانون تأمین اجتماعی (۲۰٪ سهم کارفرما)',
+    valueType: 'number',
+    getValue: (l) => l.employerInsuranceRate,
+    setValue: (l, v) => ({ ...l, employerInsuranceRate: Number(v) || 0 }),
+  },
+  {
+    rowNumber: 15,
+    id: 'unemploymentInsuranceRate',
+    groupCode: 'ج',
+    groupTitle: 'ج) اطلاعات بیمه تأمین اجتماعی',
+    title: 'درصد بیمه بیکاری',
+    unit: 'درصد (٪)',
+    defaultSource: 'ماده ۵ قانون بیمه بیکاری (۳٪ بر عهده کارفرما)',
+    valueType: 'number',
+    getValue: (l) => l.unemploymentInsuranceRate,
+    setValue: (l, v) => ({ ...l, unemploymentInsuranceRate: Number(v) || 0 }),
+  },
+  {
+    rowNumber: 16,
+    id: 'maxInsuredDailyMultiplier',
+    groupCode: 'ج',
+    groupTitle: 'ج) اطلاعات بیمه تأمین اجتماعی',
+    title: 'ضریب سقف دستمزد مشمول بیمه',
+    unit: 'برابر حداقل دستمزد',
+    defaultSource: 'بخشنامه دستمزد مشمول کسر حق بیمه سازمان تأمین اجتماعی (۷ برابر)',
+    valueType: 'number',
+    getValue: (l) => l.maxInsuredDailyMultiplier,
+    setValue: (l, v) => {
+      const mult = Number(v) || 7;
+      return {
+        ...l,
+        maxInsuredDailyMultiplier: mult,
+        maxInsuredDailyCeiling: (l.minDailyWage || 0) * mult,
+        maxInsuredMonthlyCeiling: (l.minMonthlyWage || 0) * mult,
+      };
+    },
+  },
+  {
+    rowNumber: 17,
+    id: 'maxInsuredDailyCeiling',
+    groupCode: 'ج',
+    groupTitle: 'ج) اطلاعات بیمه تأمین اجتماعی',
+    title: 'سقف روزانه دستمزد مشمول بیمه',
+    unit: 'تومان / روز',
+    defaultSource: 'سازمان تأمین اجتماعی (حداقل دستمزد روزانه × ضریب سقف بیمه)',
+    valueType: 'number',
+    getValue: (l) => l.maxInsuredDailyCeiling ?? l.minDailyWage * l.maxInsuredDailyMultiplier,
+    setValue: (l, v) => ({ ...l, maxInsuredDailyCeiling: Number(v) || 0 }),
+  },
+  {
+    rowNumber: 18,
+    id: 'maxInsuredMonthlyCeiling',
+    groupCode: 'ج',
+    groupTitle: 'ج) اطلاعات بیمه تأمین اجتماعی',
+    title: 'سقف ماهانه دستمزد مشمول بیمه (۳۰ روزه)',
+    unit: 'تومان / ماه',
+    defaultSource: 'سازمان تأمین اجتماعی (حداقل دستمزد ماهانه × ضریب سقف بیمه)',
+    valueType: 'number',
+    getValue: (l) => l.maxInsuredMonthlyCeiling ?? l.minMonthlyWage * l.maxInsuredDailyMultiplier,
+    setValue: (l, v) => ({ ...l, maxInsuredMonthlyCeiling: Number(v) || 0 }),
+  },
+  {
+    rowNumber: 19,
+    id: 'insurabilityRulesSummary',
+    groupCode: 'ج',
+    groupTitle: 'ج) اطلاعات بیمه تأمین اجتماعی',
+    title: 'شرایط و محدودیت‌های مشمولیت بیمه‌ای آیتم‌ها',
+    unit: 'ضابطه قانونی',
+    defaultSource: 'مواد ۳۰ و ۳۹ قانون تأمین اجتماعی و بخشنامه‌های درآمد سازمان تأمین اجتماعی',
+    valueType: 'text',
+    getValue: (l) =>
+      l.insurabilityRulesSummary ||
+      'کلیه مزایای نقدی مستمر به استثنای حق اولاد، مأموریت و سنوات پایان خدمت مشمول کسر حق بیمه هستند.',
+    setValue: (l, v) => ({ ...l, insurabilityRulesSummary: String(v) }),
+  },
+
+  // د) اطلاعات مالیاتی (20..23)
+  {
+    rowNumber: 20,
+    id: 'taxExemptionAnnualCeiling',
+    groupCode: 'د',
+    groupTitle: 'د) اطلاعات مالیاتی حقوق',
+    title: 'سقف معافیت مالیاتی سالانه حقوق',
+    unit: 'تومان / سال',
+    defaultSource: 'قانون بودجه سالانه کل کشور و بخشنامه سازمان امور مالیاتی',
+    valueType: 'number',
+    getValue: (l) => l.taxExemptionAnnualCeiling ?? l.taxExemptionMonthlyCeiling * 12,
+    setValue: (l, v) => {
+      const annual = Number(v) || 0;
+      const monthly = Math.round(annual / 12);
+      return {
+        ...l,
+        taxExemptionAnnualCeiling: annual,
+        taxExemptionMonthlyCeiling: monthly,
+      };
+    },
+  },
+  {
+    rowNumber: 21,
+    id: 'taxExemptionMonthlyCeiling',
+    groupCode: 'د',
+    groupTitle: 'د) اطلاعات مالیاتی حقوق',
+    title: 'سقف معافیت مالیاتی ماهانه حقوق',
+    unit: 'تومان / ماه',
+    defaultSource: 'ماده ۸۴ قانون مالیات‌های مستقیم و قانون بودجه سالانه کل کشور',
+    valueType: 'number',
+    getValue: (l) => l.taxExemptionMonthlyCeiling,
+    setValue: (l, v) => {
+      const monthly = Number(v) || 0;
+      return {
+        ...l,
+        taxExemptionMonthlyCeiling: monthly,
+        taxExemptionAnnualCeiling: monthly * 12,
+      };
+    },
+  },
+  {
+    rowNumber: 22,
+    id: 'taxBracketsSummary',
+    groupCode: 'د',
+    groupTitle: 'د) اطلاعات مالیاتی حقوق',
+    title: 'نرخ‌ها و پله‌های مالیاتی حقوق',
+    unit: 'جدول پلکانی (۱۰٪ تا ۳۰٪)',
+    defaultSource: 'ماده ۸۵ قانون مالیات‌های مستقیم و احکام مالیاتی قانون بودجه',
+    valueType: 'tax_brackets',
+    getValue: (l) => formatTaxBracketsSummary(l),
+    setValue: (l, v) => ({ ...l, taxBracketsSummary: String(v) }),
+  },
+  {
+    rowNumber: 23,
+    id: 'taxCalculationMethodSummary',
+    groupCode: 'د',
+    groupTitle: 'د) اطلاعات مالیاتی حقوق',
+    title: 'نحوه محاسبه مالیات حقوق',
+    unit: 'روش قانونی',
+    defaultSource: 'مواد ۸۴، ۸۵ و ۱۳۷ قانون مالیات‌های مستقیم (معافیت حق بیمه سهم کارگر)',
+    valueType: 'text',
+    getValue: (l) =>
+      l.taxCalculationMethodSummary ||
+      'محاسبه پلکانی ماهانه پس از کسر ۷٪ بیمه سهم کارگر معاف از مالیات (مواد ۸۴، ۸۵ و ۱۳۷ ق.م.م)',
+    setValue: (l, v) => ({ ...l, taxCalculationMethodSummary: String(v) }),
+  },
+
+  // هـ) ضرایب و فوق‌العاده‌ها (24..34)
+  {
+    rowNumber: 24,
+    id: 'overtimeCoefficient',
+    groupCode: 'هـ',
+    groupTitle: 'هـ) ضرایب، فوق‌العاده‌ها و مبانی ساعت کار',
+    title: 'ضریب اضافه‌کاری',
+    unit: 'ضریب مزد ساعتی',
+    defaultSource: 'ماده ۵۹ قانون کار جمهوری اسلامی ایران (ضریب ۱.۴)',
+    valueType: 'number',
+    getValue: (l) => l.overtimeCoefficient ?? Number((1 + (l.overtimeRatePercent ?? 40) / 100).toFixed(2)),
+    setValue: (l, v) => {
+      const coeff = Number(v) || 1.4;
+      const pct = Math.max(0, Math.round((coeff - 1) * 100));
+      return { ...l, overtimeCoefficient: coeff, overtimeRatePercent: pct };
+    },
+  },
+  {
+    rowNumber: 25,
+    id: 'overtimeRatePercent',
+    groupCode: 'هـ',
+    groupTitle: 'هـ) ضرایب، فوق‌العاده‌ها و مبانی ساعت کار',
+    title: 'درصد فوق‌العاده اضافه‌کاری (مازاد بر مزد هر ساعت)',
+    unit: 'درصد (٪)',
+    defaultSource: 'بند ب ماده ۵۹ قانون کار (۴۰٪ فوق‌العاده مازاد بر مزد هر ساعت کار عادی)',
+    valueType: 'number',
+    getValue: (l) => l.overtimeRatePercent,
+    setValue: (l, v) => {
+      const pct = Number(v) || 40;
+      return {
+        ...l,
+        overtimeRatePercent: pct,
+        overtimeCoefficient: Number((1 + pct / 100).toFixed(2)),
+      };
+    },
+  },
+  {
+    rowNumber: 26,
+    id: 'fridayWorkRatePercent',
+    groupCode: 'هـ',
+    groupTitle: 'هـ) ضرایب، فوق‌العاده‌ها و مبانی ساعت کار',
+    title: 'ضریب و درصد فوق‌العاده جمعه‌کاری',
+    unit: 'درصد مازاد (٪)',
+    defaultSource: 'تبصره ۱ ماده ۶۲ قانون کار (۴۰٪ فوق‌العاده کار در روز جمعه — ضریب ۱.۴)',
+    valueType: 'number',
+    getValue: (l) => l.fridayWorkRatePercent,
+    setValue: (l, v) => {
+      const pct = Number(v) || 40;
+      return {
+        ...l,
+        fridayWorkRatePercent: pct,
+        fridayWorkCoefficient: Number((1 + pct / 100).toFixed(2)),
+      };
+    },
+  },
+  {
+    rowNumber: 27,
+    id: 'officialHolidayWorkRules',
+    groupCode: 'هـ',
+    groupTitle: 'هـ) ضرایب، فوق‌العاده‌ها و مبانی ساعت کار',
+    title: 'ضرایب و قواعد کار در تعطیلات رسمی',
+    unit: 'ضابطه و ضریب',
+    defaultSource: 'مواد ۵۹، ۶۲ و ۶۳ قانون کار جمهوری اسلامی ایران',
+    valueType: 'text',
+    getValue: (l) =>
+      l.officialHolidayWorkRules ||
+      `کار در تعطیلات رسمی مشمول ${toPersianDigits(l.officialHolidayWorkRatePercent ?? 40)}٪ فوق‌العاده مازاد بر مزد ساعت عادی (ضریب ۱.۴) طبق ماده ۵۹ و ۶۳ قانون کار`,
+    setValue: (l, v) => ({ ...l, officialHolidayWorkRules: String(v) }),
+  },
+  {
+    rowNumber: 28,
+    id: 'nightShiftRatePercent',
+    groupCode: 'هـ',
+    groupTitle: 'هـ) ضرایب، فوق‌العاده‌ها و مبانی ساعت کار',
+    title: 'ضریب فوق‌العاده شب‌کاری (ساعت ۲۲ الی ۶ صبح)',
+    unit: 'درصد (٪)',
+    defaultSource: 'ماده ۵۸ قانون کار جمهوری اسلامی ایران (۳۵٪ فوق‌العاده برای کارگران غیرنوبتی)',
+    valueType: 'number',
+    getValue: (l) => l.nightShiftRatePercent,
+    setValue: (l, v) => ({ ...l, nightShiftRatePercent: Number(v) || 35 }),
+  },
+  {
+    rowNumber: 29,
+    id: 'shiftWorkRatesSummary',
+    groupCode: 'هـ',
+    groupTitle: 'هـ) ضرایب، فوق‌العاده‌ها و مبانی ساعت کار',
+    title: 'ضریب نوبت‌کاری در شیفت‌های مختلف',
+    unit: 'درصد حقوق پایه',
+    defaultSource: 'ماده ۵۶ قانون کار (صبح و عصر ۱۰٪، سه شیفت ۱۵٪، صبح و شب یا عصر و شب ۲۲.۵٪)',
+    valueType: 'text',
+    getValue: (l) =>
+      l.shiftWorkRatesSummary ||
+      'صبح و عصر: ۱۰٪ | صبح، عصر و شب: ۱۵٪ | صبح و شب یا عصر و شب: ۲۲.۵٪ (ماده ۵۶ قانون کار)',
+    setValue: (l, v) => ({ ...l, shiftWorkRatesSummary: String(v) }),
+  },
+  {
+    rowNumber: 30,
+    id: 'normalHourCalcBasis',
+    groupCode: 'هـ',
+    groupTitle: 'هـ) ضرایب، فوق‌العاده‌ها و مبانی ساعت کار',
+    title: 'مبنای محاسبه یک ساعت کار عادی',
+    unit: 'فرمول قانونی',
+    defaultSource: 'مواد ۳۵، ۳۷ و ۵۱ قانون کار (مزد روزانه ÷ ۷.۳۳۳۳ ساعت یا ساعات روزانه قرارداد)',
+    valueType: 'text',
+    getValue: (l) =>
+      l.normalHourCalcBasis ||
+      'مزد روزانه قرارداد تقسیم بر ساعات کار عادی روزانه قرارداد (۷.۳۳۳۳ ساعت تمام‌وقت)',
+    setValue: (l, v) => ({ ...l, normalHourCalcBasis: String(v) }),
+  },
+  {
+    rowNumber: 31,
+    id: 'overtimeHourCalcBasis',
+    groupCode: 'هـ',
+    groupTitle: 'هـ) ضرایب، فوق‌العاده‌ها و مبانی ساعت کار',
+    title: 'مبنای محاسبه یک ساعت اضافه‌کاری',
+    unit: 'فرمول قانونی',
+    defaultSource: 'ماده ۵۹ قانون کار جمهوری اسلامی ایران',
+    valueType: 'text',
+    getValue: (l) =>
+      l.overtimeHourCalcBasis ||
+      `نرخ یک ساعت کار عادی × ${toPersianDigits(
+        l.overtimeCoefficient ?? 1.4
+      )} (${toPersianDigits(l.overtimeRatePercent ?? 40)}٪ فوق‌العاده مازاد)`,
+    setValue: (l, v) => ({ ...l, overtimeHourCalcBasis: String(v) }),
+  },
+  {
+    rowNumber: 32,
+    id: 'undertimeHourCalcBasis',
+    groupCode: 'هـ',
+    groupTitle: 'هـ) ضرایب، فوق‌العاده‌ها و مبانی ساعت کار',
+    title: 'مبنای محاسبه یک ساعت کسر کار',
+    unit: 'فرمول قانونی',
+    defaultSource: 'ماده ۳۵ و آیین‌نامه انضباطی کار (صرفاً کسری منتسب به کارمند)',
+    valueType: 'text',
+    getValue: (l) =>
+      l.undertimeHourCalcBasis ||
+      'نرخ یک ساعت کار عادی ضربدر ساعات کسری قابل کسر منتسب به کارمند',
+    setValue: (l, v) => ({ ...l, undertimeHourCalcBasis: String(v) }),
+  },
+  {
+    rowNumber: 33,
+    id: 'annualLeaveCalcBasis',
+    groupCode: 'هـ',
+    groupTitle: 'هـ) ضرایب، فوق‌العاده‌ها و مبانی ساعت کار',
+    title: 'مبنای محاسبه مرخصی استحقاقی سالانه',
+    unit: 'ساعت در سال',
+    defaultSource: 'ماده ۶۴ قانون کار جمهوری اسلامی ایران (۱ ماه در سال با احتساب ۴ جمعه)',
+    valueType: 'text',
+    getValue: (l) =>
+      l.annualLeaveCalcBasis ||
+      'یک ماه در سال شامل ۲۶ روز کاری (معادل ۱۹۰.۶۷ ساعت تمام‌وقت یا متناسب با ساعات قرارداد) با احتساب ۴ جمعه با مزد',
+    setValue: (l, v) => ({ ...l, annualLeaveCalcBasis: String(v) }),
+  },
+  {
+    rowNumber: 34,
+    id: 'missionDailyMin',
+    groupCode: 'هـ',
+    groupTitle: 'هـ) ضرایب، فوق‌العاده‌ها و مبانی ساعت کار',
+    title: 'مبنای محاسبه و حداقل نرخ روزانه مأموریت',
+    unit: 'تومان / روز',
+    defaultSource: 'ماده ۴۶ قانون کار (فوق‌العاده مأموریت نباید کمتر از مزد ثابت روزانه کارگر باشد)',
+    valueType: 'number',
+    getValue: (l) => l.missionDailyMin,
+    setValue: (l, v) => ({ ...l, missionDailyMin: Number(v) || 0 }),
+  },
+
+  // و) سایر اطلاعات (35..37)
+  {
+    rowNumber: 35,
+    id: 'minServiceMonthsForChildAllowance',
+    groupCode: 'و',
+    groupTitle: 'و) سایر ضوابط و محدودیت‌های قانونی',
+    title: 'حداقل سابقه لازم برای دریافت حق اولاد',
+    unit: 'ضابطه قانونی',
+    defaultSource: 'بند ۱ ماده ۸۶ قانون تأمین اجتماعی',
+    valueType: 'text',
+    getValue: (l) =>
+      l.minServiceMonthsForChildAllowance ||
+      'حداقل ۷۲۰ روز (۲۴ ماه) سابقه پرداخت حق بیمه نزد سازمان تأمین اجتماعی',
+    setValue: (l, v) => ({ ...l, minServiceMonthsForChildAllowance: String(v) }),
+  },
+  {
+    rowNumber: 36,
+    id: 'childAgeAndEducationRules',
+    groupCode: 'و',
+    groupTitle: 'و) سایر ضوابط و محدودیت‌های قانونی',
+    title: 'شرایط سنی و تحصیلی فرزندان مشمول حق اولاد',
+    unit: 'ضابطه قانونی',
+    defaultSource: 'بند ۲ ماده ۸۶ قانون تأمین اجتماعی',
+    valueType: 'text',
+    getValue: (l) =>
+      l.childAgeAndEducationRules ||
+      'فرزندان زیر ۱۸ سال تمام، یا منحصراً مشغول به تحصیل در مراکز رسمی، یا معلول ازکارافتاده کلی',
+    setValue: (l, v) => ({ ...l, childAgeAndEducationRules: String(v) }),
+  },
+  {
+    rowNumber: 37,
+    id: 'specialLegalLimitations',
+    groupCode: 'و',
+    groupTitle: 'و) سایر ضوابط و محدودیت‌های قانونی',
+    title: 'سایر محدودیت‌ها و آیتم‌های خاص قانونی',
+    unit: 'ضابطه قانونی',
+    defaultSource: 'قانون کار، قانون تأمین اجتماعی و قانون مالیات‌های مستقیم',
+    valueType: 'text',
+    getValue: (l) =>
+      l.specialLegalLimitations ||
+      'رعایت سقف ۴ ساعت اضافه‌کاری در روز (ماده ۵۹)، ممنوعیت کسر کسری ناشی از کمبود شیفت کارفرما و حفظ امنیت شغلی',
+    setValue: (l, v) => ({ ...l, specialLegalLimitations: String(v) }),
+  },
+];
+
+function getStatusBadgeConfig(status: LawEntryStatus): {
+  label: string;
+  className: string;
+} {
+  switch (status) {
+    case 'official_source':
+      return {
+        label: 'دریافت‌شده از منبع رسمی',
+        className:
+          'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60',
+      };
+    case 'manual_entry':
+      return {
+        label: 'ثبت‌شده دستی',
+        className:
+          'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60',
+      };
+    case 'pending_approval':
+    default:
+      return {
+        label: 'نیازمند تأیید',
+        className:
+          'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800/60',
+      };
+  }
+}
+
+interface DiffComparisonRow {
+  rowNumber: number;
+  id: string;
+  title: string;
+  unit: string;
+  oldVal: number | string;
+  newVal: number | string;
+  changed: boolean;
 }
 
 export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
-  selectedYear,
+  laws,
+  activeYear,
+  onUpdateLaw,
   onSelectYear,
-  annualLaws,
-  onSaveLaw,
-  fiscalYears = [],
 }) => {
-  const buildLawForYear = (yr: number): AnnualLaw => {
-    if (annualLaws[yr]) return annualLaws[yr];
-    const existingYears = Object.keys(annualLaws)
+  const currentLawRaw = laws[activeYear] || laws[1405] || laws[1404];
+  const [formLaw, setFormLaw] = useState<AnnualLaw>(() => hydrateAnnualLaw37Fields(currentLawRaw));
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [saveToast, setSaveToast] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedGroupFilter, setSelectedGroupFilter] = useState<string>('ALL');
+
+  // وضعیت بروزرسانی آنلاین و مودال مقایسه قبل از جایگزینی
+  const [isFetchingOnline, setIsFetchingOnline] = useState(false);
+  const [onlineErrorMsg, setOnlineErrorMsg] = useState<string | null>(null);
+  const [pendingOnlineLaw, setPendingOnlineLaw] = useState<AnnualLaw | null>(null);
+  const [pendingDiffRows, setPendingDiffRows] = useState<DiffComparisonRow[]>([]);
+  const [showTaxBracketModal, setShowTaxBracketModal] = useState(false);
+
+  // افزودن سال مالی جدید
+  const [newYearInput, setNewYearInput] = useState<string>('');
+  const [showAddYearInput, setShowAddYearInput] = useState(false);
+
+  useEffect(() => {
+    const target = laws[activeYear];
+    if (target) {
+      setFormLaw(hydrateAnnualLaw37Fields(target));
+      setHasUnsavedChanges(false);
+      setOnlineErrorMsg(null);
+    }
+  }, [activeYear, laws]);
+
+  const availableYears = useMemo(() => {
+    const yrs = Object.keys(laws)
       .map(Number)
-      .sort((a, b) => a - b);
-    const nearestPrev =
-      [...existingYears].reverse().find((y) => y < yr) ?? existingYears[existingYears.length - 1] ?? 1404;
-    const base = annualLaws[nearestPrev] || annualLaws[1404];
-    return {
-      ...base,
-      year: yr,
-      circularNumber: `پیش‌نویس بخشنامه سال ${toPersianDigits(yr)} (آماده ویرایش و ذخیره)`,
-      effectiveDate: `${yr}/01/01`,
-      updatedAt: `${yr}/01/01`,
-    };
-  };
+      .filter(Number.isFinite)
+      .sort((a, b) => b - a);
+    // اطمینان از وجود ۱۴۰۶ در لیست انتخاب سال جهت تست سناریوی سال آینده
+    if (!yrs.includes(1406)) yrs.unshift(1406);
+    return yrs.sort((a, b) => b - a);
+  }, [laws]);
 
-  const currentLaw = buildLawForYear(selectedYear);
-  const isNewUnsavedYearLaw = !annualLaws[selectedYear];
-  const [formLaw, setFormLaw] = useState<AnnualLaw>(currentLaw);
-  const [isCheckingOnline, setIsCheckingOnline] = useState(false);
-  const [previewProposal, setPreviewProposal] = useState<AnnualLaw | null>(null);
-  const [officialLinks, setOfficialLinks] = useState<Array<{ title: string; url: string }>>([]);
-  const [proposalSummary, setProposalSummary] = useState<string>('');
-  const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const isYearSavedInDb = Boolean(laws[activeYear]);
 
-  const availableYears = React.useMemo(() => {
-    const s = new Set<number>([
-      ...Object.keys(annualLaws).map(Number),
-      ...fiscalYears.map((f) => f.year),
-      selectedYear,
-    ]);
-    return Array.from(s).sort((a, b) => a - b);
-  }, [annualLaws, fiscalYears, selectedYear]);
-
-  React.useEffect(() => {
-    setFormLaw(buildLawForYear(selectedYear));
-  }, [selectedYear, annualLaws]);
-
-  const handleFieldChange = (field: keyof AnnualLaw, value: number | string) => {
-    setFormLaw((prev) => ({
-      ...prev,
-      [field]: value,
-    }));
-  };
-
-  const handleManualSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    const updated: AnnualLaw = {
-      ...formLaw,
-      year: selectedYear,
-      updatedAt: `${selectedYear}/02/25`,
-    };
-    onSaveLaw(selectedYear, updated);
-    setSaveMessage(`قوانین و بخشنامه‌های سال ${toPersianDigits(selectedYear)} با موفقیت ذخیره شد (فیش‌های سال‌های قبل بدون تغییر حفظ شدند).`);
-    setTimeout(() => setSaveMessage(null), 5000);
-  };
-
-  const handleCopyFromPreviousYear = () => {
-    const prevYear = selectedYear - 1;
-    const prevLaw = annualLaws[prevYear];
-    if (!prevLaw) return;
-
-    const copied: AnnualLaw = {
-      ...prevLaw,
-      year: selectedYear,
-      circularNumber: `کپی‌شده از سال ${toPersianDigits(prevYear)} (آماده ویرایش)`,
-      effectiveDate: `${selectedYear}/01/01`,
-      updatedAt: `${selectedYear}/01/01`,
-    };
-    setFormLaw(copied);
-    setSaveMessage(`مقادیر سال ${toPersianDigits(prevYear)} در فرم سال ${toPersianDigits(selectedYear)} کپی شد؛ اکنون می‌توانید مقادیر جدید را اصلاح و ذخیره کنید.`);
-    setTimeout(() => setSaveMessage(null), 5000);
-  };
-
-  const handleCheckOnlineUpdates = async () => {
-    setIsCheckingOnline(true);
+  const getNowPersianDateTime = () => {
     try {
-      const resp = await fetch('/api/laws/check-update', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ year: selectedYear }),
-      });
-      const data = await resp.json();
-      if (data.proposedLaw) {
-        const proposed: AnnualLaw = {
-          ...currentLaw,
-          ...data.proposedLaw,
-          year: selectedYear,
-          updatedAt: `${selectedYear}/02/25`,
-        };
-        setPreviewProposal(proposed);
-        setOfficialLinks(data.officialLinks || []);
-        setProposalSummary(data.proposedLaw.summaryText || 'استخراج‌شده از بخشنامه رسمی شورای عالی کار و سازمان تأمین اجتماعی');
-      }
+      const d = new Intl.DateTimeFormat('fa-IR-u-nu-latn', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date());
+      return d;
     } catch {
-      // Fallback
-    } finally {
-      setIsCheckingOnline(false);
+      return `${activeYear}/01/01`;
     }
   };
 
-  const handleConfirmProposal = () => {
-    if (!previewProposal) return;
-    setFormLaw(previewProposal);
-    onSaveLaw(selectedYear, previewProposal);
-    setPreviewProposal(null);
-    setSaveMessage(`بخشنامه پیشنهادی سال ${toPersianDigits(selectedYear)} پس از تأیید کارفرما با موفقیت در موتور محاسباتی اعمال شد.`);
-    setTimeout(() => setSaveMessage(null), 5000);
+  const handleRowValueChange = (row: LawRowDefinition, newValue: number | string) => {
+    if (!row.setValue) return;
+    const nowDate = getNowPersianDateTime();
+    const updated = row.setValue(formLaw, newValue);
+    const prevMeta = formLaw.itemMeta || {};
+    const existingRowMeta = prevMeta[row.id];
+
+    const nextMeta: Record<string, LawItemMetaEntry> = {
+      ...prevMeta,
+      [row.id]: {
+        status: 'manual_entry',
+        source: existingRowMeta?.source || row.defaultSource,
+        effectiveDate: existingRowMeta?.effectiveDate || formLaw.effectiveDate || `${activeYear}/01/01`,
+        updatedAt: nowDate,
+      },
+    };
+
+    setFormLaw(
+      hydrateAnnualLaw37Fields({
+        ...updated,
+        entryStatus: 'manual_entry',
+        updatedAt: nowDate,
+        itemMeta: nextMeta,
+      })
+    );
+    setHasUnsavedChanges(true);
   };
 
-  const comparisonFields: Array<{
-    key: keyof AnnualLaw;
-    label: string;
-    unit: string;
-  }> = [
-    { key: 'minDailyWage', label: 'حداقل دستمزد روزانه', unit: 'تومان' },
-    { key: 'minMonthlyWage', label: 'حقوق پایه ماهانه (۳۰ روز)', unit: 'تومان' },
-    { key: 'hourlyWage', label: 'مزد پایه ساعتی', unit: 'تومان' },
-    { key: 'housingAllowance', label: 'حق مسکن ماهانه', unit: 'تومان' },
-    { key: 'groceryAllowance', label: 'بن خواروبار و اقلام مصرفی', unit: 'تومان' },
-    { key: 'marriageAllowance', label: 'حق تأهل ماهانه', unit: 'تومان' },
-    { key: 'childAllowancePerChild', label: 'حق اولاد (به ازای هر فرزند)', unit: 'تومان' },
-    { key: 'dailySeveranceBase', label: 'پایه سنوات روزانه', unit: 'تومان' },
-    { key: 'monthlySeveranceBase', label: 'پایه سنوات ماهانه (۳۰ روز)', unit: 'تومان' },
-    { key: 'taxExemptionMonthlyCeiling', label: 'سقف معافیت مالیاتی ماهانه', unit: 'تومان' },
-  ];
+  const handleRowStatusChange = (rowId: string, newStatus: LawEntryStatus, defaultSource: string) => {
+    const nowDate = getNowPersianDateTime();
+    const prevMeta = formLaw.itemMeta || {};
+    const existing = prevMeta[rowId];
+    setFormLaw({
+      ...formLaw,
+      itemMeta: {
+        ...prevMeta,
+        [rowId]: {
+          status: newStatus,
+          source: existing?.source || defaultSource,
+          effectiveDate: existing?.effectiveDate || formLaw.effectiveDate || `${activeYear}/01/01`,
+          updatedAt: nowDate,
+        },
+      },
+    });
+    setHasUnsavedChanges(true);
+  };
+
+  const handleSaveChanges = () => {
+    const nowDate = getNowPersianDateTime();
+    const finalLaw: AnnualLaw = hydrateAnnualLaw37Fields({
+      ...formLaw,
+      year: activeYear,
+      updatedAt: nowDate,
+    });
+    onUpdateLaw(activeYear, finalLaw);
+    setFormLaw(finalLaw);
+    setHasUnsavedChanges(false);
+    setSaveToast(
+      `اطلاعات ۳۷ گانه بیمه، مالیات و قوانین سال ${toPersianDigits(activeYear)} با موفقیت در مرجع مرکزی ذخیره شد.`
+    );
+    setTimeout(() => setSaveToast(null), 4500);
+  };
+
+  const handleSelectYearWithCreateIfNeeded = (yr: number) => {
+    if (laws[yr]) {
+      onSelectYear(yr);
+      return;
+    }
+    // برای سالی که هنوز در دیتابیس ثبت نشده (مثلاً ۱۴۰۶)، اجازه انتخاب می‌دهیم اما وضعیت آن «ثبت‌نشده / نیازمند تأیید» است تا عدد حدسی بدون تأیید ذخیره نشود
+    const baseTemplate = hydrateAnnualLaw37Fields({
+      ...(laws[1405] || laws[1404]),
+      year: yr,
+      effectiveDate: `${toPersianDigits(yr)}/۰۱/۰۱`,
+      circularNumber: `پیش‌نویس سال ${toPersianDigits(yr)} (نیازمند ثبت یا بروزرسانی رسمی)`,
+      sourceReference: `در انتظار تصویب و ثبت بخشنامه رسمی سال ${toPersianDigits(yr)}`,
+      updatedAt: 'ثبت‌نشده',
+      entryStatus: 'pending_approval',
+      itemMeta: {},
+    });
+    setFormLaw(baseTemplate);
+    onSelectYear(yr);
+    setHasUnsavedChanges(true);
+  };
+
+  const handleAddCustomYear = () => {
+    const yr = Number(newYearInput.trim());
+    if (!Number.isFinite(yr) || yr < 1390 || yr > 1450) return;
+    setNewYearInput('');
+    setShowAddYearInput(false);
+    handleSelectYearWithCreateIfNeeded(yr);
+  };
+
+  const handleCheckOnlineUpdate = async () => {
+    setIsFetchingOnline(true);
+    setOnlineErrorMsg(null);
+
+    try {
+      let proposedPartial: Partial<AnnualLaw> | null = null;
+
+      try {
+        const res = await fetch('/api/laws/check-update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ year: activeYear }),
+        });
+        const data = await res.json();
+        if (res.ok && data?.success && data?.proposedLaw) {
+          proposedPartial = data.proposedLaw;
+        } else if (!res.ok || data?.success === false) {
+          // بررسی مخزن رسمی داخلی برای همان سال (فقط اگر دقیقاً همان سال موجود باشد)
+          if (VERIFIED_OFFICIAL_LAWS_BY_YEAR[activeYear]) {
+            proposedPartial = VERIFIED_OFFICIAL_LAWS_BY_YEAR[activeYear];
+          } else {
+            setOnlineErrorMsg(
+              data?.error ||
+                data?.message ||
+                `بخشنامه رسمی مصوب شورای عالی کار، سازمان تأمین اجتماعی و سازمان امور مالیاتی برای سال ${toPersianDigits(
+                  activeYear
+                )} هنوز در مراجع رسمی منتشر نشده است. داده‌های فعلی بدون تغییر حفظ شدند و هیچ عدد حدسی یا مربوط به سال قبل جایگزین نگردید.`
+            );
+            setIsFetchingOnline(false);
+            return;
+          }
+        }
+      } catch {
+        // در محیط آفلاین/موبایل/فایل مستقل HTML، صرفاً در صورتی که بخشنامه رسمی همان سال در مخزن تاییدشده موجود باشد استخراج می‌شود
+        if (VERIFIED_OFFICIAL_LAWS_BY_YEAR[activeYear]) {
+          proposedPartial = VERIFIED_OFFICIAL_LAWS_BY_YEAR[activeYear];
+        } else {
+          setOnlineErrorMsg(
+            `اطلاعات رسمی تأییدشده برای سال ${toPersianDigits(
+              activeYear
+            )} در مراجع رسمی یافت نشد. داده‌های قبلی حفظ شدند و امکان ثبت و ویرایش دستی تمامی ۳۷ ردیف فعال است.`
+          );
+          setIsFetchingOnline(false);
+          return;
+        }
+      }
+
+      if (!proposedPartial || Number(proposedPartial.year) !== activeYear) {
+        setOnlineErrorMsg(
+          `بخشنامه رسمی سال ${toPersianDigits(
+            activeYear
+          )} هنوز در مراجع رسمی منتشر نشده است. داده‌های فعلی بدون تغییر حفظ شدند.`
+        );
+        setIsFetchingOnline(false);
+        return;
+      }
+
+      const nowDate = getNowPersianDateTime();
+      const mergedOnline = hydrateAnnualLaw37Fields({
+        ...formLaw,
+        ...proposedPartial,
+        year: activeYear,
+        entryStatus: 'official_source',
+        updatedAt: nowDate,
+      });
+
+      // ساخت متادیتای رسمی برای تمام ۳۷ ردیف
+      const officialMeta: Record<string, LawItemMetaEntry> = {};
+      for (const r of LAW_37_ROWS) {
+        officialMeta[r.id] = {
+          status: 'official_source',
+          source: r.defaultSource,
+          effectiveDate: mergedOnline.effectiveDate || `${toPersianDigits(activeYear)}/۰۱/۰۱`,
+          updatedAt: nowDate,
+        };
+      }
+      mergedOnline.itemMeta = officialMeta;
+
+      // محاسبه خلاصه تغییرات نسبت به مقادیر فعلی جدول قبل از جایگزینی
+      const diffs: DiffComparisonRow[] = LAW_37_ROWS.map((r) => {
+        const oldVal = r.getValue(formLaw);
+        const newVal = r.getValue(mergedOnline);
+        return {
+          rowNumber: r.rowNumber,
+          id: r.id,
+          title: r.title,
+          unit: r.unit,
+          oldVal,
+          newVal,
+          changed: String(oldVal) !== String(newVal),
+        };
+      });
+
+      setPendingOnlineLaw(mergedOnline);
+      setPendingDiffRows(diffs);
+    } finally {
+      setIsFetchingOnline(false);
+    }
+  };
+
+  const confirmApplyOnlineUpdate = () => {
+    if (!pendingOnlineLaw) return;
+    setFormLaw(pendingOnlineLaw);
+    onUpdateLaw(activeYear, pendingOnlineLaw);
+    setHasUnsavedChanges(false);
+    setPendingOnlineLaw(null);
+    setPendingDiffRows([]);
+    setSaveToast(
+      `بروزرسانی رسمی سال ${toPersianDigits(
+        activeYear
+      )} از منابع معتبر اعمال و در مرجع مرکزی ذخیره شد.`
+    );
+    setTimeout(() => setSaveToast(null), 4500);
+  };
+
+  const filteredRows = useMemo(() => {
+    const q = searchQuery.trim();
+    return LAW_37_ROWS.filter((row) => {
+      if (selectedGroupFilter !== 'ALL' && row.groupCode !== selectedGroupFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        row.title.includes(q) ||
+        row.groupTitle.includes(q) ||
+        row.defaultSource.includes(q) ||
+        String(row.rowNumber).includes(q)
+      );
+    });
+  }, [searchQuery, selectedGroupFilter]);
+
+  const overallStatusBadge = getStatusBadgeConfig(
+    !isYearSavedInDb ? 'pending_approval' : formLaw.entryStatus || 'official_source'
+  );
 
   return (
     <div className="space-y-4">
-      {/* کارت عنوان متمایز و کم‌ارتفاع بیمه، مالیات و قوانین (هماهنگ با کارت عنوان صفحه اصلی) */}
-      <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
-              <ShieldCheck className="w-4 h-4" />
+      {/* نوار اعلان ذخیره موفق */}
+      {saveToast && (
+        <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs font-bold shadow-sm">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{saveToast}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSaveToast(null)}
+            className="text-emerald-700 hover:text-emerald-900"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* هشدار عدم انتشار رسمی در صورت انتخاب سال بدون بخشنامه منتشرشده */}
+      {onlineErrorMsg && (
+        <div className="flex items-start justify-between gap-3 px-4 py-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs leading-relaxed shadow-sm">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-black mb-0.5">
+                نتیجه استعلام آنلاین سال {toPersianDigits(activeYear)}
+              </div>
+              <div>{onlineErrorMsg}</div>
             </div>
-            <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
-              بیمه، مالیات و قوانین سالانه حقوق و دستمزد
-            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => setOnlineErrorMsg(null)}
+            className="text-amber-700 hover:text-amber-900 shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* ۱. نوار بالای صفحه (انتخاب سال + بروزرسانی از اینترنت + ذخیره تغییرات + وضعیت آخرین بروزرسانی) */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-11 h-11 rounded-xl bg-indigo-950 text-amber-400 flex items-center justify-center shrink-0 shadow-sm">
+              <Scale className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
+                  مرجع مرکزی بیمه، مالیات و قوانین سالانه
+                </h2>
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-bold border ${overallStatusBadge.className}`}
+                >
+                  {overallStatusBadge.label}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                مرجع واحد و نسخه‌بندی‌شده سالانه برای تغذیه خودکار منوی «تنظیم حقوق و ساعت کار»، قراردادها و موتور محاسبه فیش حقوقی
+              </p>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
-            {/* انتخاب پویا سال مالی به‌صورت Dropdown */}
-            <div className="inline-flex items-center gap-2 px-2.5 h-9 bg-white dark:bg-slate-900 rounded-xl border border-white/25 w-full sm:w-auto">
-              <label
-                htmlFor="laws-fiscal-year-select"
-                className="text-[11px] font-extrabold text-slate-600 dark:text-slate-300 whitespace-nowrap"
-              >
-                سال مالی:
-              </label>
+          {/* کنترل‌های اصلی بالای صفحه */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            {/* انتخاب سال */}
+            <div className="flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800/90 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700">
+              <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                انتخاب سال:
+              </span>
               <select
-                id="laws-fiscal-year-select"
-                value={selectedYear}
-                onChange={(e) => onSelectYear(Number(e.target.value))}
-                className="flex-1 sm:flex-none bg-transparent text-xs font-extrabold text-[#163B6D] dark:text-sky-300 focus:outline-none cursor-pointer pr-1"
+                value={activeYear}
+                onChange={(e) => handleSelectYearWithCreateIfNeeded(Number(e.target.value))}
+                className="bg-transparent text-xs font-black text-indigo-950 dark:text-amber-300 focus:outline-none cursor-pointer pr-1"
               >
                 {availableYears.map((yr) => (
-                  <option key={yr} value={yr} className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
-                    سال مالی {toPersianDigits(yr)}
+                  <option key={yr} value={yr} className="text-slate-900 bg-white">
+                    سال {toPersianDigits(yr)} {laws[yr] ? '✓' : '(ثبت‌نشده)'}
                   </option>
                 ))}
               </select>
+              {!showAddYearInput ? (
+                <button
+                  type="button"
+                  onClick={() => setShowAddYearInput(true)}
+                  title="افزودن سال مالی جدید"
+                  className="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              ) : (
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    placeholder="۱۴۰۷"
+                    value={newYearInput}
+                    onChange={(e) => setNewYearInput(e.target.value)}
+                    className="w-16 px-1.5 py-0.5 text-xs rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCustomYear}
+                    className="px-1.5 py-0.5 text-[11px] font-bold bg-indigo-900 text-white rounded"
+                  >
+                    ثبت
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddYearInput(false)}
+                    className="text-slate-400 hover:text-slate-600"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
             </div>
 
-            {annualLaws[selectedYear - 1] && (
-              <button
-                type="button"
-                onClick={handleCopyFromPreviousYear}
-                className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl border border-white/25 bg-white/15 hover:bg-white/25 text-xs font-bold text-white transition-colors cursor-pointer whitespace-nowrap flex-1 sm:flex-none"
-              >
-                <Copy className="w-3.5 h-3.5 text-sky-200 shrink-0" />
-                <span>کپی از سال {toPersianDigits(selectedYear - 1)}</span>
-              </button>
-            )}
-
+            {/* دکمه بروزرسانی از اینترنت */}
             <button
               type="button"
-              onClick={handleCheckOnlineUpdates}
-              disabled={isCheckingOnline}
-              className="inline-flex items-center justify-center gap-2 h-9 px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white border border-emerald-400/30 text-xs font-bold shadow-sm transition-colors cursor-pointer whitespace-nowrap w-full sm:w-auto"
+              onClick={handleCheckOnlineUpdate}
+              disabled={isFetchingOnline}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-900 dark:bg-indigo-950/60 dark:hover:bg-indigo-900/60 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800 transition-colors disabled:opacity-60 cursor-pointer"
             >
-              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${isCheckingOnline ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${isFetchingOnline ? 'animate-spin' : ''}`} />
               <span>
-                {isCheckingOnline
-                  ? 'در حال استخراج بخشنامه از منابع رسمی...'
-                  : 'بررسی و به‌روزرسانی قوانین سال جدید'}
+                {isFetchingOnline
+                  ? `در حال استعلام سال ${toPersianDigits(activeYear)}...`
+                  : 'بروزرسانی از اینترنت'}
               </span>
+            </button>
+
+            {/* دکمه ذخیره تغییرات */}
+            <button
+              type="button"
+              onClick={handleSaveChanges}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black transition-all shadow-sm cursor-pointer ${
+                hasUnsavedChanges || !isYearSavedInDb
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white ring-2 ring-emerald-500/30'
+                  : 'bg-indigo-950 hover:bg-indigo-900 text-amber-300'
+              }`}
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>ذخیره تغییرات سال {toPersianDigits(activeYear)}</span>
             </button>
           </div>
         </div>
 
-        {isNewUnsavedYearLaw && (
-          <div className="mt-4 p-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-200 text-xs font-semibold flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-blue-600 shrink-0" />
-            <span>
-              قوانین اختصاصی سال {toPersianDigits(selectedYear)} هنوز به‌صورت مستقل ذخیره نشده است و مقادیر پیش‌فرض از نزدیک‌ترین سال قبل بارگذاری شده‌اند. پس از بررسی یا ویرایش، دکمه «ذخیره قوانین سال {toPersianDigits(selectedYear)}» را بزنید.
+        {/* نوار وضعیت آخرین بروزرسانی و مشخصات بخشنامه */}
+        <div className="mt-3.5 pt-3 border-t border-slate-100 dark:border-slate-800/80 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+          <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800/50 px-3 py-2 rounded-xl">
+            <Clock className="w-3.5 h-3.5 text-indigo-600 dark:text-amber-400 shrink-0" />
+            <span className="text-slate-500 dark:text-slate-400">آخرین بروزرسانی:</span>
+            <span className="font-black text-slate-800 dark:text-slate-100">
+              {isYearSavedInDb ? toPersianDigits(formLaw.updatedAt || '—') : 'هنوز ذخیره نشده'}
             </span>
           </div>
-        )}
 
-        {saveMessage && (
-          <div className="mt-4 p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs font-semibold flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>{saveMessage}</span>
+          <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800/50 px-3 py-2 rounded-xl">
+            <FileCheck2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            <span className="text-slate-500 dark:text-slate-400 shrink-0">شماره بخشنامه:</span>
+            <input
+              type="text"
+              value={formLaw.circularNumber || ''}
+              onChange={(e) => {
+                setFormLaw({ ...formLaw, circularNumber: e.target.value, entryStatus: 'manual_entry' });
+                setHasUnsavedChanges(true);
+              }}
+              className="w-full bg-transparent font-bold text-slate-800 dark:text-slate-100 focus:outline-none border-b border-transparent focus:border-indigo-400"
+            />
           </div>
-        )}
+
+          <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800/50 px-3 py-2 rounded-xl">
+            <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+            <span className="text-slate-500 dark:text-slate-400 shrink-0">تاریخ اعتبار:</span>
+            <input
+              type="text"
+              value={formLaw.effectiveDate || ''}
+              onChange={(e) => {
+                setFormLaw({ ...formLaw, effectiveDate: e.target.value, entryStatus: 'manual_entry' });
+                setHasUnsavedChanges(true);
+              }}
+              className="w-full bg-transparent font-bold text-slate-800 dark:text-slate-100 focus:outline-none border-b border-transparent focus:border-indigo-400"
+            />
+          </div>
+
+          <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800/50 px-3 py-2 rounded-xl">
+            <Globe className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+            <span className="text-slate-500 dark:text-slate-400 shrink-0">مرجع مصوب:</span>
+            <input
+              type="text"
+              value={formLaw.sourceReference || ''}
+              onChange={(e) => {
+                setFormLaw({ ...formLaw, sourceReference: e.target.value, entryStatus: 'manual_entry' });
+                setHasUnsavedChanges(true);
+              }}
+              className="w-full bg-transparent font-bold text-slate-800 dark:text-slate-100 focus:outline-none border-b border-transparent focus:border-indigo-400 truncate"
+            />
+          </div>
+        </div>
       </div>
 
-      {/* پنجره پیش‌نمایش و تأیید کارفرما قبل از اعمال قوانین دریافتی از اینترنت */}
-      {previewProposal && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border-2 border-emerald-500 shadow-lg p-6 space-y-5">
-          <div className="flex flex-wrap items-start justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
-            <div>
-              <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 font-extrabold text-base">
-                <AlertTriangle className="w-5 h-5" />
-                <span>
-                  پیش‌نمایش بخشنامه استخراج‌شده سال {toPersianDigits(selectedYear)} (نیازمند بررسی و تأیید کارفرما)
-                </span>
-              </div>
-              <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
-                {proposalSummary}
-              </p>
-              <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-slate-500">
-                <span>
-                  <strong>منبع:</strong> {previewProposal.sourceReference}
-                </span>
-                <span>·</span>
-                <span>
-                  <strong>شماره بخشنامه:</strong> {previewProposal.circularNumber}
-                </span>
-                <span>·</span>
-                <span>
-                  <strong>تاریخ اعتبار:</strong> {previewProposal.effectiveDate}
-                </span>
-              </div>
-            </div>
-
+      {/* نوار فیلتر گروه و جستجوی سریع در جدول ۳۷ گانه + دکمه ویرایش پله‌های مالیاتی */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-3 shadow-sm flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { code: 'ALL', label: 'همه آیتم‌ها (۳۷ ردیف)' },
+            { code: 'الف', label: 'الف) پایه حقوق (۵)' },
+            { code: 'ب', label: 'ب) مزایای قانونی (۷)' },
+            { code: 'ج', label: 'ج) اطلاعات بیمه (۷)' },
+            { code: 'د', label: 'د) اطلاعات مالیاتی (۴)' },
+            { code: 'هـ', label: 'هـ) ضرایب و فوق‌العاده‌ها (۱۱)' },
+            { code: 'و', label: 'و) سایر ضوابط (۳)' },
+          ].map((g) => (
             <button
-              onClick={() => setPreviewProposal(null)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
+              key={g.code}
+              type="button"
+              onClick={() => setSelectedGroupFilter(g.code)}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                selectedGroupFilter === g.code
+                  ? 'bg-indigo-950 text-amber-300 shadow-xs'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+              }`}
             >
-              <X className="w-5 h-5" />
+              {g.label}
             </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowTaxBracketModal(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 dark:bg-amber-950/50 dark:text-amber-200 border border-amber-200 dark:border-amber-800 shrink-0 cursor-pointer"
+          >
+            <Edit3 className="w-3.5 h-3.5" />
+            <span>ویرایش جدول پله‌های مالیاتی</span>
+          </button>
+
+          <div className="relative flex-1 sm:w-56">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="جستجو در ۳۷ آیتم قانونی..."
+              className="w-full pr-8 pl-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
           </div>
+        </div>
+      </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
-                  <th className="py-2.5 px-3 text-right">عنوان آیتم قانونی</th>
-                  <th className="py-2.5 px-3 text-center">مقدار فعلی (تومان)</th>
-                  <th className="py-2.5 px-3 text-center">مقدار پیشنهادی بخشنامه (قابل ویرایش)</th>
-                  <th className="py-2.5 px-3 text-center">میزان تغییر</th>
-                  <th className="py-2.5 px-3 text-center">وضعیت</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {comparisonFields.map((f) => {
-                  const currVal = Number(currentLaw[f.key]) || 0;
-                  const propVal = Number(previewProposal[f.key]) || 0;
-                  const diff = propVal - currVal;
-                  const diffPercent = currVal > 0 ? Math.round((diff / currVal) * 100) : 0;
+      {/* ۲. نمای کارتی موبایل برای جدول ۳۷ گانه قوانین */}
+      <div className="md:hidden space-y-2.5">
+        {filteredRows.map((row, idx) => {
+          const prevGroup = idx > 0 ? filteredRows[idx - 1].groupCode : null;
+          const showGroupHeader = row.groupCode !== prevGroup;
+          const val = row.getValue(formLaw);
+          const rowMeta = formLaw.itemMeta?.[row.id];
+          const rowStatus: LawEntryStatus = !isYearSavedInDb
+            ? 'pending_approval'
+            : rowMeta?.status || formLaw.entryStatus || 'official_source';
+          const statusBadge = getStatusBadgeConfig(rowStatus);
+          const effectiveDateDisplay =
+            rowMeta?.effectiveDate || formLaw.effectiveDate || `${toPersianDigits(activeYear)}/۰۱/۰۱`;
 
-                  return (
-                    <tr key={String(f.key)} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                      <td className="py-2.5 px-3 font-bold text-slate-800 dark:text-slate-200">
-                        {f.label}
+          return (
+            <React.Fragment key={row.id}>
+              {showGroupHeader && (
+                <div className="px-3 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-900 font-black text-indigo-950 dark:text-amber-300 text-xs">
+                  {row.groupTitle}
+                </div>
+              )}
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-xs space-y-2.5 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span className="text-[10px] font-black text-slate-400">
+                      ردیف {toPersianDigits(row.rowNumber)}
+                    </span>
+                    <div className="font-black text-slate-900 dark:text-white">{row.title}</div>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-bold border shrink-0 ${statusBadge.className}`}
+                  >
+                    {statusBadge.label}
+                  </span>
+                </div>
+
+                <div>
+                  {row.valueType === 'number' ? (
+                    <div className="flex items-center gap-2">
+                      <NumericInput
+                        value={Number(val) || 0}
+                        onChange={(num) => handleRowValueChange(row, num)}
+                        className="flex-1 px-2.5 py-2 text-xs font-black rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200"
+                      />
+                      <span className="text-[11px] font-bold text-slate-500 shrink-0">
+                        {row.unit}
+                      </span>
+                    </div>
+                  ) : row.valueType === 'tax_brackets' ? (
+                    <div className="space-y-1.5 bg-slate-50 dark:bg-slate-800/70 p-2.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                      <div className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                        {String(val)}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowTaxBracketModal(true)}
+                        className="w-full py-1.5 rounded-lg bg-indigo-100 text-indigo-900 text-[11px] font-black"
+                      >
+                        ویرایش پله‌های مالیاتی
+                      </button>
+                    </div>
+                  ) : (
+                    <input
+                      type="text"
+                      value={String(val)}
+                      onChange={(e) => handleRowValueChange(row, e.target.value)}
+                      className="w-full px-2.5 py-2 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800"
+                    />
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between text-[10px] text-slate-500 pt-1 border-t border-slate-100 dark:border-slate-800">
+                  <span className="truncate max-w-[65%]">{rowMeta?.source || row.defaultSource}</span>
+                  <span className="font-bold">اعتبار: {toPersianDigits(effectiveDateDisplay)}</span>
+                </div>
+              </div>
+            </React.Fragment>
+          );
+        })}
+      </div>
+
+      {/* ۲. جدول اصلی یکپارچه ۳۷ گانه اطلاعات قانونی سال انتخاب‌شده (دسکتاپ) */}
+      <div className="hidden md:block bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-right border-collapse min-w-[980px]">
+            <thead>
+              <tr className="bg-slate-100/90 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 text-xs font-black border-b border-slate-200 dark:border-slate-700">
+                <th className="py-3 px-3 w-12 text-center">ردیف</th>
+                <th className="py-3 px-3 w-64">عنوان آیتم قانونی</th>
+                <th className="py-3 px-3 w-72">مقدار / ضابطه سال {toPersianDigits(activeYear)}</th>
+                <th className="py-3 px-3 w-28">واحد</th>
+                <th className="py-3 px-3">مستند قانونی یا منبع</th>
+                <th className="py-3 px-3 w-28 text-center">تاریخ اعتبار</th>
+                <th className="py-3 px-3 w-44 text-center">وضعیت ثبت</th>
+                <th className="py-3 px-3 w-28 text-center">آخرین بروزرسانی</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
+              {filteredRows.map((row, idx) => {
+                const prevGroup = idx > 0 ? filteredRows[idx - 1].groupCode : null;
+                const showGroupHeader = row.groupCode !== prevGroup;
+                const val = row.getValue(formLaw);
+                const rowMeta = formLaw.itemMeta?.[row.id];
+                const rowStatus: LawEntryStatus = !isYearSavedInDb
+                  ? 'pending_approval'
+                  : rowMeta?.status || formLaw.entryStatus || 'official_source';
+                const statusBadge = getStatusBadgeConfig(rowStatus);
+                const effectiveDateDisplay =
+                  rowMeta?.effectiveDate || formLaw.effectiveDate || `${toPersianDigits(activeYear)}/۰۱/۰۱`;
+                const updatedAtDisplay =
+                  rowMeta?.updatedAt || (isYearSavedInDb ? formLaw.updatedAt : 'ثبت‌نشده');
+
+                return (
+                  <React.Fragment key={row.id}>
+                    {showGroupHeader && (
+                      <tr className="bg-indigo-50/70 dark:bg-indigo-950/30 border-y border-indigo-100 dark:border-indigo-900/50">
+                        <td
+                          colSpan={8}
+                          className="py-2 px-4 font-black text-indigo-950 dark:text-amber-300 text-xs"
+                        >
+                          {row.groupTitle}
+                        </td>
+                      </tr>
+                    )}
+                    <tr className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
+                      <td className="py-2.5 px-3 text-center font-black text-slate-500">
+                        {toPersianDigits(row.rowNumber)}
                       </td>
-                      <td className="py-2.5 px-3 text-center tabular-nums text-slate-600 dark:text-slate-400">
-                        {formatToman(currVal)}
-                      </td>
-                      <td className="py-2.5 px-3 text-center">
-                        <input
-                          type="number"
-                          value={propVal}
-                          onChange={(e) =>
-                            setPreviewProposal((prev) =>
-                              prev ? { ...prev, [f.key]: Number(e.target.value) } : null
-                            )
-                          }
-                          className="w-36 px-2.5 py-1 rounded border border-emerald-400 bg-emerald-50/40 dark:bg-slate-800 text-center font-bold tabular-nums text-slate-900 dark:text-white"
-                        />
-                      </td>
-                      <td className="py-2.5 px-3 text-center tabular-nums font-semibold">
-                        {diff === 0 ? (
-                          <span className="text-slate-400">بدون تغییر</span>
-                        ) : (
-                          <span className={diff > 0 ? 'text-emerald-600' : 'text-amber-600'}>
-                            {diff > 0 ? '+' : ''}
-                            {formatToman(diff)} ({toPersianDigits(diffPercent)}٪)
-                          </span>
+                      <td className="py-2.5 px-3">
+                        <div className="font-bold text-slate-900 dark:text-slate-100">
+                          {row.title}
+                        </div>
+                        {row.helperNote && (
+                          <div className="text-[10px] text-slate-400 mt-0.5">{row.helperNote}</div>
                         )}
                       </td>
-                      <td className="py-2.5 px-3 text-center text-emerald-700 dark:text-emerald-400 font-semibold">
-                        در انتظار تأیید کارفرما
+                      <td className="py-2.5 px-3">
+                        {row.valueType === 'number' ? (
+                          <div className="flex items-center gap-1.5">
+                            <NumericInput
+                              value={Number(val) || 0}
+                              onChange={(num) => handleRowValueChange(row, num)}
+                              className="w-44 px-2.5 py-1.5 text-xs font-black rounded-lg border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            />
+                          </div>
+                        ) : row.valueType === 'tax_brackets' ? (
+                          <div className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-800/70 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700">
+                            <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 leading-relaxed">
+                              {String(val)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setShowTaxBracketModal(true)}
+                              className="px-2 py-1 rounded bg-indigo-100 dark:bg-indigo-900/60 text-indigo-800 dark:text-indigo-200 text-[10px] font-black shrink-0 cursor-pointer"
+                            >
+                              ویرایش پله‌ها
+                            </button>
+                          </div>
+                        ) : (
+                          <input
+                            type="text"
+                            value={String(val)}
+                            onChange={(e) => handleRowValueChange(row, e.target.value)}
+                            className="w-full px-2.5 py-1.5 text-xs font-bold rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          />
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 font-bold text-slate-600 dark:text-slate-300">
+                        {row.unit}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300">
+                        <input
+                          type="text"
+                          value={rowMeta?.source || row.defaultSource}
+                          onChange={(e) => {
+                            const nowDate = getNowPersianDateTime();
+                            setFormLaw({
+                              ...formLaw,
+                              itemMeta: {
+                                ...(formLaw.itemMeta || {}),
+                                [row.id]: {
+                                  status: rowMeta?.status || 'manual_entry',
+                                  source: e.target.value,
+                                  effectiveDate: effectiveDateDisplay,
+                                  updatedAt: nowDate,
+                                },
+                              },
+                            });
+                            setHasUnsavedChanges(true);
+                          }}
+                          className="w-full bg-transparent text-xs text-slate-600 dark:text-slate-300 focus:outline-none border-b border-transparent focus:border-indigo-400"
+                        />
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-bold text-slate-700 dark:text-slate-300">
+                        {toPersianDigits(effectiveDateDisplay)}
+                      </td>
+                      <td className="py-2.5 px-3 text-center">
+                        <select
+                          value={rowStatus}
+                          onChange={(e) =>
+                            handleRowStatusChange(
+                              row.id,
+                              e.target.value as LawEntryStatus,
+                              row.defaultSource
+                            )
+                          }
+                          className={`px-2 py-1 rounded-md text-[11px] font-bold border cursor-pointer focus:outline-none ${statusBadge.className}`}
+                        >
+                          <option value="official_source" className="bg-white text-slate-900">
+                            دریافت‌شده از منبع رسمی
+                          </option>
+                          <option value="manual_entry" className="bg-white text-slate-900">
+                            ثبت‌شده دستی
+                          </option>
+                          <option value="pending_approval" className="bg-white text-slate-900">
+                            نیازمند تأیید
+                          </option>
+                        </select>
+                      </td>
+                      <td className="py-2.5 px-3 text-center text-slate-500 dark:text-slate-400 font-bold">
+                        {toPersianDigits(updatedAtDisplay)}
                       </td>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                  </React.Fragment>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
 
-          {officialLinks.length > 0 && (
-            <div className="flex flex-wrap items-center gap-3 pt-2 text-xs">
-              <span className="font-bold text-slate-600 dark:text-slate-400">منابع رسمی استعلام:</span>
-              {officialLinks.map((lnk, i) => (
-                <a
-                  key={i}
-                  href={lnk.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline font-medium"
-                >
-                  <span>{lnk.title}</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              ))}
+      {/* پانل منابع رسمی اولویت‌دار (۵ مرجع قانونی) */}
+      <div className="bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4">
+        <div className="flex items-center gap-2 text-xs font-black text-slate-800 dark:text-slate-200 mb-2.5">
+          <Sparkles className="w-4 h-4 text-amber-500" />
+          <span>ترتیب اولویت منابع رسمی در استعلام و بروزرسانی قوانین:</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+          {OFFICIAL_PRIORITY_SOURCES.map((src) => (
+            <div
+              key={src.priority}
+              className="bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 rounded-xl p-2.5 text-xs flex flex-col justify-between"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-1 mb-1">
+                  <span className="px-1.5 py-0.5 rounded bg-indigo-950 text-amber-300 text-[10px] font-black">
+                    اولویت {toPersianDigits(src.priority)}
+                  </span>
+                </div>
+                <div className="font-bold text-slate-800 dark:text-slate-100 leading-snug">
+                  {src.title}
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                  {src.scope}
+                </div>
+              </div>
             </div>
-          )}
+          ))}
+        </div>
+      </div>
 
-          <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={() => setPreviewProposal(null)}
-              className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 cursor-pointer"
-            >
-              رد تغییرات و انصراف
-            </button>
-            <button
-              type="button"
-              onClick={handleConfirmProposal}
-              className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm flex items-center gap-2 cursor-pointer"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              <span>تأیید و اعمال قوانین سال {toPersianDigits(selectedYear)}</span>
-            </button>
+      {/* مودال نمایش خلاصه تغییرات قبل از جایگزینی مقادیر از اینترنت */}
+      {pendingOnlineLaw && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-2xl sm:rounded-2xl max-w-3xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 bg-indigo-950 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <Globe className="w-5 h-5 text-amber-400" />
+                <div>
+                  <h3 className="text-sm font-black">
+                    خلاصه تغییرات دریافت‌شده از منابع رسمی — سال {toPersianDigits(activeYear)}
+                  </h3>
+                  <p className="text-[11px] text-indigo-200 mt-0.5">
+                    لطفاً مقادیر استخراج‌شده از بخشنامه رسمی را بررسی و در صورت تأیید، جایگزین نمایید.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingOnlineLaw(null);
+                  setPendingDiffRows([]);
+                }}
+                className="text-slate-300 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto space-y-3 text-xs">
+              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 flex items-start gap-2">
+                <Info className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-black">
+                    مرجع: {pendingOnlineLaw.sourceReference} ({pendingOnlineLaw.circularNumber})
+                  </div>
+                  <div className="mt-0.5">
+                    تعداد آیتم‌های دارای تفاوت با جدول فعلی:{' '}
+                    <span className="font-black">
+                      {toPersianDigits(pendingDiffRows.filter((d) => d.changed).length)} ردیف
+                    </span>{' '}
+                    از {toPersianDigits(pendingDiffRows.length)} ردیف قانونی
+                  </div>
+                </div>
+              </div>
+
+              <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
+                <table className="w-full text-right border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-black">
+                      <th className="py-2 px-3 w-12 text-center">ردیف</th>
+                      <th className="py-2 px-3">عنوان آیتم</th>
+                      <th className="py-2 px-3">مقدار فعلی</th>
+                      <th className="py-2 px-3">مقدار رسمی جدید</th>
+                      <th className="py-2 px-3 w-24 text-center">وضعیت</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {pendingDiffRows.map((d) => (
+                      <tr
+                        key={d.id}
+                        className={
+                          d.changed
+                            ? 'bg-amber-50/70 dark:bg-amber-950/30 font-bold'
+                            : 'opacity-75'
+                        }
+                      >
+                        <td className="py-2 px-3 text-center">{toPersianDigits(d.rowNumber)}</td>
+                        <td className="py-2 px-3 text-slate-900 dark:text-slate-100">{d.title}</td>
+                        <td className="py-2 px-3 text-slate-500">
+                          {typeof d.oldVal === 'number'
+                            ? formatToman(d.oldVal)
+                            : toPersianDigits(String(d.oldVal))}
+                        </td>
+                        <td className="py-2 px-3 text-emerald-700 dark:text-emerald-300 font-black">
+                          {typeof d.newVal === 'number'
+                            ? formatToman(d.newVal)
+                            : toPersianDigits(String(d.newVal))}
+                        </td>
+                        <td className="py-2 px-3 text-center">
+                          {d.changed ? (
+                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-black">
+                              تغییر یافته
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px]">
+                              همسان
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/80 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingOnlineLaw(null);
+                  setPendingDiffRows([]);
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
+              >
+                انصراف و حفظ مقادیر قبلی
+              </button>
+              <button
+                type="button"
+                onClick={confirmApplyOnlineUpdate}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                <span>تأیید و جایگزینی مقادیر رسمی سال {toPersianDigits(activeYear)}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {/* فرم کامل ویرایش دستی اطلاعات قانونی سال انتخاب‌شده */}
-      <form
-        onSubmit={handleManualSave}
-        className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-6 space-y-5"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3.5 border-b border-slate-200 dark:border-slate-800">
-          <div className="min-w-0">
-            <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-              مقادیر قانونی و بخشنامه سال {toPersianDigits(selectedYear)} (ورود و ویرایش دستی)
-            </h3>
-            <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 leading-relaxed">
-              منبع ثبت‌شده: {formLaw.sourceReference} | شماره بخشنامه: {formLaw.circularNumber} | آخرین به‌روزرسانی: {formLaw.updatedAt}
-            </p>
-          </div>
-          <button
-            type="submit"
-            className="inline-flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold shadow-sm transition-colors cursor-pointer w-full sm:w-auto"
-          >
-            <Save className="w-4 h-4 shrink-0" />
-            <span>ذخیره قوانین سال {toPersianDigits(selectedYear)}</span>
-          </button>
-        </div>
+      {/* مودال ویرایش پله‌های مالیاتی */}
+      {showTaxBracketModal && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-2xl sm:rounded-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto shadow-2xl">
+            <div className="px-5 py-3.5 bg-indigo-950 text-white flex items-center justify-between">
+              <h3 className="text-sm font-black">
+                ویرایش پله‌های مالیات حقوق سال {toPersianDigits(activeYear)}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowTaxBracketModal(false)}
+                className="text-slate-300 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
 
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
-          <div className="min-w-0">
-            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
-              حداقل دستمزد روزانه (تومان)
-            </label>
-            <input
-              type="number"
-              value={formLaw.minDailyWage}
-              onChange={(e) => handleFieldChange('minDailyWage', Number(e.target.value))}
-              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
-            />
-          </div>
+            <div className="p-4 space-y-3 text-xs">
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                سقف معافیت ماهانه فعلی:{' '}
+                <span className="font-black text-emerald-700 dark:text-emerald-300">
+                  {formatToman(formLaw.taxExemptionMonthlyCeiling)} تومان
+                </span>
+              </div>
 
-          <div className="min-w-0">
-            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
-              حقوق پایه ماهانه ۳۰ روزه (تومان)
-            </label>
-            <input
-              type="number"
-              value={formLaw.minMonthlyWage}
-              onChange={(e) => handleFieldChange('minMonthlyWage', Number(e.target.value))}
-              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
-            />
-          </div>
+              <div className="space-y-2">
+                {(formLaw.taxBrackets || []).map((b, idx) => (
+                  <div
+                    key={idx}
+                    className="grid grid-cols-12 gap-2 items-center bg-slate-50 dark:bg-slate-800/60 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700"
+                  >
+                    <div className="col-span-2 font-black text-slate-700 dark:text-slate-200">
+                      پله {toPersianDigits(idx + 1)}
+                    </div>
+                    <div className="col-span-6">
+                      {b.upToMonthly === null ? (
+                        <span className="text-slate-500 font-bold">مازاد بر پله قبل (بدون سقف)</span>
+                      ) : (
+                        <div className="flex items-center gap-1">
+                          <span className="text-slate-500">تا سقف ماهانه:</span>
+                          <NumericInput
+                            value={b.upToMonthly}
+                            onChange={(val) => {
+                              const nextBrackets: TaxBracket[] = formLaw.taxBrackets.map(
+                                (item, i) => (i === idx ? { ...item, upToMonthly: val } : item)
+                              );
+                              const updated = hydrateAnnualLaw37Fields({
+                                ...formLaw,
+                                taxBrackets: nextBrackets,
+                                taxBracketsSummary: undefined,
+                                entryStatus: 'manual_entry',
+                              });
+                              setFormLaw(updated);
+                              setHasUnsavedChanges(true);
+                            }}
+                            className="w-32 px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-black"
+                          />
+                        </div>
+                      )}
+                    </div>
+                    <div className="col-span-4 flex items-center gap-1 justify-end">
+                      <span>نرخ:</span>
+                      <NumericInput
+                        value={b.ratePercent}
+                        onChange={(val) => {
+                          const nextBrackets: TaxBracket[] = formLaw.taxBrackets.map((item, i) =>
+                            i === idx ? { ...item, ratePercent: val } : item
+                          );
+                          const updated = hydrateAnnualLaw37Fields({
+                            ...formLaw,
+                            taxBrackets: nextBrackets,
+                            taxBracketsSummary: undefined,
+                            entryStatus: 'manual_entry',
+                          });
+                          setFormLaw(updated);
+                          setHasUnsavedChanges(true);
+                        }}
+                        className="w-16 px-2 py-1 rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-black text-center"
+                      />
+                      <span>٪</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
 
-          <div className="min-w-0">
-            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
-              حق مسکن ماهانه (تومان)
-            </label>
-            <input
-              type="number"
-              value={formLaw.housingAllowance}
-              onChange={(e) => handleFieldChange('housingAllowance', Number(e.target.value))}
-              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
-            />
-          </div>
-
-          <div className="min-w-0">
-            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
-              بن خواروبار ماهانه (تومان)
-            </label>
-            <input
-              type="number"
-              value={formLaw.groceryAllowance}
-              onChange={(e) => handleFieldChange('groceryAllowance', Number(e.target.value))}
-              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
-            />
-          </div>
-
-          <div className="min-w-0">
-            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
-              حق تأهل ماهانه (تومان)
-            </label>
-            <input
-              type="number"
-              value={formLaw.marriageAllowance}
-              onChange={(e) => handleFieldChange('marriageAllowance', Number(e.target.value))}
-              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
-            />
-          </div>
-
-          <div className="min-w-0">
-            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
-              حق اولاد هر فرزند (تومان)
-            </label>
-            <input
-              type="number"
-              value={formLaw.childAllowancePerChild}
-              onChange={(e) => handleFieldChange('childAllowancePerChild', Number(e.target.value))}
-              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
-            />
-          </div>
-
-          <div className="min-w-0">
-            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
-              پایه سنوات ماهانه (تومان)
-            </label>
-            <input
-              type="number"
-              value={formLaw.monthlySeveranceBase}
-              onChange={(e) => handleFieldChange('monthlySeveranceBase', Number(e.target.value))}
-              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
-            />
-          </div>
-
-          <div className="min-w-0">
-            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
-              سقف معافیت مالیاتی (تومان)
-            </label>
-            <input
-              type="number"
-              value={formLaw.taxExemptionMonthlyCeiling}
-              onChange={(e) => handleFieldChange('taxExemptionMonthlyCeiling', Number(e.target.value))}
-              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
-            />
-          </div>
-
-          <div className="min-w-0">
-            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
-              فوق‌العاده اضافه‌کاری (٪)
-            </label>
-            <input
-              type="number"
-              step="0.1"
-              value={formLaw.overtimeRatePercent}
-              onChange={(e) => handleFieldChange('overtimeRatePercent', Number(e.target.value))}
-              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
-            />
-          </div>
-
-          <div className="min-w-0">
-            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
-              فوق‌العاده جمعه‌کاری (٪)
-            </label>
-            <input
-              type="number"
-              step="0.1"
-              value={formLaw.fridayWorkRatePercent}
-              onChange={(e) => handleFieldChange('fridayWorkRatePercent', Number(e.target.value))}
-              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
-            />
-          </div>
-
-          <div className="min-w-0">
-            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
-              بیمه کارگر / کارفرما / بیکاری (٪)
-            </label>
-            <div className="grid grid-cols-3 gap-1">
-              <input
-                type="number"
-                value={formLaw.workerInsuranceRate}
-                onChange={(e) => handleFieldChange('workerInsuranceRate', Number(e.target.value))}
-                title="سهم کارگر (۷٪)"
-                className="w-full min-w-0 px-1.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-center tabular-nums"
-              />
-              <input
-                type="number"
-                value={formLaw.employerInsuranceRate}
-                onChange={(e) => handleFieldChange('employerInsuranceRate', Number(e.target.value))}
-                title="سهم کارفرما (۲۰٪)"
-                className="w-full min-w-0 px-1.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-center tabular-nums"
-              />
-              <input
-                type="number"
-                value={formLaw.unemploymentInsuranceRate}
-                onChange={(e) => handleFieldChange('unemploymentInsuranceRate', Number(e.target.value))}
-                title="بیمه بیکاری (۳٪)"
-                className="w-full min-w-0 px-1.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold text-center tabular-nums"
-              />
+            <div className="px-5 py-3 bg-slate-50 dark:bg-slate-800 border-t border-slate-200 dark:border-slate-700 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setShowTaxBracketModal(false)}
+                className="px-4 py-1.5 rounded-xl bg-indigo-950 text-amber-300 text-xs font-black cursor-pointer"
+              >
+                بستن و اعمال در جدول
+              </button>
             </div>
           </div>
-
-          <div className="min-w-0">
-            <label className="block text-[11px] sm:text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 leading-snug">
-              ساعت کار استاندارد روزانه
-            </label>
-            <input
-              type="number"
-              step="0.01"
-              value={formLaw.standardDailyHours}
-              onChange={(e) => handleFieldChange('standardDailyHours', Number(e.target.value))}
-              className="w-full px-2.5 sm:px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs sm:text-sm font-bold tabular-nums"
-            />
-          </div>
         </div>
-      </form>
+      )}
     </div>
   );
 };

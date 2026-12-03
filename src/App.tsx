@@ -225,6 +225,12 @@ export default function App() {
     [db.annualLaws]
   );
 
+  // آیتم‌های حقوق و مزایای سال مالی انتخاب‌شده (با پشتیبانی از نسخه‌بندی سالانه)
+  const activeSalaryItemConfigs = useMemo(() => {
+    const yearList = db.salaryItemConfigsByYear?.[selectedYear];
+    return Array.isArray(yearList) && yearList.length > 0 ? yearList : db.salaryItemConfigs;
+  }, [db.salaryItemConfigsByYear, db.salaryItemConfigs, selectedYear]);
+
   // محاسبه حقوق تمام پرسنل با موتور محاسباتی مرکزی (شامل آیتم‌های سفارشی و تنظیمات فردی/دوره‌ای)
   const allPayrolls = useMemo(() => {
     return db.employees.map((emp) => {
@@ -289,7 +295,7 @@ export default function App() {
         contract: resolvedContract,
         attendance: fallbackAtt,
         law: currentLaw,
-        itemConfigs: db.salaryItemConfigs,
+        itemConfigs: activeSalaryItemConfigs,
         salaryItemOverrides: db.salaryItemOverrides,
         loans: db.loans,
         finalizedRecord,
@@ -300,7 +306,7 @@ export default function App() {
     db.contracts,
     db.attendanceRecords,
     db.workshops,
-    db.salaryItemConfigs,
+    activeSalaryItemConfigs,
     db.salaryItemOverrides,
     db.loans,
     db.finalizedPayslips,
@@ -838,62 +844,131 @@ export default function App() {
     });
   };
 
-  // هندلرهای ماژول پیشرفته تنظیمات حقوق و مزایا (بخش ۴)
-  const handleSaveSalaryItemConfig = (
-    item: SalaryItemConfig,
-    auditLog: SalarySettingsAuditLog
-  ) => {
+  // هندلرهای ماژول تنظیم حقوق و ساعت کار (منوی شماره ۷)
+  const handleUpdateSalaryItemConfig = (updated: SalaryItemConfig) => {
     setDb((prev) => {
-      const exists = prev.salaryItemConfigs.some((c) => c.id === item.id);
-      const nextConfigs = exists
-        ? prev.salaryItemConfigs.map((c) => (c.id === item.id ? item : c))
-        : [...prev.salaryItemConfigs, item];
+      const exists = prev.salaryItemConfigs.some((c) => c.id === updated.id);
+      const nextGlobal = exists
+        ? prev.salaryItemConfigs.map((c) => (c.id === updated.id ? updated : c))
+        : [...prev.salaryItemConfigs, updated];
+
+      const yr = updated.syncedLawYear || selectedYear;
+      const prevYearList = prev.salaryItemConfigsByYear?.[yr] || prev.salaryItemConfigs;
+      const existsInYr = prevYearList.some((c) => c.id === updated.id);
+      const nextYrList = existsInYr
+        ? prevYearList.map((c) => (c.id === updated.id ? updated : c))
+        : [...prevYearList, updated];
+
       return {
         ...prev,
-        salaryItemConfigs: nextConfigs,
-        salarySettingsAuditLogs: [auditLog, ...prev.salarySettingsAuditLogs].slice(0, 150),
+        salaryItemConfigs: nextGlobal,
+        salaryItemConfigsByYear: {
+          ...(prev.salaryItemConfigsByYear || {}),
+          [yr]: nextYrList,
+        },
       };
     });
   };
 
-  const handleDeleteCustomSalaryItem = (
-    itemId: string,
-    auditLog: SalarySettingsAuditLog
-  ) => {
+  const handleAddSalaryItemConfig = (newConfig: SalaryItemConfig) => {
     setDb((prev) => {
-      const target = prev.salaryItemConfigs.find((c) => c.id === itemId);
+      const nextGlobal = [...prev.salaryItemConfigs, newConfig];
+      const nextByYear: Record<number, SalaryItemConfig[]> = {
+        ...(prev.salaryItemConfigsByYear || {}),
+      };
+      for (const yrStr of Object.keys(nextByYear)) {
+        const yr = Number(yrStr);
+        if (!Number.isFinite(yr)) continue;
+        if (!nextByYear[yr].some((c) => c.code === newConfig.code)) {
+          nextByYear[yr] = [...nextByYear[yr], newConfig];
+        }
+      }
       return {
         ...prev,
-        salaryItemConfigs: prev.salaryItemConfigs.filter((c) => c.id !== itemId),
+        salaryItemConfigs: nextGlobal,
+        salaryItemConfigsByYear: nextByYear,
+      };
+    });
+  };
+
+  const handleDeleteSalaryItemConfig = (id: string) => {
+    setDb((prev) => {
+      const target = prev.salaryItemConfigs.find((c) => c.id === id);
+      const nextGlobal = prev.salaryItemConfigs.filter((c) => c.id !== id);
+      const nextByYear: Record<number, SalaryItemConfig[]> = {};
+      for (const [yrStr, list] of Object.entries(prev.salaryItemConfigsByYear || {})) {
+        nextByYear[Number(yrStr)] = list.filter((c) => c.id !== id);
+      }
+      return {
+        ...prev,
+        salaryItemConfigs: nextGlobal,
+        salaryItemConfigsByYear: nextByYear,
         salaryItemOverrides: target
           ? prev.salaryItemOverrides.filter((ov) => ov.itemCode !== target.code)
           : prev.salaryItemOverrides,
-        salarySettingsAuditLogs: [auditLog, ...prev.salarySettingsAuditLogs].slice(0, 150),
       };
     });
   };
 
-  const handleUpdateGlobalSalaryItemConfigs = (
-    configs: SalaryItemConfig[],
-    auditLog?: SalarySettingsAuditLog
-  ) => {
+  const handleSyncYearConfigsFromLaw = (year: number, syncedConfigs: SalaryItemConfig[]) => {
     setDb((prev) => ({
       ...prev,
-      salaryItemConfigs: configs,
-      salarySettingsAuditLogs: auditLog
-        ? [auditLog, ...prev.salarySettingsAuditLogs].slice(0, 150)
-        : prev.salarySettingsAuditLogs,
+      salaryItemConfigs: year === selectedYear ? syncedConfigs : prev.salaryItemConfigs,
+      salaryItemConfigsByYear: {
+        ...(prev.salaryItemConfigsByYear || {}),
+        [year]: syncedConfigs,
+      },
     }));
   };
 
-  const handleApplyEmployeeOverrides = (
-    nextOverrides: EmployeeSalaryItemOverride[],
-    auditLog: SalarySettingsAuditLog
+  const handleSaveBulkOverrides = (
+    newOverrides: EmployeeSalaryItemOverride[],
+    updatedGlobalConfigs: SalaryItemConfig[] | null,
+    logEntry: SalarySettingsAuditLog
+  ) => {
+    setDb((prev) => {
+      const nextOverrides = [...prev.salaryItemOverrides];
+      for (const incoming of newOverrides) {
+        const idx = nextOverrides.findIndex(
+          (ov) =>
+            ov.id === incoming.id ||
+            (ov.employeeId === incoming.employeeId &&
+              ov.itemCode === incoming.itemCode &&
+              ov.year === incoming.year &&
+              ov.scopeType === incoming.scopeType)
+        );
+        if (idx >= 0) {
+          nextOverrides[idx] = incoming;
+        } else {
+          nextOverrides.push(incoming);
+        }
+      }
+
+      return {
+        ...prev,
+        salaryItemConfigs: updatedGlobalConfigs || prev.salaryItemConfigs,
+        salaryItemOverrides: nextOverrides,
+        salarySettingsAuditLogs: [logEntry, ...prev.salarySettingsAuditLogs].slice(0, 150),
+      };
+    });
+  };
+
+  const handleDeleteOverride = (overrideId: string) => {
+    setDb((prev) => ({
+      ...prev,
+      salaryItemOverrides: prev.salaryItemOverrides.filter((ov) => ov.id !== overrideId),
+    }));
+  };
+
+  const handleSaveEmployeeWorkHours = (
+    employeeId: string,
+    workHoursConfig: Employee['workHoursConfig']
   ) => {
     setDb((prev) => ({
       ...prev,
-      salaryItemOverrides: nextOverrides,
-      salarySettingsAuditLogs: [auditLog, ...prev.salarySettingsAuditLogs].slice(0, 150),
+      employees: prev.employees.map((emp) =>
+        emp.id === employeeId ? { ...emp, workHoursConfig } : emp
+      ),
     }));
   };
 
@@ -1010,7 +1085,7 @@ export default function App() {
     { id: 'attendance', order: 4, label: 'کارکرد', shortTitle: 'کارکرد', icon: Clock },
     { id: 'loans', order: 5, label: 'مساعده - وام', shortTitle: 'مساعده - وام', icon: Wallet },
     { id: 'payslip', order: 6, label: 'فیش حقوقی', shortTitle: 'فیش حقوقی', icon: Printer },
-    { id: 'salary_items', order: 7, label: 'تنظیمات حقوق', shortTitle: 'تنظیمات حقوق', icon: Sliders },
+    { id: 'salary_items', order: 7, label: 'تنظیم حقوق و ساعت کار', shortTitle: 'تنظیم حقوق و ساعت کار', icon: Sliders },
     { id: 'laws_insurance_tax', order: 8, label: 'بیمه، مالیات و قوانین', shortTitle: 'بیمه، مالیات و قوانین', icon: ShieldCheck },
     { id: 'severance', order: 9, label: 'سنوات و تسویه حساب', shortTitle: 'سنوات و تسویه حساب', icon: Award },
     { id: 'reports', order: 10, label: 'گزارش و آمار', shortTitle: 'گزارش و آمار', icon: FileBarChart2 },
@@ -1385,28 +1460,31 @@ export default function App() {
 
           {activeTab === 'salary_items' && (
             <SalaryItemsSettingsView
+              configs={activeSalaryItemConfigs}
+              salaryItemConfigsByYear={db.salaryItemConfigsByYear}
               employees={db.employees}
-              salaryItemConfigs={db.salaryItemConfigs}
-              salaryItemOverrides={db.salaryItemOverrides}
+              workshops={db.workshops}
+              contracts={db.contracts}
+              annualLaws={db.annualLaws}
+              activeYear={selectedYear}
+              overrides={db.salaryItemOverrides}
               auditLogs={db.salarySettingsAuditLogs}
-              currentLaw={currentLaw}
-              fiscalYears={db.fiscalYears}
-              selectedYear={selectedYear}
-              selectedMonth={selectedMonth}
-              onSaveSalaryItemConfig={handleSaveSalaryItemConfig}
-              onDeleteCustomSalaryItem={handleDeleteCustomSalaryItem}
-              onUpdateGlobalSalaryItemConfigs={handleUpdateGlobalSalaryItemConfigs}
-              onApplyEmployeeOverrides={handleApplyEmployeeOverrides}
+              onUpdateConfig={handleUpdateSalaryItemConfig}
+              onAddConfig={handleAddSalaryItemConfig}
+              onDeleteConfig={handleDeleteSalaryItemConfig}
+              onSaveBulkOverrides={handleSaveBulkOverrides}
+              onDeleteOverride={handleDeleteOverride}
+              onSyncYearConfigsFromLaw={handleSyncYearConfigsFromLaw}
+              onSaveEmployeeWorkHours={handleSaveEmployeeWorkHours}
             />
           )}
 
           {activeTab === 'laws_insurance_tax' && (
             <LawsCenterView
-              selectedYear={selectedYear}
+              laws={db.annualLaws}
+              activeYear={selectedYear}
+              onUpdateLaw={handleSaveLaw}
               onSelectYear={setSelectedYear}
-              annualLaws={db.annualLaws}
-              fiscalYears={db.fiscalYears}
-              onSaveLaw={handleSaveLaw}
             />
           )}
 
