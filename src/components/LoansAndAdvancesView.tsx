@@ -44,6 +44,7 @@ import {
   PERSIAN_MONTHS,
   toPersianDigits,
 } from '../utils/numberToPersianWords';
+import { PersianDatePicker } from './PersianDatePicker';
 import { downloadDataFileCrossPlatform } from '../utils/payslipExport';
 
 interface LoansAndAdvancesViewProps {
@@ -1241,12 +1242,12 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
                 </div>
                 <div>
                   <label className="block font-bold mb-1">تاریخ پرداخت (شمسی)</label>
-                  <input
-                    type="text"
+                  <PersianDatePicker
                     value={editPaymentDate}
-                    onChange={(e) => setEditPaymentDate(e.target.value)}
-                    placeholder="مثلاً 1405/08/15"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold tabular-nums"
+                    onChange={setEditPaymentDate}
+                    placeholder="1405/08/15"
+                    ariaLabel="تاریخ پرداخت تسهیلات"
+                    inputClassName="py-2 rounded-xl bg-slate-50 dark:bg-slate-800"
                   />
                 </div>
                 <div>
@@ -1321,12 +1322,12 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
               <div className="space-y-3 text-xs">
                 <div>
                   <label className="block font-bold mb-1">تاریخ تسویه (شمسی)</label>
-                  <input
-                    type="text"
-                    required
+                  <PersianDatePicker
                     value={earlySettleDate}
-                    onChange={(e) => setEarlySettleDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold tabular-nums"
+                    onChange={setEarlySettleDate}
+                    ariaLabel="تاریخ تسویه زودهنگام"
+                    inputClassName="py-2 rounded-xl bg-slate-50 dark:bg-slate-800"
+                    required
                   />
                 </div>
                 <div>
@@ -1404,12 +1405,12 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
                 </div>
                 <div>
                   <label className="block font-bold mb-1">تاریخ ثبت (شمسی)</label>
-                  <input
-                    type="text"
-                    required
+                  <PersianDatePicker
                     value={forgiveDate}
-                    onChange={(e) => setForgiveDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold tabular-nums"
+                    onChange={setForgiveDate}
+                    ariaLabel="تاریخ ثبت بخشودگی"
+                    inputClassName="py-2 rounded-xl bg-slate-50 dark:bg-slate-800"
+                    required
                   />
                 </div>
                 <div>
@@ -2055,13 +2056,13 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
                   <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                     تاریخ پرداخت (شمسی)
                   </label>
-                  <input
-                    type="text"
-                    required
+                  <PersianDatePicker
                     value={formPaymentDate}
-                    onChange={(e) => setFormPaymentDate(e.target.value)}
+                    onChange={setFormPaymentDate}
                     placeholder="1405/08/15"
-                    className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold tabular-nums"
+                    ariaLabel="تاریخ پرداخت تسهیلات"
+                    inputClassName="h-9 rounded-xl bg-slate-50 dark:bg-slate-800"
+                    required
                   />
                 </div>
 

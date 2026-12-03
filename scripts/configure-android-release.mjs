@@ -136,6 +136,36 @@ if (fs.existsSync(manifestPath)) {
   console.log(`  Verified AndroidManifest.xml allowBackup=true and storage permissions.`);
 }
 
+// ۳.۵. جایگزینی خودکار آیکن یکپارچه اپلیکیشن در تمام چگالی‌های اندروید (Launcher و Adaptive)
+const androidIconsSrcRoot = path.join(rootDir, 'scripts', 'android-icons');
+const androidResDir = path.join(androidAppDir, 'src', 'main', 'res');
+if (fs.existsSync(androidIconsSrcRoot)) {
+  const densities = ['mipmap-mdpi', 'mipmap-hdpi', 'mipmap-xhdpi', 'mipmap-xxhdpi', 'mipmap-xxxhdpi'];
+  let copiedIconFiles = 0;
+  for (const density of densities) {
+    const srcDensityDir = path.join(androidIconsSrcRoot, density);
+    const dstDensityDir = path.join(androidResDir, density);
+    if (fs.existsSync(srcDensityDir)) {
+      fs.mkdirSync(dstDensityDir, { recursive: true });
+      for (const fileName of fs.readdirSync(srcDensityDir)) {
+        if (fileName.endsWith('.png')) {
+          fs.copyFileSync(path.join(srcDensityDir, fileName), path.join(dstDensityDir, fileName));
+          copiedIconFiles += 1;
+        }
+      }
+    }
+  }
+  const valuesDir = path.join(androidResDir, 'values');
+  fs.mkdirSync(valuesDir, { recursive: true });
+  const bgColorXmlPath = path.join(valuesDir, 'ic_launcher_background.xml');
+  fs.writeFileSync(
+    bgColorXmlPath,
+    `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#12335D</color>\n</resources>\n`,
+    'utf8'
+  );
+  console.log(`  Synced ${copiedIconFiles} unified Android launcher/adaptive icons + #12335D background.`);
+}
+
 // ۴. تزریق پل بومی (NasimAndroidBridge) در MainActivity.java برای:
 //    - خوانش مستقیم نسخه واقعی APK از PackageManager اندروید
 //    - ذخیره مستقیم فایل‌ها (PDF, PNG, HTML, CSV, JSON) در پوشه عمومی Downloads گوشی (Download/NasimPayroll) + باز کردن پنجره اشتراک‌گذاری/مشاهده

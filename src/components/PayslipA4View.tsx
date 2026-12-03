@@ -18,6 +18,7 @@ import {
   Image as ImageIcon,
   FileEdit,
   Loader2,
+  Search,
 } from 'lucide-react';
 import {
   AttendanceRecord,
@@ -42,8 +43,10 @@ import {
   downloadPayslipHtml,
   downloadPayslipPdf,
   downloadPayslipPng,
+  PayslipPageOrientation,
   printPayslipDesktopLayout,
 } from '../utils/payslipExport';
+import { PersianDatePicker } from './PersianDatePicker';
 
 interface PayslipA4ViewProps {
   payroll?: CalculatedPayrollResult;
@@ -90,6 +93,8 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   compactPreview = false,
 }) => {
   const [workshopFilter, setWorkshopFilter] = useState<string>('all');
+  const [payslipSearchQuery, setPayslipSearchQuery] = useState<string>('');
+  const [pageOrientation, setPageOrientation] = useState<PayslipPageOrientation>('portrait');
   const [issueDateDraft, setIssueDateDraft] = useState<string>('');
   const [actionNotice, setActionNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
@@ -100,9 +105,21 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
     const validPayrolls = allPayrolls.filter(
       (p) => p.employee.isActive || p.isFinalized
     );
-    if (workshopFilter === 'all') return validPayrolls;
-    return validPayrolls.filter((p) => p.employee.workshopId === workshopFilter);
-  }, [allPayrolls, workshopFilter]);
+    const byWorkshop =
+      workshopFilter === 'all'
+        ? validPayrolls
+        : validPayrolls.filter((p) => p.employee.workshopId === workshopFilter);
+    const q = payslipSearchQuery.trim().toLowerCase();
+    if (!q) return byWorkshop;
+    return byWorkshop.filter(
+      (p) =>
+        p.employee.fullName.toLowerCase().includes(q) ||
+        p.employee.personnelCode.toLowerCase().includes(q) ||
+        p.employee.nationalCode.toLowerCase().includes(q) ||
+        p.employee.jobTitle.toLowerCase().includes(q) ||
+        p.workshop.name.toLowerCase().includes(q)
+    );
+  }, [allPayrolls, workshopFilter, payslipSearchQuery]);
 
   // بررسی اعتبار کارگر انتخاب‌شده هنگام تغییر فیلتر کارگاه، سال، ماه یا حذف/غیرفعال شدن پرسنل
   useEffect(() => {
@@ -184,7 +201,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
           </div>
 
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 space-y-3.5">
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
               <div className="col-span-2 sm:col-span-1 min-w-0">
                 <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
                   ۱. کارگاه
@@ -258,6 +275,22 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div className="col-span-2 lg:col-span-1 min-w-0">
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  ۴. جستجوی پرسنل
+                </label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={payslipSearchQuery}
+                    onChange={(e) => setPayslipSearchQuery(e.target.value)}
+                    placeholder="نام، کد پرسنلی، کد ملی یا سمت..."
+                    className="w-full pr-8 pl-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#163B6D]/40"
+                  />
+                </div>
               </div>
             </div>
 
@@ -542,7 +575,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   const handleDirectPrint = async () => {
     setBusyExport('print');
     try {
-      await printPayslipDesktopLayout(payroll, hasExplicitAttendance);
+      await printPayslipDesktopLayout(payroll, hasExplicitAttendance, pageOrientation);
     } catch {
       window.print();
     } finally {
@@ -553,14 +586,14 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   const handleExportPdf = async () => {
     setBusyExport('pdf');
     try {
-      const res = await downloadPayslipPdf(payroll, hasExplicitAttendance);
+      const res = await downloadPayslipPdf(payroll, hasExplicitAttendance, pageOrientation);
       if (res.blobUrl) {
         setTimeout(() => URL.revokeObjectURL(res.blobUrl), 15000);
       }
       if (res.status === 'saved') {
         showToast(
           res.savedPath
-            ? `فایل PDF فیش حقوقی با موفقیت در «${res.savedPath}» ذخیره شد.`
+            ? `فایل PDF فیش حقوقی (${pageOrientation === 'portrait' ? 'A4 عمودی' : 'A4 افقی'}) با موفقیت در «${res.savedPath}» ذخیره شد.`
             : `فایل PDF فیش حقوقی (${res.fileName}) با موفقیت ذخیره شد.`
         );
       }
@@ -577,14 +610,14 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   const handleExportHtml = async () => {
     setBusyExport('html');
     try {
-      const res = await downloadPayslipHtml(payroll, hasExplicitAttendance);
+      const res = await downloadPayslipHtml(payroll, hasExplicitAttendance, pageOrientation);
       if (res.blobUrl) {
         setTimeout(() => URL.revokeObjectURL(res.blobUrl), 15000);
       }
       if (res.status === 'saved') {
         showToast(
           res.savedPath
-            ? `فایل HTML فیش حقوقی با موفقیت در «${res.savedPath}» ذخیره شد.`
+            ? `فایل HTML فیش حقوقی (${pageOrientation === 'portrait' ? 'A4 عمودی' : 'A4 افقی'}) با موفقیت در «${res.savedPath}» ذخیره شد.`
             : `فایل HTML فیش حقوقی (${res.fileName}) با موفقیت ذخیره شد.`
         );
       }
@@ -601,14 +634,14 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   const handleExportPng = async () => {
     setBusyExport('image');
     try {
-      const res = await downloadPayslipPng(payroll, hasExplicitAttendance);
+      const res = await downloadPayslipPng(payroll, hasExplicitAttendance, pageOrientation);
       if (res.blobUrl) {
         setTimeout(() => URL.revokeObjectURL(res.blobUrl), 15000);
       }
       if (res.status === 'saved') {
         showToast(
           res.savedPath
-            ? `تصویر فیش حقوقی با موفقیت در «${res.savedPath}» ذخیره شد.`
+            ? `تصویر فیش حقوقی (${pageOrientation === 'portrait' ? 'A4 عمودی' : 'A4 افقی'}) با موفقیت در «${res.savedPath}» ذخیره شد.`
             : `تصویر فیش حقوقی (${res.fileName}) با موفقیت ذخیره شد.`
         );
       }
@@ -695,8 +728,8 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
           </div>
 
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 space-y-3.5">
-            {/* ۳ فیلتر مرتبط: ۱. کارگاه ۲. سال ۳. ماه */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            {/* ۴ فیلتر مرتبط: ۱. کارگاه ۲. سال ۳. ماه ۴. جستجوی مستقل */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
               <div className="col-span-2 sm:col-span-1 min-w-0">
                 <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
                   ۱. کارگاه
@@ -768,6 +801,22 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div className="col-span-2 lg:col-span-1 min-w-0">
+                <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                  ۴. جستجوی پرسنل
+                </label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={payslipSearchQuery}
+                    onChange={(e) => setPayslipSearchQuery(e.target.value)}
+                    placeholder="نام، کد پرسنلی، کد ملی یا سمت..."
+                    className="w-full pr-8 pl-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#163B6D]/40"
+                  />
+                </div>
               </div>
             </div>
 
@@ -947,67 +996,98 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                 )}
               </div>
 
-              {/* ۴ دکمه خروجی واقعی: چاپ مستقیم، PDF، HTML، تصویر */}
-              <div className="grid grid-cols-4 sm:flex sm:flex-wrap items-center gap-1.5 w-full sm:w-auto">
-                <button
-                  type="button"
-                  disabled={busyExport !== null}
-                  onClick={handleDirectPrint}
-                  className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl bg-[#163B6D] hover:bg-[#102C54] disabled:opacity-60 text-white text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer"
+              {/* انتخاب جهت صفحه A4 خروجی/چاپ + ۴ دکمه خروجی واقعی (چاپ مستقیم، PDF، HTML، تصویر) */}
+              <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full sm:w-auto">
+                <div
+                  className="inline-flex items-center p-0.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0"
+                  role="group"
+                  aria-label="جهت صفحه خروجی و چاپ فیش"
                 >
-                  {busyExport === 'print' ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  ) : (
-                    <Printer className="w-3.5 h-3.5 shrink-0" />
-                  )}
-                  <span className="truncate">چاپ</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setPageOrientation('portrait')}
+                    className={`flex-1 sm:flex-initial px-2.5 h-8 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      pageOrientation === 'portrait'
+                        ? 'bg-[#163B6D] text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700/70'
+                    }`}
+                  >
+                    A4 عمودی
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPageOrientation('landscape')}
+                    className={`flex-1 sm:flex-initial px-2.5 h-8 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      pageOrientation === 'landscape'
+                        ? 'bg-[#163B6D] text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700/70'
+                    }`}
+                  >
+                    A4 افقی
+                  </button>
+                </div>
 
-                <button
-                  type="button"
-                  disabled={busyExport !== null}
-                  onClick={handleExportPdf}
-                  className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer"
-                >
-                  {busyExport === 'pdf' ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  ) : (
-                    <FileDown className="w-3.5 h-3.5 shrink-0" />
-                  )}
-                  <span>PDF</span>
-                </button>
+                <div className="grid grid-cols-4 sm:flex sm:flex-wrap items-center gap-1.5 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    disabled={busyExport !== null}
+                    onClick={handleDirectPrint}
+                    className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl bg-[#163B6D] hover:bg-[#102C54] disabled:opacity-60 text-white text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                  >
+                    {busyExport === 'print' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <Printer className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span className="truncate">چاپ</span>
+                  </button>
 
-                <button
-                  type="button"
-                  disabled={busyExport !== null}
-                  onClick={handleExportHtml}
-                  className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer"
-                >
-                  {busyExport === 'html' ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  ) : (
-                    <FileCode2 className="w-3.5 h-3.5 shrink-0" />
-                  )}
-                  <span>HTML</span>
-                </button>
+                  <button
+                    type="button"
+                    disabled={busyExport !== null}
+                    onClick={handleExportPdf}
+                    className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                  >
+                    {busyExport === 'pdf' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <FileDown className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>PDF</span>
+                  </button>
 
-                <button
-                  type="button"
-                  disabled={busyExport !== null}
-                  onClick={handleExportPng}
-                  className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer"
-                >
-                  {busyExport === 'image' ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  ) : (
-                    <ImageIcon className="w-3.5 h-3.5 shrink-0" />
-                  )}
-                  <span className="truncate">تصویر</span>
-                </button>
+                  <button
+                    type="button"
+                    disabled={busyExport !== null}
+                    onClick={handleExportHtml}
+                    className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                  >
+                    {busyExport === 'html' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <FileCode2 className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>HTML</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={busyExport !== null}
+                    onClick={handleExportPng}
+                    className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-60 text-white text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                  >
+                    {busyExport === 'image' ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span className="truncate">تصویر</span>
+                  </button>
+                </div>
               </div>
             </div>
 
-            {/* ردیف ۲: تاریخ صدور فیش + ذخیره پیش‌نویس + ویرایش کارکرد و فیش + ثبت نهایی فیش */}
+            {/* ردیف ۲: تاریخ صدور فیش (با تقویم شمسی گرافیکی) + ذخیره پیش‌نویس + ویرایش کارکرد و فیش + ثبت نهایی فیش */}
             <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-2.5">
               {onUpdateIssueDate && (
                 <div className="flex items-center justify-between sm:justify-start gap-1.5 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
@@ -1018,13 +1098,14 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <input
-                      type="text"
+                    <PersianDatePicker
                       value={issueDateDraft}
-                      onChange={(e) => setIssueDateDraft(e.target.value)}
+                      onChange={setIssueDateDraft}
                       placeholder={getDefaultEndOfMonthJalaliDate(attendance.year, attendance.month)}
-                      dir="ltr"
-                      className="w-24 px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-center text-xs font-bold tabular-nums"
+                      align="right"
+                      ariaLabel="تاریخ صدور فیش حقوقی"
+                      className="w-32"
+                      inputClassName="py-1"
                     />
                     <button
                       type="button"

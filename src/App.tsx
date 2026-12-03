@@ -8,7 +8,6 @@ import {
   Calculator,
   FileBarChart2,
   Settings,
-  Search,
   Calendar,
   Printer,
   ChevronRight,
@@ -122,7 +121,6 @@ export default function App() {
   const [selectedYear, setSelectedYear] = useState(1405);
   const [selectedMonth, setSelectedMonth] = useState(8); // آبان ۱۴۰۵
   const [selectedEmployeeId, setSelectedEmployeeId] = useState('emp-1023');
-  const [globalSearch, setGlobalSearch] = useState('');
   const [requestedSettingsTab, setRequestedSettingsTab] = useState<SettingsTabId | undefined>(
     undefined
   );
@@ -1164,25 +1162,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* جستجو در بخش‌ها و پرسنل */}
-            <div className="flex-1 max-w-md mx-auto">
-              <div className="relative">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={globalSearch}
-                  onChange={(e) => {
-                    setGlobalSearch(e.target.value);
-                    if (e.target.value.trim() && activeTab !== 'personnel') {
-                      setActiveTab('personnel');
-                    }
-                  }}
-                  placeholder="جستجو در بخش‌ها و پرسنل..."
-                  className="w-full pl-9 pr-3.5 py-1.5 rounded-xl border border-[#C6D7EE] dark:border-slate-700 bg-white/90 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
-            </div>
-
             {/* سمت چپ هدر دسکتاپ: تغییر تم و مدیر سیستم، خوش‌آمدید */}
             <div className="flex items-center gap-2.5 shrink-0">
               <button
@@ -1297,7 +1276,6 @@ export default function App() {
               finalizedPayslips={db.finalizedPayslips}
               currentLaw={currentLaw}
               selectedWorkshopId={selectedWorkshopId}
-              externalSearchQuery={globalSearch}
               onSelectWorkshop={setSelectedWorkshopId}
               onAddWorkshop={handleAddWorkshop}
               onUpdateWorkshop={handleUpdateWorkshop}

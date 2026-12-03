@@ -39,6 +39,7 @@ import {
   WorkshopPayslipAppearance,
 } from '../types/payroll';
 import { getDemoDataInventory, PayrollDatabaseSnapshot } from '../utils/db';
+import { PersianDatePicker } from './PersianDatePicker';
 import {
   AppRuntimeVersionInfo,
   getInitialAppRuntimeInfo,
@@ -2215,20 +2216,20 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                 </div>
                 <div>
                   <label className="block font-bold mb-1">تاریخ شروع سال مالی</label>
-                  <input
-                    type="text"
+                  <PersianDatePicker
                     value={fyForm.startDate}
-                    onChange={(e) => setFyForm({ ...fyForm, startDate: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 tabular-nums"
+                    onChange={(val) => setFyForm({ ...fyForm, startDate: val })}
+                    ariaLabel="تاریخ شروع سال مالی"
+                    inputClassName="py-2 bg-slate-50 dark:bg-slate-800"
                   />
                 </div>
                 <div>
                   <label className="block font-bold mb-1">تاریخ پایان سال مالی</label>
-                  <input
-                    type="text"
+                  <PersianDatePicker
                     value={fyForm.endDate}
-                    onChange={(e) => setFyForm({ ...fyForm, endDate: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 tabular-nums"
+                    onChange={(val) => setFyForm({ ...fyForm, endDate: val })}
+                    ariaLabel="تاریخ پایان سال مالی"
+                    inputClassName="py-2 bg-slate-50 dark:bg-slate-800"
                   />
                 </div>
               </div>

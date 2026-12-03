@@ -9,6 +9,7 @@ function createWindow() {
     minWidth: 1024,
     minHeight: 720,
     title: 'اپلیکیشن حقوق و دستمزد نسیم',
+    icon: path.join(__dirname, process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
       nodeIntegration: false,
@@ -66,7 +67,7 @@ ipcMain.handle('nasim:save-payslip-file', async (event, payload) => {
 
 ipcMain.handle('nasim:get-app-info', () => {
   const versionName = app.getVersion();
-  const parts = String(versionName || '1.12.1')
+  const parts = String(versionName || '1.13.0')
     .split('.')
     .map((n) => parseInt(n, 10) || 0);
   const versionCode = (parts[0] || 1) * 10000 + (parts[1] || 0) * 100 + (parts[2] || 0);

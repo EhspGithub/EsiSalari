@@ -17,6 +17,7 @@ import {
 import { calculateEndOfServiceSettlement } from '../utils/payrollEngine';
 import { createLoanFacility, formatJalaliDateString } from '../utils/loanEngine';
 import { formatToman, numberToPersianWords, toPersianDigits } from '../utils/numberToPersianWords';
+import { PersianDatePicker } from './PersianDatePicker';
 
 interface SeveranceAndSettlementViewProps {
   employees: Employee[];
@@ -318,11 +319,12 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
 
               <div className="col-span-2 sm:col-span-1">
                 <label className="block text-[11px] sm:text-xs font-bold mb-1">تاریخ پایان همکاری / تسویه</label>
-                <input
-                  type="text"
+                <PersianDatePicker
                   value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  className="w-full px-2.5 sm:px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                  onChange={setEndDate}
+                  placeholder="1405/12/29"
+                  ariaLabel="تاریخ پایان همکاری یا تسویه"
+                  inputClassName="py-2 bg-slate-50 dark:bg-slate-800"
                 />
               </div>
 

@@ -38,6 +38,7 @@ import {
 } from '../utils/payrollEngine';
 import { generatePopulatedHistoricalContractDocument } from '../utils/db';
 import { formatToman, toPersianDigits } from '../utils/numberToPersianWords';
+import { PersianDatePicker } from './PersianDatePicker';
 
 interface WorkshopsAndPersonnelViewProps {
   mode?: 'personnel' | 'workshops';
@@ -63,7 +64,6 @@ interface WorkshopsAndPersonnelViewProps {
   onToggleEmployeeActive: (empId: string) => void;
   onDeleteEmployeeWithoutHistory: (empId: string) => void;
   onViewPayslipForEmployee?: (empId: string) => void;
-  externalSearchQuery?: string;
 }
 
 export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps> = ({
@@ -83,20 +83,13 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   onChangeEmployeeContract,
   onToggleEmployeeActive,
   onDeleteEmployeeWithoutHistory,
-  externalSearchQuery,
 }) => {
   const activeSubTab = mode;
 
-  // فیلترهای پرسنل
-  const [searchQuery, setSearchQuery] = useState(externalSearchQuery || '');
+  // فیلترهای اختصاصی پرسنل
+  const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [workshopFilter, setWorkshopFilter] = useState<string>('all');
-
-  useEffect(() => {
-    if (externalSearchQuery !== undefined) {
-      setSearchQuery(externalSearchQuery);
-    }
-  }, [externalSearchQuery]);
 
   // فیلترهای کارگاه
   const [wsSearchQuery, setWsSearchQuery] = useState('');
@@ -1456,27 +1449,25 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
 
                   <div>
                     <label className="block text-[11px] font-bold mb-1">شروع قرارداد *</label>
-                    <input
-                      type="text"
+                    <PersianDatePicker
                       value={empForm.contractStartDate}
-                      onChange={(e) =>
-                        setEmpForm({ ...empForm, contractStartDate: e.target.value })
+                      onChange={(val) =>
+                        setEmpForm({ ...empForm, contractStartDate: val })
                       }
                       placeholder="1405/01/01"
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums"
+                      ariaLabel="تاریخ شروع قرارداد"
                       required
                     />
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold mb-1">پایان قرارداد</label>
-                    <input
-                      type="text"
+                    <PersianDatePicker
                       value={empForm.contractEndDate}
-                      onChange={(e) =>
-                        setEmpForm({ ...empForm, contractEndDate: e.target.value })
+                      onChange={(val) =>
+                        setEmpForm({ ...empForm, contractEndDate: val })
                       }
                       placeholder="1405/12/29"
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums"
+                      ariaLabel="تاریخ پایان قرارداد"
                     />
                   </div>
                 </div>
@@ -1659,13 +1650,14 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold mb-1">تاریخ استخدام (شمسی)</label>
-                  <input
-                    type="text"
+                  <PersianDatePicker
                     value={empForm.hireDate}
-                    onChange={(e) =>
-                      setEmpForm({ ...empForm, hireDate: e.target.value, startDate: e.target.value })
+                    onChange={(val) =>
+                      setEmpForm({ ...empForm, hireDate: val, startDate: val })
                     }
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                    placeholder="1404/01/01"
+                    ariaLabel="تاریخ استخدام"
+                    inputClassName="bg-slate-50 dark:bg-slate-800"
                   />
                 </div>
                 <div>
@@ -1930,21 +1922,21 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold mb-1">تاریخ شروع جدید</label>
-                  <input
-                    type="text"
+                  <PersianDatePicker
                     value={renewStartDate}
-                    onChange={(e) => setRenewStartDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums"
+                    onChange={setRenewStartDate}
+                    ariaLabel="تاریخ شروع قرارداد جدید"
+                    inputClassName="py-2"
                     required
                   />
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold mb-1">تاریخ پایان جدید</label>
-                  <input
-                    type="text"
+                  <PersianDatePicker
                     value={renewEndDate}
-                    onChange={(e) => setRenewEndDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs tabular-nums"
+                    onChange={setRenewEndDate}
+                    ariaLabel="تاریخ پایان قرارداد جدید"
+                    inputClassName="py-2"
                   />
                 </div>
                 <div className="sm:col-span-3">

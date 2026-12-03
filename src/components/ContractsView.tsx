@@ -37,6 +37,7 @@ import {
   LEGAL_WEEKLY_HOURS,
 } from '../utils/payrollEngine';
 import { formatToman, toPersianDigits } from '../utils/numberToPersianWords';
+import { PersianDatePicker } from './PersianDatePicker';
 
 interface ContractsViewProps {
   contracts: EmploymentContractTemplate[];
@@ -824,22 +825,22 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
 
                 <div>
                   <label className="block text-xs font-bold mb-1">تاریخ شروع اعتبار (شمسی)</label>
-                  <input
-                    type="text"
+                  <PersianDatePicker
                     value={form.validFrom}
-                    onChange={(e) => setForm({ ...form, validFrom: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                    onChange={(val) => setForm({ ...form, validFrom: val })}
+                    ariaLabel="تاریخ شروع اعتبار قرارداد"
+                    inputClassName="py-2 bg-slate-50 dark:bg-slate-800"
                     required
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold mb-1">تاریخ پایان اعتبار (شمسی)</label>
-                  <input
-                    type="text"
+                  <PersianDatePicker
                     value={form.validTo}
-                    onChange={(e) => setForm({ ...form, validTo: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                    onChange={(val) => setForm({ ...form, validTo: val })}
+                    ariaLabel="تاریخ پایان اعتبار قرارداد"
+                    inputClassName="py-2 bg-slate-50 dark:bg-slate-800"
                     required
                   />
                 </div>

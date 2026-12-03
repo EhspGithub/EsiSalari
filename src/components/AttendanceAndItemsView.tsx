@@ -1379,112 +1379,138 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
         </div>
       )}
 
-      {/* چیدمان دو ستونه: فرم فشرده ۴ بخشی در راست + پنل محاسبه زنده در چپ */}
+      {/* نوار خلاصه زنده فشرده ویژه موبایل و تبلت برای مشاهده آنی خالص پرداختی هنگام ورود کارکرد */}
+      <div className="xl:hidden bg-gradient-to-b from-[#0E284D] via-[#153D73] to-[#1F508C] text-white rounded-2xl px-3.5 py-2.5 shadow-xs border border-[#1E4F8A]/40 flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-[10.5px] text-sky-200/90 font-semibold">خالص پرداختی زنده دوره</div>
+          <div className="text-sm font-extrabold tabular-nums">
+            {formatToman(livePayroll.netPayable)} <span className="text-[11px] font-bold text-sky-200">تومان</span>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            const el = document.getElementById('live-payroll-panel');
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }}
+          className="px-2.5 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-[11px] font-bold text-white cursor-pointer shrink-0"
+        >
+          جزئیات و ثبت نهایی ↓
+        </button>
+      </div>
+
+      {/* چیدمان دو ستونه: فرم ۵ بخشی یکپارچه در راست + پنل محاسبه زنده در چپ */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         <form
           onSubmit={(e) => handleSaveRecord('final', e)}
-          className="xl:col-span-7 space-y-4"
+          className="xl:col-span-7 space-y-4 min-w-0"
         >
-          {/* بخش الف: اطلاعات قرارداد فعال (فشرده، تک‌خطی عنوان: مقدار) */}
-          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <FileSignature className="w-4 h-4 text-[#163B6D] dark:text-sky-400" />
-                <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
-                  الف) اطلاعات قرارداد فعال (فقط خواندنی)
+          {/* بخش الف: اطلاعات قرارداد فعال (فقط خواندنی) */}
+          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden">
+            <div className="bg-gradient-to-b from-[#0E284D] via-[#153D73] to-[#235898] dark:from-[#0B1E38] dark:via-[#12325D] dark:to-[#1B467C] text-white px-4 py-2.5 sm:px-5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <FileSignature className="w-4 h-4 text-sky-200 shrink-0" />
+                <h3 className="text-xs sm:text-sm font-extrabold text-white leading-snug">
+                  الف) اطلاعات قرارداد فعال
+                  <span className="text-[11px] font-normal text-sky-200/70 mr-1.5">
+                    (فقط خواندنی)
+                  </span>
                 </h3>
               </div>
               {resolvedContract ? (
-                <span className="text-[11px] font-bold text-[#163B6D] dark:text-sky-300 bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900 px-2 py-0.5 rounded-md tabular-nums">
+                <span className="text-[11px] font-bold text-sky-100 bg-white/15 border border-white/20 px-2.5 py-0.5 rounded-md tabular-nums shrink-0">
                   کد: {resolvedContract.code}
                 </span>
               ) : (
-                <span className="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-md">
+                <span className="text-[11px] font-bold text-rose-100 bg-rose-500/30 border border-rose-300/40 px-2.5 py-0.5 rounded-md shrink-0">
                   فاقد قرارداد معتبر
                 </span>
               )}
             </div>
 
-            {resolvedContract ? (
-              <div className="grid grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
-                <div className="col-span-2 px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5 flex-wrap">
-                  <span className="text-slate-500">عنوان قرارداد معتبر دوره:</span>
-                  <strong className="font-extrabold text-slate-900 dark:text-white">
-                    {resolvedContract.title}
-                  </strong>
-                </div>
+            <div className="p-3.5 sm:p-4">
+              {resolvedContract ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+                  <div className="sm:col-span-2 px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5 flex-wrap">
+                    <span className="text-slate-500">عنوان قرارداد معتبر دوره:</span>
+                    <strong className="font-extrabold text-slate-900 dark:text-white">
+                      {resolvedContract.title}
+                    </strong>
+                  </div>
 
-                <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5 flex-wrap">
-                  <span className="text-slate-500">مبنای پرداخت و وضعیت:</span>
-                  <strong className="font-bold text-[#163B6D] dark:text-sky-300">
-                    {payBasisLabel} · {CONTRACT_TYPE_LABELS[resolvedContract.contractType] || resolvedContract.contractType}
-                  </strong>
-                </div>
+                  <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5 flex-wrap">
+                    <span className="text-slate-500">مبنای پرداخت و وضعیت:</span>
+                    <strong className="font-bold text-[#163B6D] dark:text-sky-300">
+                      {payBasisLabel} · {CONTRACT_TYPE_LABELS[resolvedContract.contractType] || resolvedContract.contractType}
+                    </strong>
+                  </div>
 
-                <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5 tabular-nums">
-                  <span className="text-slate-500">ساعات هفتگی:</span>
-                  <strong className="font-extrabold text-slate-900 dark:text-white">
-                    {toPersianDigits(resolvedContract.weeklyWorkHours)} ساعت
-                  </strong>
-                </div>
+                  <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5 tabular-nums">
+                    <span className="text-slate-500">ساعات هفتگی:</span>
+                    <strong className="font-extrabold text-slate-900 dark:text-white">
+                      {toPersianDigits(resolvedContract.weeklyWorkHours)} ساعت
+                    </strong>
+                  </div>
 
-                <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5 tabular-nums">
-                  <span className="text-slate-500">ساعات روزانه:</span>
-                  <strong className="font-extrabold text-slate-900 dark:text-white">
-                    {toPersianDigits(Number(contractDailyHours.toFixed(2)))} س ({toPersianDigits(contractWorkingDaysPerWeek)} روز)
-                  </strong>
-                </div>
+                  <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5 tabular-nums">
+                    <span className="text-slate-500">ساعات روزانه:</span>
+                    <strong className="font-extrabold text-slate-900 dark:text-white">
+                      {toPersianDigits(Number(contractDailyHours.toFixed(2)))} س ({toPersianDigits(contractWorkingDaysPerWeek)} روز)
+                    </strong>
+                  </div>
 
-                <div className="px-3 py-1.5 rounded-lg bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 flex items-center gap-1.5 tabular-nums">
-                  <span className="text-slate-600 dark:text-slate-400">ضریب پاره‌وقت:</span>
-                  <strong className="font-extrabold text-[#163B6D] dark:text-sky-300">
-                    {toPersianDigits((livePayroll.partTimeCoefficient * 100).toFixed(2))}٪
-                  </strong>
-                </div>
+                  <div className="px-3 py-1.5 rounded-lg bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 flex items-center gap-1.5 tabular-nums">
+                    <span className="text-slate-600 dark:text-slate-400">ضریب پاره‌وقت:</span>
+                    <strong className="font-extrabold text-[#163B6D] dark:text-sky-300">
+                      {toPersianDigits((livePayroll.partTimeCoefficient * 100).toFixed(2))}٪
+                    </strong>
+                  </div>
 
-                <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5">
-                  <span className="text-slate-500">الگوی شیفت:</span>
-                  <strong className="font-bold text-slate-800 dark:text-slate-200 truncate">
-                    {getShiftPatternLabel(resolvedContract.shiftPattern)}
-                  </strong>
-                </div>
+                  <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5">
+                    <span className="text-slate-500">الگوی شیفت:</span>
+                    <strong className="font-bold text-slate-800 dark:text-slate-200 truncate">
+                      {getShiftPatternLabel(resolvedContract.shiftPattern)}
+                    </strong>
+                  </div>
 
-                <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5">
-                  <span className="text-slate-500">نوبت‌کاری:</span>
-                  <strong className="font-bold text-slate-800 dark:text-slate-200 truncate">
-                    {getShiftRotationLabel(resolvedContract.shiftRotationType)}
-                  </strong>
-                </div>
+                  <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5">
+                    <span className="text-slate-500">نوبت‌کاری:</span>
+                    <strong className="font-bold text-slate-800 dark:text-slate-200 truncate">
+                      {getShiftRotationLabel(resolvedContract.shiftRotationType)}
+                    </strong>
+                  </div>
 
-                <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5 tabular-nums">
-                  <span className="text-slate-500">شروع / نرخ ساعت:</span>
-                  <strong className="font-bold text-slate-800 dark:text-slate-200">
-                    {toPersianDigits(selectedEmployee.contractStartDate || resolvedContract.validFrom)} · {formatToman(livePayroll.normalHourlyRate)} ت
-                  </strong>
+                  <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5 tabular-nums">
+                    <span className="text-slate-500">شروع / نرخ ساعت:</span>
+                    <strong className="font-bold text-slate-800 dark:text-slate-200">
+                      {toPersianDigits(selectedEmployee.contractStartDate || resolvedContract.validFrom)} · {formatToman(livePayroll.normalHourlyRate)} ت
+                    </strong>
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-800 dark:text-rose-200 font-semibold">
-                برای این کارمند در دوره انتخابی قرارداد معتبری یافت نشد. از بخش «پرسنل و کارگاه» قرارداد فعال را متصل کنید.
-              </div>
-            )}
+              ) : (
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-800 dark:text-rose-200 font-semibold">
+                  برای این کارمند در دوره انتخابی قرارداد معتبری یافت نشد. از بخش «پرسنل و کارگاه» قرارداد فعال را متصل کنید.
+                </div>
+              )}
+            </div>
           </section>
 
-          {/* بخش ب: اطلاعات دوره محاسبه (فشرده، ۳-۴ ستونه، فرمول چپ‌به‌راست دقیق) */}
-          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <CalendarDays className="w-4 h-4 text-[#163B6D] dark:text-sky-400" />
-                <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
-                  ب) اطلاعات دوره محاسبه — {getMonthName(selectedMonth)} {toPersianDigits(selectedYear)}
+          {/* بخش ب: اطلاعات دوره حسابداری */}
+          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden">
+            <div className="bg-gradient-to-b from-[#0E284D] via-[#153D73] to-[#235898] dark:from-[#0B1E38] dark:via-[#12325D] dark:to-[#1B467C] text-white px-4 py-2.5 sm:px-5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <CalendarDays className="w-4 h-4 text-sky-200 shrink-0" />
+                <h3 className="text-xs sm:text-sm font-extrabold text-white">
+                  ب) اطلاعات دوره حسابداری — {getMonthName(selectedMonth)} {toPersianDigits(selectedYear)}
                 </h3>
               </div>
-              <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 tabular-nums">
+              <span className="text-[11px] font-bold text-emerald-100 bg-white/15 border border-white/20 px-2.5 py-0.5 rounded-md tabular-nums shrink-0">
                 ضریب کارکرد ماهانه: {toPersianDigits((livePayroll.monthlyWorkCoefficient * 100).toFixed(2))}٪
               </span>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="p-3.5 sm:p-4 space-y-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                   روزهای مبنای محاسبه
@@ -1561,7 +1587,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 sm:gap-3 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3 pt-1">
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
@@ -1657,17 +1683,21 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 </span>
               </div>
             </div>
+            </div>
           </section>
 
-          {/* بخش ج: ثبت کارکرد واقعی، فوق‌العاده‌ها و مرخصی‌ها (گرید ۴ ستونه فشرده در دسکتاپ) */}
-          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-            <div className="flex items-center gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
-              <Calculator className="w-4 h-4 text-[#163B6D] dark:text-sky-400" />
-              <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
-                ج) ثبت کارکرد واقعی، فوق‌العاده‌ها و مرخصی / غیبت
-              </h3>
+          {/* بخش ج: ثبت کارکرد واقعی، فوق‌العاده و مرخصی */}
+          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden">
+            <div className="bg-gradient-to-b from-[#0E284D] via-[#153D73] to-[#235898] dark:from-[#0B1E38] dark:via-[#12325D] dark:to-[#1B467C] text-white px-4 py-2.5 sm:px-5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Calculator className="w-4 h-4 text-sky-200 shrink-0" />
+                <h3 className="text-xs sm:text-sm font-extrabold text-white">
+                  ج) ثبت کارکرد واقعی، فوق‌العاده و مرخصی
+                </h3>
+              </div>
             </div>
 
+            <div className="p-3.5 sm:p-4 space-y-3">
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-2.5">
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -2041,23 +2071,24 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 </span>
               </div>
             )}
+            </div>
           </section>
 
-          {/* بخش اقساط و مساعده‌های قابل کسر از حقوق (متصل به ماژول مساعده‌ها و وام‌ها با تأیید کارفرما) */}
-          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <Wallet className="w-4 h-4 text-[#163B6D] dark:text-sky-400 shrink-0" />
-                <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
-                  اقساط و مساعده‌های قابل کسر از حقوق
+          {/* بخش د: اقساط و مساعده‌های قابل کسر (متصل به ماژول مساعده‌ها و وام‌ها با تأیید کارفرما) */}
+          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden">
+            <div className="bg-gradient-to-b from-[#0E284D] via-[#153D73] to-[#235898] dark:from-[#0B1E38] dark:via-[#12325D] dark:to-[#1B467C] text-white px-4 py-2.5 sm:px-5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Wallet className="w-4 h-4 text-sky-200 shrink-0" />
+                <h3 className="text-xs sm:text-sm font-extrabold text-white">
+                  د) اقساط و مساعده‌های قابل کسر
                 </h3>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 {reconciledInstallmentSelections.length > 0 && (
-                  <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">
-                    جمع تأییدشده این ماه:{' '}
-                    <strong className="text-rose-700 dark:text-rose-400">
+                  <span className="text-[11px] font-bold text-sky-100 bg-white/15 border border-white/20 px-2.5 py-0.5 rounded-md tabular-nums">
+                    جمع تأییدشده:{' '}
+                    <strong className="text-amber-200">
                       {formatToman(
                         reconciledInstallmentSelections
                           .filter((s) => s.enabled)
@@ -2071,13 +2102,15 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                   <button
                     type="button"
                     onClick={onOpenLoansModule}
-                    className="text-[11px] font-bold text-[#163B6D] dark:text-sky-400 hover:underline cursor-pointer"
+                    className="text-[11px] font-bold text-sky-200 hover:text-white underline underline-offset-2 cursor-pointer"
                   >
                     مدیریت مساعده‌ها و وام‌ها
                   </button>
                 )}
               </div>
             </div>
+
+            <div className="p-3.5 sm:p-4 space-y-3">
 
             {reconciledInstallmentSelections.length === 0 ? (
               <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-dashed border-slate-200 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-400">
@@ -2248,24 +2281,24 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 })}
               </div>
             )}
+            </div>
           </section>
 
-          {/* بخش د: تفکیک علل کسری کار (فشرده و هم‌تراز با بخش‌های الف، ب و ج) */}
-          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-[#163B6D] dark:text-sky-400" />
-                <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
-                  د) تفکیک علل کسری کار و کنترل عدم کسر مضاعف
+          {/* بخش ه: تفکیک علل کسرکاری و کنترل عدم کسر اضافه */}
+          <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden">
+            <div className="bg-gradient-to-b from-[#0E284D] via-[#153D73] to-[#235898] dark:from-[#0B1E38] dark:via-[#12325D] dark:to-[#1B467C] text-white px-4 py-2.5 sm:px-5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <ShieldCheck className="w-4 h-4 text-sky-200 shrink-0" />
+                <h3 className="text-xs sm:text-sm font-extrabold text-white">
+                  ه) تفکیک علل کسرکاری و کنترل عدم کسر اضافه
                 </h3>
               </div>
-              <span className="text-[11px] text-slate-500 tabular-nums">
-                حضور قابل قبول:{' '}
-                <strong className="text-slate-800 dark:text-slate-200">
-                  {toPersianDigits(deficitBreakdown.acceptableWorkedHours)} ساعت
-                </strong>
+              <span className="text-[11px] font-bold text-sky-100 bg-white/15 border border-white/20 px-2.5 py-0.5 rounded-md tabular-nums shrink-0">
+                حضور قابل قبول: {toPersianDigits(deficitBreakdown.acceptableWorkedHours)} ساعت
               </span>
             </div>
+
+            <div className="p-3.5 sm:p-4 space-y-3">
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-2.5 text-xs">
               <div className="px-2.5 sm:px-3 py-2 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex items-center justify-between gap-1.5">
@@ -2438,6 +2471,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 </p>
               </div>
             </div>
+            </div>
           </section>
 
           {/* تاریخچه ویرایش‌های کارکرد ذخیره‌شده */}
@@ -2486,39 +2520,44 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
           )}
         </form>
 
-        {/* ستون چپ: پنل زنده محاسبه حقوق (کارت‌های ضریب تک‌خطی و بدون اسکرول داخلی اضافه) */}
-        <aside className="xl:col-span-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-3.5 shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
-            <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-              <Layers className="w-4 h-4 text-[#163B6D] dark:text-sky-400" />
+        {/* ستون چپ: پنل زنده محاسبه حقوق (هماهنگ با طراحی جدید فرم و چسبنده در دسکتاپ) */}
+        <aside
+          id="live-payroll-panel"
+          className="xl:col-span-5 xl:sticky xl:top-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden min-w-0"
+        >
+          <div className="bg-gradient-to-b from-[#0E284D] via-[#153D73] to-[#235898] dark:from-[#0B1E38] dark:via-[#12325D] dark:to-[#1B467C] text-white px-4 py-2.5 sm:px-5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs sm:text-sm font-extrabold text-white flex items-center gap-2">
+              <Layers className="w-4 h-4 text-sky-200 shrink-0" />
               <span>پنل زنده محاسبه حقوق</span>
             </h3>
             {isLocked ? (
-              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-blue-700 bg-blue-50 dark:bg-blue-950/60 dark:text-blue-300 px-2 py-0.5 rounded-md">
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-100 bg-white/15 border border-white/20 px-2.5 py-0.5 rounded-md">
                 <Lock className="w-3 h-3" /> ثبت نهایی
               </span>
             ) : editingFinalizedUnlocked ? (
-              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-100 dark:bg-amber-950/60 dark:text-amber-300 px-2 py-0.5 rounded-md">
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-100 bg-amber-500/30 border border-amber-300/40 px-2.5 py-0.5 rounded-md">
                 <Unlock className="w-3 h-3" /> ویرایش نهایی‌شده
               </span>
             ) : hasUnsavedChanges ? (
-              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-100 dark:bg-amber-950/60 dark:text-amber-300 px-2 py-0.5 rounded-md">
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-100 bg-amber-500/30 border border-amber-300/40 px-2.5 py-0.5 rounded-md">
                 <Info className="w-3 h-3" /> ذخیره‌نشده
               </span>
             ) : isSavedDraft ? (
-              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-800 bg-sky-100 dark:bg-sky-950/60 dark:text-sky-300 px-2 py-0.5 rounded-md">
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-100 bg-white/15 border border-white/20 px-2.5 py-0.5 rounded-md">
                 <FileEdit className="w-3 h-3" /> ثبت موقت
               </span>
             ) : isSavedFinal ? (
-              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-800 bg-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-300 px-2 py-0.5 rounded-md">
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-100 bg-emerald-500/30 border border-emerald-300/40 px-2.5 py-0.5 rounded-md">
                 <CheckCircle2 className="w-3 h-3" /> ثبت نهایی
               </span>
             ) : (
-              <span className="text-[11px] font-bold text-slate-500 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded-md">
+              <span className="text-[11px] font-bold text-sky-100 bg-white/15 border border-white/20 px-2.5 py-0.5 rounded-md">
                 پیش‌نویس دوره
               </span>
             )}
           </div>
+
+          <div className="p-3.5 sm:p-4 space-y-3.5">
 
           {/* سه ضریب اصلی به صورت تک‌خطی (عنوان: مقدار) */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px]">
@@ -2713,6 +2752,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 <span>لغو تغییرات و بازگشت به نسخه ذخیره‌شده</span>
               </button>
             )}
+          </div>
           </div>
         </aside>
       </div>

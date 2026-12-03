@@ -10,7 +10,7 @@ const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
 const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-const version = pkg.version || '1.12.1';
+const version = pkg.version || '1.13.0';
 
 console.log(`Building self-contained offline standalone HTML for v${version}...`);
 
@@ -28,8 +28,23 @@ const distDir = path.join(rootDir, 'dist');
 const indexHtmlPath = path.join(distDir, 'index.html');
 let html = fs.readFileSync(indexHtmlPath, 'utf8');
 
-// 2. Remove external modulepreload hints (all code will be inlined)
-html = html.replace(/<link\s+[^>]*rel=["']modulepreload["'][^>]*>\s*/gi, '');
+// 2. Remove external modulepreload & manifest hints (all code & icon will be inlined)
+html = html.replace(/<link\s+[^>]*rel=["'](?:modulepreload|manifest)["'][^>]*>\s*/gi, '');
+
+// 2.5 Inline local PNG/ICO favicon links as data URIs so offline standalone HTML keeps the exact app icon
+html = html.replace(/<link\b[^>]*>/gi, (tag) => {
+  if (!/rel=["'](?:icon|apple-touch-icon)["']/i.test(tag)) return tag;
+  const hrefMatch = tag.match(/href=["']([^"']+)["']/i);
+  if (!hrefMatch) return tag;
+  const href = hrefMatch[1];
+  if (/^(?:https?:|data:)/i.test(href)) return tag;
+  const cleanRel = href.replace(/^\.\//, '').replace(/^\//, '');
+  const assetPath = path.join(distDir, cleanRel);
+  if (!fs.existsSync(assetPath)) return '';
+  const mime = cleanRel.endsWith('.ico') ? 'image/x-icon' : 'image/png';
+  const b64 = fs.readFileSync(assetPath).toString('base64');
+  return tag.replace(href, `data:${mime};base64,${b64}`);
+});
 
 // 3. Inline all local CSS stylesheets referenced in dist/index.html (any attribute order)
 html = html.replace(/<link\b[^>]*>/gi, (tag) => {
