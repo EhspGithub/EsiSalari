@@ -688,7 +688,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
               }`}
             >
               <Layers className="w-4 h-4 shrink-0" />
-              <span>۱. حقوق و مزایا</span>
+              <span>حقوق و مزایا</span>
             </button>
 
             <button
@@ -701,7 +701,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
               }`}
             >
               <Clock className="w-4 h-4 shrink-0" />
-              <span>۲. ساعت کار</span>
+              <span>ساعت کار</span>
             </button>
 
             <button
@@ -714,7 +714,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
               }`}
             >
               <UserCheck className="w-4 h-4 shrink-0" />
-              <span>۳. حقوق و مزایای اشخاص</span>
+              <span>حقوق و مزایای اشخاص</span>
             </button>
           </div>
         </div>

@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Calendar, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { PERSIAN_MONTHS, toPersianDigits } from '../utils/numberToPersianWords';
 
@@ -196,7 +197,9 @@ export const PersianDatePicker: React.FC<PersianDatePickerProps> = ({
   required = false,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const [popoverPos, setPopoverPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
 
   const today = useMemo(() => getTodayJalali(), []);
   const parsedValue = useMemo(() => parseJalaliDateString(value), [value]);
@@ -208,18 +211,51 @@ export const PersianDatePicker: React.FC<PersianDatePickerProps> = ({
   const [viewYear, setViewYear] = useState<number>(fallbackAnchor.year);
   const [viewMonth, setViewMonth] = useState<number>(fallbackAnchor.month);
 
+  const updatePopoverPosition = useCallback(() => {
+    if (!containerRef.current || typeof window === 'undefined') return;
+    const rect = containerRef.current.getBoundingClientRect();
+    const calendarWidth = 272;
+    const calendarHeight = 322;
+    const margin = 12;
+
+    // محاسبه افقی با حفظ تقویم داخل کادر صفحه در تمام ستون‌های فرم
+    let left = align === 'left' ? rect.left : rect.right - calendarWidth;
+    if (left < margin) left = margin;
+    if (left + calendarWidth > window.innerWidth - margin) {
+      left = Math.max(margin, window.innerWidth - calendarWidth - margin);
+    }
+
+    // محاسبه عمودی: باز شدن در پایین یا بالا بسته به فضای آزاد صفحه
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const spaceAbove = rect.top;
+    let top = rect.bottom + 6;
+    if (spaceBelow < calendarHeight + margin && spaceAbove > spaceBelow) {
+      top = Math.max(margin, rect.top - calendarHeight - 6);
+    } else if (top + calendarHeight > window.innerHeight - margin) {
+      top = Math.max(margin, window.innerHeight - calendarHeight - margin);
+    }
+
+    setPopoverPos({ top, left });
+  }, [align]);
+
   useEffect(() => {
     if (open) {
       const anchor = parseJalaliDateString(value) || parseJalaliDateString(placeholder) || today;
       setViewYear(anchor.year);
       setViewMonth(anchor.month);
+      updatePopoverPosition();
     }
-  }, [open, value, placeholder, today]);
+  }, [open, value, placeholder, today, updatePopoverPosition]);
 
   useEffect(() => {
     if (!open) return;
     const handleOutsideClick = (ev: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(ev.target as Node)) {
+      const target = ev.target as Node;
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(target) &&
+        (!popupRef.current || !popupRef.current.contains(target))
+      ) {
         setOpen(false);
       }
     };
@@ -228,13 +264,20 @@ export const PersianDatePicker: React.FC<PersianDatePickerProps> = ({
         setOpen(false);
       }
     };
+    const handleReposition = () => {
+      updatePopoverPosition();
+    };
     document.addEventListener('mousedown', handleOutsideClick);
     document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('resize', handleReposition);
+    window.addEventListener('scroll', handleReposition, true);
     return () => {
       document.removeEventListener('mousedown', handleOutsideClick);
       document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('resize', handleReposition);
+      window.removeEventListener('scroll', handleReposition, true);
     };
-  }, [open]);
+  }, [open, updatePopoverPosition]);
 
   const yearsList = useMemo(() => {
     const start = Math.min(minYear, viewYear - 5);
@@ -459,26 +502,29 @@ export const PersianDatePicker: React.FC<PersianDatePickerProps> = ({
         </button>
       </div>
 
-      {open && !disabled && (
-        <>
-          {/* نمایش مودال مرکزی در موبایل برای جلوگیری از بریده شدن تقویم در صفحات کوچک */}
-          <div
-            className="sm:hidden fixed inset-0 z-[100] bg-slate-950/50 backdrop-blur-[1px] flex items-center justify-center p-4"
-            onClick={() => setOpen(false)}
-          >
-            <div onClick={(e) => e.stopPropagation()}>{calendarBody}</div>
-          </div>
+      {open &&
+        !disabled &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div ref={popupRef}>
+            {/* نمایش مودال مرکزی در موبایل برای جلوگیری از بریده شدن تقویم در صفحات کوچک */}
+            <div
+              className="sm:hidden fixed inset-0 z-[120] bg-slate-950/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+              onClick={() => setOpen(false)}
+            >
+              <div onClick={(e) => e.stopPropagation()}>{calendarBody}</div>
+            </div>
 
-          {/* نمایش پاپ‌اور دقیق در دسکتاپ */}
-          <div
-            className={`hidden sm:block absolute top-full mt-1.5 z-[80] ${
-              align === 'left' ? 'left-0' : 'right-0'
-            }`}
-          >
-            {calendarBody}
-          </div>
-        </>
-      )}
+            {/* نمایش پاپ‌اور شناور در دسکتاپ با مختصات محاسبه‌شده و محافظت در برابر لبه‌های صفحه و مودال */}
+            <div
+              className="hidden sm:block fixed z-[120]"
+              style={{ top: `${popoverPos.top}px`, left: `${popoverPos.left}px` }}
+            >
+              {calendarBody}
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };
