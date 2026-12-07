@@ -199,7 +199,7 @@ export const PersianDatePicker: React.FC<PersianDatePickerProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [popoverPos, setPopoverPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  const [popoverPos, setPopoverPos] = useState<{ top: number; left: number } | null>(null);
 
   const today = useMemo(() => getTodayJalali(), []);
   const parsedValue = useMemo(() => parseJalaliDateString(value), [value]);
@@ -211,41 +211,61 @@ export const PersianDatePicker: React.FC<PersianDatePickerProps> = ({
   const [viewYear, setViewYear] = useState<number>(fallbackAnchor.year);
   const [viewMonth, setViewMonth] = useState<number>(fallbackAnchor.month);
 
-  const updatePopoverPosition = useCallback(() => {
-    if (!containerRef.current || typeof window === 'undefined') return;
+  const computePopoverCoordinates = useCallback(() => {
+    if (!containerRef.current || typeof window === 'undefined') return null;
     const rect = containerRef.current.getBoundingClientRect();
+    const viewportW = document.documentElement.clientWidth || window.innerWidth;
+    const viewportH = window.innerHeight;
     const calendarWidth = 272;
-    const calendarHeight = 322;
+    const calendarHeight = 324;
     const margin = 12;
 
-    // محاسبه افقی با حفظ تقویم داخل کادر صفحه در تمام ستون‌های فرم
+    // محاسبه افقی با حفظ کامل تقویم داخل عرض صفحه بدون ایجاد اسکرول افقی
     let left = align === 'left' ? rect.left : rect.right - calendarWidth;
-    if (left < margin) left = margin;
-    if (left + calendarWidth > window.innerWidth - margin) {
-      left = Math.max(margin, window.innerWidth - calendarWidth - margin);
+    if (left + calendarWidth > viewportW - margin) {
+      left = viewportW - calendarWidth - margin;
+    }
+    if (left < margin) {
+      left = margin;
     }
 
     // محاسبه عمودی: باز شدن در پایین یا بالا بسته به فضای آزاد صفحه
-    const spaceBelow = window.innerHeight - rect.bottom;
+    const spaceBelow = viewportH - rect.bottom;
     const spaceAbove = rect.top;
     let top = rect.bottom + 6;
     if (spaceBelow < calendarHeight + margin && spaceAbove > spaceBelow) {
       top = Math.max(margin, rect.top - calendarHeight - 6);
-    } else if (top + calendarHeight > window.innerHeight - margin) {
-      top = Math.max(margin, window.innerHeight - calendarHeight - margin);
+    } else if (top + calendarHeight > viewportH - margin) {
+      top = Math.max(margin, viewportH - calendarHeight - margin);
     }
 
-    setPopoverPos({ top, left });
+    return { top: Math.round(top), left: Math.round(left) };
   }, [align]);
+
+  const updatePopoverPosition = useCallback(() => {
+    const coords = computePopoverCoordinates();
+    if (coords) {
+      setPopoverPos(coords);
+    }
+  }, [computePopoverCoordinates]);
+
+  const openCalendarPopup = useCallback(() => {
+    if (disabled) return;
+    const anchor = parseJalaliDateString(value) || parseJalaliDateString(placeholder) || today;
+    setViewYear(anchor.year);
+    setViewMonth(anchor.month);
+    const coords = computePopoverCoordinates();
+    if (coords) {
+      setPopoverPos(coords);
+    }
+    setOpen(true);
+  }, [disabled, value, placeholder, today, computePopoverCoordinates]);
 
   useEffect(() => {
     if (open) {
-      const anchor = parseJalaliDateString(value) || parseJalaliDateString(placeholder) || today;
-      setViewYear(anchor.year);
-      setViewMonth(anchor.month);
       updatePopoverPosition();
     }
-  }, [open, value, placeholder, today, updatePopoverPosition]);
+  }, [open, updatePopoverPosition]);
 
   useEffect(() => {
     if (!open) return;
@@ -483,7 +503,7 @@ export const PersianDatePicker: React.FC<PersianDatePickerProps> = ({
           onChange={(e) => onChange(e.target.value)}
           onBlur={handleBlurInput}
           onClick={() => {
-            if (!disabled) setOpen(true);
+            if (!disabled) openCalendarPopup();
           }}
           placeholder={placeholder}
           className={`w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold tabular-nums text-center focus:outline-none focus:ring-2 focus:ring-[#163B6D]/40 disabled:opacity-60 ${inputClassName}`}
@@ -492,7 +512,13 @@ export const PersianDatePicker: React.FC<PersianDatePickerProps> = ({
           type="button"
           disabled={disabled}
           onClick={() => {
-            if (!disabled) setOpen((prev) => !prev);
+            if (!disabled) {
+              if (open) {
+                setOpen(false);
+              } else {
+                openCalendarPopup();
+              }
+            }
           }}
           title="باز کردن تقویم شمسی"
           aria-label="باز کردن تقویم شمسی"
@@ -515,13 +541,15 @@ export const PersianDatePicker: React.FC<PersianDatePickerProps> = ({
               <div onClick={(e) => e.stopPropagation()}>{calendarBody}</div>
             </div>
 
-            {/* نمایش پاپ‌اور شناور در دسکتاپ با مختصات محاسبه‌شده و محافظت در برابر لبه‌های صفحه و مودال */}
-            <div
-              className="hidden sm:block fixed z-[120]"
-              style={{ top: `${popoverPos.top}px`, left: `${popoverPos.left}px` }}
-            >
-              {calendarBody}
-            </div>
+            {/* نمایش پاپ‌اور شناور در دسکتاپ با مختصات محاسبه‌شده و محافظت در برابر لبه‌های صفحه */}
+            {popoverPos && (
+              <div
+                className="hidden sm:block fixed z-[120]"
+                style={{ top: `${popoverPos.top}px`, left: `${popoverPos.left}px` }}
+              >
+                {calendarBody}
+              </div>
+            )}
           </div>,
           document.body
         )}
