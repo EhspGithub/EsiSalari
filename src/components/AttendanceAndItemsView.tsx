@@ -219,17 +219,13 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   );
   const [listWorkshopId, setListWorkshopId] = useState<string>('all');
   const [listMonthFilter, setListMonthFilter] = useState<'all' | number>(
-    highlightedTarget ? highlightedTarget.month : selectedMonth
+    highlightedTarget ? highlightedTarget.month : 'all'
   );
   const [listSearchQuery, setListSearchQuery] = useState<string>('');
 
   useEffect(() => {
     setListYearFilter((prev) => (prev === 'all' ? 'all' : selectedYear));
   }, [selectedYear]);
-
-  useEffect(() => {
-    setListMonthFilter((prev) => (prev === 'all' ? 'all' : selectedMonth));
-  }, [selectedMonth]);
 
   useEffect(() => {
     if (highlightedTarget) {
@@ -250,8 +246,14 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     if (resetListSignal > 0) {
       setViewStep('list');
       setShowPayslipPreview(false);
+      if (!highlightedTarget) {
+        setListYearFilter(selectedYear);
+        setListWorkshopId('all');
+        setListMonthFilter('all');
+        setListSearchQuery('');
+      }
     }
-  }, [resetListSignal]);
+  }, [resetListSignal, highlightedTarget, selectedYear]);
 
   useEffect(() => {
     if (viewStep === 'list' && highlightedTarget) {
@@ -864,12 +866,12 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
           </span>
         </div>
 
-        {/* ۴ فیلتر استاندارد: ۱. سال مالی ۲. کارگاه ۳. ماه ۴. جستجو (در دسکتاپ ۴ ستون، در موبایل ۲ ستون و ۲ ردیف) */}
+        {/* ۴ فیلتر استاندارد: سال مالی، کارگاه، ماه، جستجو (در دسکتاپ ۴ ستون، در موبایل ۲ ستون و ۲ ردیف) */}
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
             <div className="min-w-0">
               <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1 truncate">
-                ۱. سال مالی
+                سال مالی
               </label>
               <select
                 value={listYearFilter}
@@ -896,7 +898,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
             <div className="min-w-0">
               <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1 truncate">
-                ۲. کارگاه
+                کارگاه
               </label>
               <select
                 value={listWorkshopId}
@@ -914,7 +916,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
             <div className="min-w-0">
               <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1 truncate">
-                ۳. ماه
+                ماه
               </label>
               <select
                 value={listMonthFilter}
@@ -941,7 +943,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
             <div className="min-w-0">
               <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1 truncate">
-                ۴. جستجو
+                جستجو
               </label>
               <div className="relative">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />

@@ -109,6 +109,7 @@ export default function App() {
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [attendanceOpenFormSignal, setAttendanceOpenFormSignal] = useState(0);
   const [attendanceResetListSignal, setAttendanceResetListSignal] = useState(0);
+  const [payslipResetSignal, setPayslipResetSignal] = useState(0);
   const [highlightedAttendanceTarget, setHighlightedAttendanceTarget] = useState<{
     employeeId: string;
     year: number;
@@ -312,6 +313,102 @@ export default function App() {
     db.finalizedPayslips,
     selectedYear,
     selectedMonth,
+    currentLaw,
+    currentWorkshop,
+  ]);
+
+  // فهرست فیش‌های دارای کارکرد ثبت‌شده (ثبت موقت یا ثبت نهایی) در تمام ماه‌های سال انتخابی برای منوی «فیش حقوقی»
+  const registeredYearPayrolls = useMemo(() => {
+    const results: CalculatedPayrollResult[] = [];
+    for (const emp of db.employees) {
+      const monthSet = new Set<number>();
+      for (const a of db.attendanceRecords) {
+        if (a.employeeId === emp.id && a.year === selectedYear) {
+          monthSet.add(a.month);
+        }
+      }
+      for (const fp of db.finalizedPayslips) {
+        if (fp.employeeId === emp.id && fp.year === selectedYear) {
+          monthSet.add(fp.month);
+        }
+      }
+      const sortedMonths = Array.from(monthSet).sort((a, b) => b - a);
+      const empWorkshop =
+        db.workshops.find((w) => w.id === emp.workshopId) || currentWorkshop;
+
+      for (const month of sortedMonths) {
+        const finalizedId = `${emp.id}-${selectedYear}-${month}`;
+        const finalizedRecord = db.finalizedPayslips.find((fp) => fp.id === finalizedId);
+        const resolvedContract = resolveContractForPeriod(
+          emp,
+          db.contracts,
+          selectedYear,
+          month
+        );
+        const existingAtt = db.attendanceRecords.find(
+          (a) => a.employeeId === emp.id && a.year === selectedYear && a.month === month
+        );
+        const contractWeeklyHours = resolvedContract?.weeklyWorkHours ?? LEGAL_WEEKLY_HOURS;
+        const contractShiftPercent = resolvedContract
+          ? getShiftRotationPercent(resolvedContract.shiftRotationType)
+          : 0;
+
+        const attForCalc: AttendanceRecord = existingAtt || {
+          id: `att-${emp.id}-${selectedYear}-${month}`,
+          employeeId: emp.id,
+          year: selectedYear,
+          month,
+          standardMonthDays: 30,
+          weeklyWorkHours: contractWeeklyHours,
+          actualWorkDays: emp.isActive ? 30 : 0,
+          actualWorkHours: emp.isActive ? Math.round((contractWeeklyHours / 44) * 220) : 0,
+          overtimeHours: 0,
+          undertimeHours: 0,
+          missionDays: 0,
+          missionHours: 0,
+          paidLeaveDays: 0,
+          sickLeaveDays: 0,
+          unpaidLeaveDays: 0,
+          absenceDays: 0,
+          officialHolidayDays: 1,
+          weeklyPaidFridays: 4,
+          fridayWorkDays: 0,
+          fridayWorkHours: 0,
+          nightWorkHours: 0,
+          shiftWorkPercent: contractShiftPercent,
+          agreedBonus: 0,
+          otherBenefits: 0,
+          advancePayment: 0,
+          otherDeductions: 0,
+          description: `پرداخت حقوق ماه ${getMonthName(month)} ${toPersianDigits(selectedYear)} طبق قرارداد و قوانین جاری کشور`,
+        };
+
+        results.push(
+          calculateMonthlyPayroll({
+            employee: emp,
+            workshop: empWorkshop,
+            contract: resolvedContract,
+            attendance: attForCalc,
+            law: currentLaw,
+            itemConfigs: activeSalaryItemConfigs,
+            salaryItemOverrides: db.salaryItemOverrides,
+            loans: db.loans,
+            finalizedRecord,
+          })
+        );
+      }
+    }
+    return results;
+  }, [
+    db.employees,
+    db.contracts,
+    db.attendanceRecords,
+    db.workshops,
+    activeSalaryItemConfigs,
+    db.salaryItemOverrides,
+    db.loans,
+    db.finalizedPayslips,
+    selectedYear,
     currentLaw,
     currentWorkshop,
   ]);
@@ -1096,6 +1193,9 @@ export default function App() {
     if (tabId === 'attendance') {
       setAttendanceResetListSignal((s) => s + 1);
     }
+    if (tabId === 'payslip') {
+      setPayslipResetSignal((s) => s + 1);
+    }
     setActiveTab(tabId);
   };
 
@@ -1150,7 +1250,7 @@ export default function App() {
               <button
                 key={item.id}
                 onClick={() => handleSelectNavTab(item.id)}
-                title={sidebarCollapsed ? `${toPersianDigits(item.order)}. ${item.label}` : undefined}
+                title={sidebarCollapsed ? item.label : undefined}
                 className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                   isActive
                     ? 'bg-[#2574F5] text-white shadow-md shadow-blue-600/25'
@@ -1160,7 +1260,7 @@ export default function App() {
                 <Icon className="w-4 h-4 shrink-0" />
                 {!sidebarCollapsed && (
                   <span className="whitespace-nowrap truncate">
-                    {toPersianDigits(item.order)}. {item.label}
+                    {item.label}
                   </span>
                 )}
               </button>
@@ -1505,6 +1605,8 @@ export default function App() {
             <PayslipA4View
               payroll={currentPayroll}
               allPayrolls={allPayrolls}
+              registeredYearPayrolls={registeredYearPayrolls}
+              resetSignal={payslipResetSignal}
               workshops={db.workshops}
               fiscalYears={db.fiscalYears}
               selectedYear={selectedYear}
@@ -1663,7 +1765,7 @@ export default function App() {
             type="button"
             onClick={() => {
               setMobileMoreOpen(false);
-              setActiveTab('payslip');
+              handleSelectNavTab('payslip');
             }}
             className={`flex flex-col items-center gap-0.5 text-[11px] font-bold cursor-pointer ${
               activeTab === 'payslip' && !mobileMoreOpen ? 'text-blue-600' : 'text-slate-500'

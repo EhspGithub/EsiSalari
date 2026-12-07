@@ -2099,10 +2099,22 @@ export function runAllTwentyTestScenarios(
 
   const defaultPolicyConfigs: SalaryItemConfig[] = baseConfigs.map((c) => {
     if (c.code === 'base_salary') {
-      return { ...c, isActive: true, applyPartTimeCoefficient: true, applyMonthlyWorkCoefficient: true };
+      return {
+        ...c,
+        isActive: true,
+        showInPayslip: true,
+        applyPartTimeCoefficient: true,
+        applyMonthlyWorkCoefficient: true,
+      };
     }
     if (['grocery', 'housing', 'marriage', 'shift_work', 'seniority_base', 'overtime', 'friday_work'].includes(c.code)) {
-      return { ...c, isActive: true, applyPartTimeCoefficient: false, applyMonthlyWorkCoefficient: true };
+      return {
+        ...c,
+        isActive: true,
+        showInPayslip: true,
+        applyPartTimeCoefficient: false,
+        applyMonthlyWorkCoefficient: true,
+      };
     }
     return c;
   });
@@ -2919,10 +2931,22 @@ export function runAllTwentyTestScenarios(
   // ۲۴: سیاست نهایی کارفرما (ضریب پاره‌وقت و ضریب ماهانه صرفاً روی حقوق پایه؛ بن، مسکن، تأهل و نوبت‌کاری بدون اثرپذیری از دو ضریب)
   const finalEmployerPolicyConfigs: SalaryItemConfig[] = defaultPolicyConfigs.map((c: SalaryItemConfig) => {
     if (c.code === 'base_salary') {
-      return { ...c, isActive: true, applyPartTimeCoefficient: true, applyMonthlyWorkCoefficient: true };
+      return {
+        ...c,
+        isActive: true,
+        showInPayslip: true,
+        applyPartTimeCoefficient: true,
+        applyMonthlyWorkCoefficient: true,
+      };
     }
     if (['housing', 'grocery', 'marriage', 'shift_work', 'overtime', 'friday_work'].includes(c.code)) {
-      return { ...c, isActive: true, applyPartTimeCoefficient: false, applyMonthlyWorkCoefficient: false };
+      return {
+        ...c,
+        isActive: true,
+        showInPayslip: true,
+        applyPartTimeCoefficient: false,
+        applyMonthlyWorkCoefficient: false,
+      };
     }
     return c;
   });

@@ -611,57 +611,10 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
               </button>
             </div>
 
-            {/* انتخاب روش تعریف قرارداد */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => handleSwitchMethod('labor_law')}
-                className={`p-3.5 rounded-xl border text-right transition-all cursor-pointer ${
-                  form.method === 'labor_law'
-                    ? 'border-emerald-600 bg-emerald-50/70 dark:bg-emerald-950/30'
-                    : 'border-slate-200 dark:border-slate-800'
-                }`}
-              >
-                <div className="flex items-center gap-2 font-extrabold text-xs sm:text-sm text-slate-900 dark:text-white">
-                  <FileCheck2 className="w-4 h-4 text-emerald-600" />
-                  <span>روش اول: قرارداد مطابق قانون کار</span>
-                </div>
-                <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">
-                  مقادیر حقوق پایه، بن، حق مسکن، حق تأهل و پایه سنوات به‌صورت خودکار از بخشنامه سال انتخاب‌شده خوانده می‌شوند.
-                </p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleSwitchMethod('custom_employer')}
-                className={`p-4 rounded-xl border text-right transition-all cursor-pointer ${
-                  form.method === 'custom_employer'
-                    ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/30'
-                    : 'border-slate-200 dark:border-slate-800'
-                }`}
-              >
-                <div className="flex items-center gap-2 font-extrabold text-sm text-slate-900 dark:text-white">
-                  <Briefcase className="w-4 h-4 text-blue-600" />
-                  <span>روش دوم: قرارداد اختصاصی کارفرما</span>
-                </div>
-                <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-1">
-                  تعیین آزاد مبلغ حقوق پایه، مزایا، ساعات کار هفتگی، نوبت‌کاری، مشمولیت بیمه/مالیات و ضرایب اختصاصی هر آیتم.
-                </p>
-              </button>
-            </div>
-
-            <form onSubmit={handleSubmit} className="space-y-5">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold mb-1">عنوان قرارداد *</label>
-                  <input
-                    type="text"
-                    value={form.title}
-                    onChange={(e) => setForm({ ...form, title: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-                    required
-                  />
-                </div>
+            <form onSubmit={handleSubmit} className="space-y-4">
+              {/* چیدمان ۴ ستونه استاندارد در دسکتاپ و ریسپانسیو در موبایل/تبلت */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3.5">
+                {/* ردیف اول: کد قرارداد (۱ ستون) | سال مبنای قوانین (۱ ستون) | عنوان قرارداد (۲ ستون) */}
                 <div>
                   <label className="block text-xs font-bold mb-1">کد قرارداد *</label>
                   <input
@@ -675,63 +628,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold mb-1">نوع پرداخت قرارداد</label>
-                  <select
-                    value={form.payBasis || 'monthly'}
-                    onChange={(e) => {
-                      const nextBasis = e.target.value as ContractPayBasis;
-                      setForm({
-                        ...form,
-                        payBasis: nextBasis,
-                        contractType: nextBasis === 'hourly' ? 'hourly' : form.contractType === 'hourly' ? 'part_time' : form.contractType,
-                        hourlyRate:
-                          nextBasis === 'hourly' && !form.hourlyRate
-                            ? Math.round(activeYearLaw.hourlyWage * 2)
-                            : form.hourlyRate,
-                      });
-                    }}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
-                  >
-                    <option value="monthly">قرارداد ماهانه</option>
-                    <option value="hourly">قرارداد ساعتی</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold mb-1">وضعیت قرارداد (تمام‌وقت / پاره‌وقت)</label>
-                  <select
-                    value={form.contractType}
-                    onChange={(e) => {
-                      const nextType = e.target.value as ContractType;
-                      const nextWeekly =
-                        nextType === 'part_time' && form.weeklyWorkHours === 44
-                          ? 36
-                          : nextType === 'full_time'
-                          ? 44
-                          : form.weeklyWorkHours;
-                      const days = form.workingDaysPerWeek || 6;
-                      setForm({
-                        ...form,
-                        contractType: nextType,
-                        payBasis: nextType === 'hourly' ? 'hourly' : 'monthly',
-                        weeklyWorkHours: nextWeekly,
-                        dailyWorkHours:
-                          nextWeekly === 44 && days === 6
-                            ? 7.3333
-                            : Number((nextWeekly / days).toFixed(2)),
-                      });
-                    }}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-                  >
-                    <option value="full_time">تمام‌وقت</option>
-                    <option value="part_time">پاره‌وقت</option>
-                    <option value="hourly">ساعتی</option>
-                    <option value="daily">روزمزد</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold mb-1">سال مبنای قوانین و بخشنامه</label>
+                  <label className="block text-xs font-bold mb-1">سال مبنای قوانین</label>
                   <select
                     value={form.referenceYear}
                     onChange={(e) => {
@@ -756,14 +653,119 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                   </select>
                 </div>
 
+                <div className="sm:col-span-2 md:col-span-2">
+                  <label className="block text-xs font-bold mb-1">عنوان قرارداد *</label>
+                  <input
+                    type="text"
+                    value={form.title}
+                    onChange={(e) => setForm({ ...form, title: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                    required
+                  />
+                </div>
+
+                {/* ردیف دوم: روش قرارداد (۱ ستون) | نوع پرداخت (۱ ستون) | وضعیت قرارداد (۱ ستون) | شیفت کاری (۱ ستون) */}
                 <div>
-                  <label className="block text-xs font-bold mb-1">
-                    ساعات کار هفتگی (ضریب پاره‌وقت:{' '}
-                    {toPersianDigits(
-                      (Math.min(1, form.weeklyWorkHours / LEGAL_WEEKLY_HOURS) * 100).toFixed(2)
-                    )}
-                    ٪)
-                  </label>
+                  <label className="block text-xs font-bold mb-1">روش قرارداد</label>
+                  <select
+                    value={form.method}
+                    onChange={(e) =>
+                      handleSwitchMethod(e.target.value as ContractTemplateMethod)
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                  >
+                    <option value="labor_law">قرارداد مطابق قانون کار</option>
+                    <option value="custom_employer">قرارداد اختصاصی کارفرما</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">نوع پرداخت</label>
+                  <select
+                    value={form.payBasis || 'monthly'}
+                    onChange={(e) => {
+                      const nextBasis = e.target.value as ContractPayBasis;
+                      setForm({
+                        ...form,
+                        payBasis: nextBasis,
+                        contractType:
+                          nextBasis === 'hourly'
+                            ? 'hourly'
+                            : form.contractType === 'hourly'
+                            ? 'part_time'
+                            : form.contractType,
+                        hourlyRate:
+                          nextBasis === 'hourly' && !form.hourlyRate
+                            ? Math.round(activeYearLaw.hourlyWage * 2)
+                            : form.hourlyRate,
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                  >
+                    <option value="monthly">قرارداد ماهانه</option>
+                    <option value="hourly">قرارداد ساعتی</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">وضعیت قرارداد</label>
+                  <select
+                    value={form.contractType}
+                    onChange={(e) => {
+                      const nextType = e.target.value as ContractType;
+                      const nextWeekly =
+                        nextType === 'part_time' && form.weeklyWorkHours === 44
+                          ? 36
+                          : nextType === 'full_time'
+                          ? 44
+                          : form.weeklyWorkHours;
+                      const days = form.workingDaysPerWeek || 6;
+                      setForm({
+                        ...form,
+                        contractType: nextType,
+                        payBasis: nextType === 'hourly' ? 'hourly' : 'monthly',
+                        weeklyWorkHours: nextWeekly,
+                        dailyWorkHours:
+                          nextWeekly === 44 && days === 6
+                            ? 7.3333
+                            : Number((nextWeekly / days).toFixed(2)),
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                  >
+                    <option value="full_time">تمام‌وقت</option>
+                    <option value="part_time">پاره‌وقت</option>
+                    <option value="hourly">ساعتی</option>
+                    <option value="daily">روزمزد</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">شیفت کاری</label>
+                  <select
+                    value={form.shiftPattern || 'fixed_morning'}
+                    onChange={(e) => {
+                      const nextPattern = e.target.value as ShiftPatternType;
+                      setForm({
+                        ...form,
+                        shiftPattern: nextPattern,
+                        shiftRotationType: getDefaultRotationForPattern(nextPattern),
+                      });
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                  >
+                    <option value="fixed_morning">{getShiftPatternLabel('fixed_morning')}</option>
+                    <option value="fixed_evening">{getShiftPatternLabel('fixed_evening')}</option>
+                    <option value="fixed_night">{getShiftPatternLabel('fixed_night')}</option>
+                    <option value="rotating_morning_evening">{getShiftPatternLabel('rotating_morning_evening')}</option>
+                    <option value="rotating_morning_night">{getShiftPatternLabel('rotating_morning_night')}</option>
+                    <option value="rotating_three_shifts">{getShiftPatternLabel('rotating_three_shifts')}</option>
+                  </select>
+                </div>
+
+                {/* ردیف سوم: ساعت کار هفتگی (۱ ستون) | ساعت کار روزانه قرارداد (۱ ستون) | روزهای کاری هفته (۱ ستون) | نوبت کاری (ماده ۵۶) (۱ ستون) */}
+                <div>
+                  <label className="block text-xs font-bold mb-1">ساعت کار هفتگی</label>
                   <input
                     type="number"
                     min={1}
@@ -785,13 +787,16 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold mb-1">ساعات کار روزانه قرارداد</label>
+                  <label className="block text-xs font-bold mb-1">ساعت کار روزانه قرارداد</label>
                   <input
                     type="number"
                     min={1}
                     max={12}
                     step="0.25"
-                    value={form.dailyWorkHours ?? Number((form.weeklyWorkHours / (form.workingDaysPerWeek || 6)).toFixed(2))}
+                    value={
+                      form.dailyWorkHours ??
+                      Number((form.weeklyWorkHours / (form.workingDaysPerWeek || 6)).toFixed(2))
+                    }
                     onChange={(e) =>
                       setForm({ ...form, dailyWorkHours: Number(e.target.value) })
                     }
@@ -824,67 +829,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold mb-1">تاریخ شروع اعتبار (شمسی)</label>
-                  <PersianDatePicker
-                    value={form.validFrom}
-                    onChange={(val) => setForm({ ...form, validFrom: val })}
-                    ariaLabel="تاریخ شروع اعتبار قرارداد"
-                    inputClassName="py-2 bg-slate-50 dark:bg-slate-800"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold mb-1">تاریخ پایان اعتبار (شمسی)</label>
-                  <PersianDatePicker
-                    value={form.validTo}
-                    onChange={(val) => setForm({ ...form, validTo: val })}
-                    ariaLabel="تاریخ پایان اعتبار قرارداد"
-                    inputClassName="py-2 bg-slate-50 dark:bg-slate-800"
-                    required
-                  />
-                </div>
-
-                {(form.payBasis === 'hourly' || form.contractType === 'hourly') && (
-                  <div>
-                    <label className="block text-xs font-bold mb-1 text-blue-700 dark:text-sky-300">
-                      نرخ ساعتی قرارداد (تومان) *
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={form.hourlyRate ?? 0}
-                      onChange={(e) => setForm({ ...form, hourlyRate: Number(e.target.value) })}
-                      className="w-full px-3 py-2 rounded-lg border border-blue-300 dark:border-blue-700 bg-blue-50/40 dark:bg-slate-800 text-xs font-bold tabular-nums"
-                    />
-                  </div>
-                )}
-
-                <div>
-                  <label className="block text-xs font-bold mb-1">الگوی شیفت کاری (مجزا از نوبت‌کاری)</label>
-                  <select
-                    value={form.shiftPattern || 'fixed_morning'}
-                    onChange={(e) => {
-                      const nextPattern = e.target.value as ShiftPatternType;
-                      setForm({
-                        ...form,
-                        shiftPattern: nextPattern,
-                        shiftRotationType: getDefaultRotationForPattern(nextPattern),
-                      });
-                    }}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-                  >
-                    <option value="fixed_morning">{getShiftPatternLabel('fixed_morning')}</option>
-                    <option value="fixed_evening">{getShiftPatternLabel('fixed_evening')}</option>
-                    <option value="fixed_night">{getShiftPatternLabel('fixed_night')}</option>
-                    <option value="rotating_morning_evening">{getShiftPatternLabel('rotating_morning_evening')}</option>
-                    <option value="rotating_morning_night">{getShiftPatternLabel('rotating_morning_night')}</option>
-                    <option value="rotating_three_shifts">{getShiftPatternLabel('rotating_three_shifts')}</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold mb-1">نوع نوبت‌کاری قانونی (ماده ۵۶)</label>
+                  <label className="block text-xs font-bold mb-1">نوبت کاری (ماده ۵۶)</label>
                   <select
                     value={form.shiftRotationType}
                     onChange={(e) =>
@@ -899,7 +844,30 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                   </select>
                 </div>
 
-                <div className="flex items-end">
+                {/* ردیف چهارم: تاریخ شروع (۱ ستون) | تاریخ پایان (۱ ستون) | الزام احراز گردش واقعی شیفت در کارکرد ماهانه (۲ ستون) */}
+                <div>
+                  <label className="block text-xs font-bold mb-1">تاریخ شروع</label>
+                  <PersianDatePicker
+                    value={form.validFrom}
+                    onChange={(val) => setForm({ ...form, validFrom: val })}
+                    ariaLabel="تاریخ شروع قرارداد"
+                    inputClassName="py-2 bg-slate-50 dark:bg-slate-800"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">تاریخ پایان</label>
+                  <PersianDatePicker
+                    value={form.validTo}
+                    onChange={(val) => setForm({ ...form, validTo: val })}
+                    ariaLabel="تاریخ پایان قرارداد"
+                    inputClassName="py-2 bg-slate-50 dark:bg-slate-800"
+                    required
+                  />
+                </div>
+
+                <div className="sm:col-span-2 md:col-span-2 flex items-end">
                   <label className="flex items-center gap-2 p-2.5 rounded-lg bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-[11px] font-bold text-amber-900 dark:text-amber-200 cursor-pointer w-full">
                     <input
                       type="checkbox"
@@ -907,11 +875,26 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                       onChange={(e) =>
                         setForm({ ...form, requiresVerifiedShiftRotation: e.target.checked })
                       }
-                      className="w-4 h-4 accent-amber-600"
+                      className="w-4 h-4 accent-amber-600 shrink-0"
                     />
                     <span>الزام احراز گردش واقعی شیفت در کارکرد ماهانه</span>
                   </label>
                 </div>
+
+                {(form.payBasis === 'hourly' || form.contractType === 'hourly') && (
+                  <div className="sm:col-span-2 md:col-span-2">
+                    <label className="block text-xs font-bold mb-1 text-blue-700 dark:text-sky-300">
+                      نرخ ساعتی قرارداد (تومان) *
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={form.hourlyRate ?? 0}
+                      onChange={(e) => setForm({ ...form, hourlyRate: Number(e.target.value) })}
+                      className="w-full px-3 py-2 rounded-lg border border-blue-300 dark:border-blue-700 bg-blue-50/40 dark:bg-slate-800 text-xs font-bold tabular-nums"
+                    />
+                  </div>
+                )}
               </div>
 
               {/* مبالغ قرارداد: خواندن خودکار در روش قانون کار یا ورودی دستی در روش اختصاصی */}
