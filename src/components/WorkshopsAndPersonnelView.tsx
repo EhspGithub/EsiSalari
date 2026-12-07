@@ -18,6 +18,7 @@ import {
   Upload,
   Image as ImageIcon,
   Printer,
+  ArrowRight,
 } from 'lucide-react';
 import { validateAndReadImageFile } from '../utils/imageUpload';
 import {
@@ -239,6 +240,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   const openNewEmployeeForm = () => {
     setFormError(null);
     setEditingEmployee(null);
+    setPrintingHistoryItem(null);
     setEmpModalTab('info');
     setEmpForm(buildEmptyEmployee());
     setShowAddModal(true);
@@ -258,6 +260,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   const openEditEmployeeForm = (emp: Employee, initialTab: 'info' | 'contracts' = 'info') => {
     setFormError(null);
     setEditingEmployee(emp);
+    setPrintingHistoryItem(null);
     setEmpModalTab(initialTab);
     const split = splitPersianFullName(emp);
     setEmpForm({
@@ -661,26 +664,61 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
 
   return (
     <div className="space-y-4">
-      {/* کارت عنوان متمایز و کم‌ارتفاع منوی پرسنل یا کارگاه‌ها (هماهنگ با کارت عنوان صفحه اصلی) */}
-      <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 flex items-center justify-between gap-3">
+      {/* کارت عنوان متمایز و کم‌ارتفاع منوی پرسنل یا کارگاه‌ها */}
+      <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         {activeSubTab === 'personnel' ? (
-          <>
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
-                <Users className="w-4 h-4" />
+          showAddModal ? (
+            <>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
+                  <Edit3 className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-xs sm:text-base font-extrabold text-white truncate">
+                    {liveEditingEmployee
+                      ? `پرونده پرسنلی: ${liveEditingEmployee.fullName}`
+                      : `ثبت کارمند جدید (کد پرسنلی: ${toPersianDigits(empForm.personnelCode)})`}
+                  </h2>
+                  {liveEditingEmployee && (
+                    <p className="text-[11px] text-sky-100/85 truncate">
+                      کد پرسنلی: {toPersianDigits(liveEditingEmployee.personnelCode)} · سمت:{' '}
+                      {liveEditingEmployee.jobTitle} · کارگاه:{' '}
+                      {workshops.find((w) => w.id === liveEditingEmployee.workshopId)?.name || '—'}
+                    </p>
+                  )}
+                </div>
               </div>
-              <h2 className="text-xs sm:text-base font-extrabold text-white truncate">
-                مدیریت پرسنل و تاریخچه قراردادها ({toPersianDigits(employees.length)} نفر)
-              </h2>
-            </div>
-            <button
-              onClick={openNewEmployeeForm}
-              className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 h-9 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white border border-emerald-400/30 text-xs font-bold shadow-xs transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-            >
-              <UserPlus className="w-4 h-4" />
-              <span>ثبت کارمند جدید</span>
-            </button>
-          </>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddModal(false);
+                  setPrintingHistoryItem(null);
+                }}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-4 h-9 rounded-xl bg-rose-600 hover:bg-rose-700 text-white border border-rose-400/40 text-xs font-extrabold shadow-xs transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                <ArrowRight className="w-4 h-4" />
+                <span>بازگشت به لیست پرسنل</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
+                  <Users className="w-4 h-4" />
+                </div>
+                <h2 className="text-xs sm:text-base font-extrabold text-white truncate">
+                  مدیریت پرسنل و تاریخچه قراردادها ({toPersianDigits(employees.length)} نفر)
+                </h2>
+              </div>
+              <button
+                onClick={openNewEmployeeForm}
+                className="inline-flex items-center justify-center gap-1.5 px-3 sm:px-4 h-9 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white border border-emerald-400/30 text-xs font-bold shadow-xs transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>ثبت کارمند جدید</span>
+              </button>
+            </>
+          )
         ) : (
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
@@ -713,6 +751,846 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
       )}
 
       {activeSubTab === 'personnel' ? (
+        showAddModal ? (
+          /* صفحه مستقل داخلی ویرایش / ثبت پرونده پرسنلی با دو تب «اطلاعات» و «قراردادها» */
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-6 space-y-5 shadow-xs">
+            {/* نوار عنوان صفحه مستقل و دکمه قرمز بازگشت به لیست پرسنل */}
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-3.5 border-b border-slate-200 dark:border-slate-800 gap-3">
+              <div className="min-w-0">
+                <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                  {liveEditingEmployee
+                    ? `ویرایش پرونده پرسنلی: ${liveEditingEmployee.fullName}`
+                    : `ثبت کارمند جدید (کد پرسنلی خودکار: ${toPersianDigits(empForm.personnelCode)})`}
+                </h3>
+                <p className="text-xs text-slate-500 mt-1">
+                  {liveEditingEmployee
+                    ? `کد پرسنلی: ${toPersianDigits(liveEditingEmployee.personnelCode)} · کد ملی: ${toPersianDigits(liveEditingEmployee.nationalCode)} · کارگاه فعلی: ${
+                        workshops.find((w) => w.id === liveEditingEmployee.workshopId)?.name || '—'
+                      }`
+                    : 'مشخصات فردی، شغلی، بانکی و قرارداد اولیه کارمند را در فرم زیر تکمیل و ذخیره کنید.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddModal(false);
+                  setPrintingHistoryItem(null);
+                }}
+                className="inline-flex items-center justify-center gap-2 px-4 h-9 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-xs transition-colors cursor-pointer shrink-0 self-start sm:self-auto"
+              >
+                <ArrowRight className="w-4 h-4" />
+                <span>بازگشت به لیست پرسنل</span>
+              </button>
+            </div>
+
+            {/* دو تب صفحه مستقل پرونده پرسنلی: ۱. اطلاعات ۲. قراردادها */}
+            <div className="grid grid-cols-2 gap-2 p-1.5 bg-slate-100 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
+              <button
+                type="button"
+                onClick={() => {
+                  setEmpModalTab('info');
+                  setPrintingHistoryItem(null);
+                }}
+                className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                  empModalTab === 'info'
+                    ? 'bg-[#163B6D] text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700/60'
+                }`}
+              >
+                <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                <span>اطلاعات</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setEmpModalTab('contracts');
+                  setPrintingHistoryItem(null);
+                }}
+                className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
+                  empModalTab === 'contracts'
+                    ? 'bg-[#163B6D] text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700/60'
+                }`}
+              >
+                <History className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  قراردادها
+                  {liveEditingEmployee
+                    ? ` (${toPersianDigits(liveEditingEmployee.contractHistory.length)})`
+                    : ''}
+                </span>
+              </button>
+            </div>
+
+            {formError && (
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-300 text-rose-800 dark:text-rose-200 text-xs font-bold">
+                {formError}
+              </div>
+            )}
+
+            {empModalTab === 'info' ? (
+              <form onSubmit={handleEmployeeFormSubmit} className="space-y-4">
+                {/* بخش الزامی انتخاب کارگاه و قرارداد کاری */}
+                <div className="p-3.5 sm:p-4 rounded-xl bg-blue-50/60 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 space-y-3">
+                  <div className="text-xs font-extrabold text-[#163B6D] dark:text-sky-300 flex items-center gap-1.5">
+                    <FileSignature className="w-4 h-4 shrink-0" />
+                    <span>اتصال کارمند به کارگاه و قرارداد کاری</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold mb-1">کارگاه محل اشتغال *</label>
+                      <select
+                        value={empForm.workshopId}
+                        onChange={(e) => setEmpForm({ ...empForm, workshopId: e.target.value })}
+                        className="w-full px-3 py-2 rounded-lg border border-blue-300 dark:border-blue-800 bg-white dark:bg-slate-900 text-xs font-bold"
+                        required
+                      >
+                        {workshops
+                          .filter((w) => w.isActive || w.id === empForm.workshopId)
+                          .map((ws) => (
+                            <option key={ws.id} value={ws.id}>
+                              {ws.name} {!ws.isActive ? '(غیرفعال)' : ''}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold mb-1">قرارداد کاری *</label>
+                      <select
+                        value={empForm.currentContractId}
+                        onChange={(e) => {
+                          const nextCntId = e.target.value;
+                          const cnt = contracts.find((c) => c.id === nextCntId);
+                          setEmpForm({
+                            ...empForm,
+                            currentContractId: nextCntId,
+                            contractType: cnt?.contractType || empForm.contractType,
+                            contractStartDate: cnt?.validFrom || empForm.contractStartDate,
+                            contractEndDate: cnt?.validTo || empForm.contractEndDate,
+                          });
+                        }}
+                        className="w-full px-3 py-2 rounded-lg border border-blue-300 dark:border-blue-800 bg-white dark:bg-slate-900 text-xs font-bold"
+                        required
+                      >
+                        <option value="">— انتخاب قرارداد —</option>
+                        {contracts
+                          .filter((c) => c.isActive || c.id === empForm.currentContractId)
+                          .map((cnt) => (
+                            <option key={cnt.id} value={cnt.id}>
+                              {cnt.title} ({cnt.code})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-bold mb-1">شروع قرارداد *</label>
+                      <PersianDatePicker
+                        value={empForm.contractStartDate}
+                        onChange={(val) => setEmpForm({ ...empForm, contractStartDate: val })}
+                        placeholder="1405/01/01"
+                        ariaLabel="تاریخ شروع قرارداد"
+                        inputClassName="py-2"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold mb-1">پایان قرارداد</label>
+                      <PersianDatePicker
+                        value={empForm.contractEndDate}
+                        onChange={(val) => setEmpForm({ ...empForm, contractEndDate: val })}
+                        placeholder="1405/12/29"
+                        ariaLabel="تاریخ پایان قرارداد"
+                        inputClassName="py-2"
+                      />
+                    </div>
+                  </div>
+
+                  {selectedFormContract && (
+                    <div className="p-3 rounded-lg bg-white/90 dark:bg-slate-900/90 border border-blue-200 dark:border-blue-800 text-xs text-slate-700 dark:text-slate-300">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
+                        <div>
+                          <span className="text-slate-500 block text-[11px]">ساعات هفتگی / روزانه:</span>
+                          <strong className="tabular-nums">
+                            {toPersianDigits(selectedFormContract.weeklyWorkHours)} ساعت (
+                            {toPersianDigits(
+                              getContractDailyWorkHours(selectedFormContract, currentLaw).toFixed(2)
+                            )}{' '}
+                            روزانه)
+                          </strong>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 block text-[11px]">روزهای هفته و ضریب:</span>
+                          <strong className="tabular-nums">
+                            {toPersianDigits(getContractWorkingDaysPerWeek(selectedFormContract))} روز |{' '}
+                            {toPersianDigits(
+                              (
+                                Math.min(1, selectedFormContract.weeklyWorkHours / LEGAL_WEEKLY_HOURS) *
+                                100
+                              ).toFixed(2)
+                            )}
+                            ٪
+                          </strong>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 block text-[11px]">الگوی شیفت:</span>
+                          <strong className="truncate block">
+                            {getShiftPatternLabel(selectedFormContract.shiftPattern)}
+                          </strong>
+                        </div>
+                        <div>
+                          <span className="text-slate-500 block text-[11px]">مبنای پایه / ساعتی:</span>
+                          <strong className="truncate block">
+                            {selectedFormContract.payBasis === 'hourly' &&
+                            selectedFormContract.hourlyRate
+                              ? `${formatToman(selectedFormContract.hourlyRate)} ت/ساعت`
+                              : resolveContractBaseDisplay(selectedFormContract)}
+                          </strong>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* ۱۶ فیلد پرسنلی با چیدمان استاندارد و کاملاً ریسپانسیو در موبایل و دسکتاپ */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3.5">
+                  <div>
+                    <label className="block text-xs font-bold mb-1">نام *</label>
+                    <input
+                      type="text"
+                      value={empForm.firstName ?? splitPersianFullName(empForm).firstName}
+                      onChange={(e) => {
+                        const nextFirst = e.target.value;
+                        const currentLast = empForm.lastName ?? splitPersianFullName(empForm).lastName;
+                        setEmpForm({
+                          ...empForm,
+                          firstName: nextFirst,
+                          lastName: currentLast,
+                          fullName: `${nextFirst} ${currentLast}`.trim(),
+                        });
+                      }}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">نام خانوادگی *</label>
+                    <input
+                      type="text"
+                      value={empForm.lastName ?? splitPersianFullName(empForm).lastName}
+                      onChange={(e) => {
+                        const nextLast = e.target.value;
+                        const currentFirst = empForm.firstName ?? splitPersianFullName(empForm).firstName;
+                        setEmpForm({
+                          ...empForm,
+                          firstName: currentFirst,
+                          lastName: nextLast,
+                          fullName: `${currentFirst} ${nextLast}`.trim(),
+                        });
+                      }}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">نام پدر *</label>
+                    <input
+                      type="text"
+                      value={empForm.fatherName}
+                      onChange={(e) => setEmpForm({ ...empForm, fatherName: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">کد ملی *</label>
+                    <input
+                      type="text"
+                      value={empForm.nationalCode}
+                      onChange={(e) => setEmpForm({ ...empForm, nationalCode: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                      required
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold mb-1">سمت شغلی *</label>
+                    <input
+                      type="text"
+                      value={empForm.jobTitle}
+                      onChange={(e) => setEmpForm({ ...empForm, jobTitle: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">واحد سازمانی *</label>
+                    <input
+                      type="text"
+                      value={empForm.department}
+                      onChange={(e) => setEmpForm({ ...empForm, department: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">شماره بیمه تأمین اجتماعی</label>
+                    <input
+                      type="text"
+                      value={empForm.insuranceNumber}
+                      onChange={(e) => setEmpForm({ ...empForm, insuranceNumber: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">نوع استخدام</label>
+                    <select
+                      value={empForm.employmentType}
+                      onChange={(e) =>
+                        setEmpForm({
+                          ...empForm,
+                          employmentType: e.target.value as Employee['employmentType'],
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                    >
+                      <option value="contractual">قراردادی</option>
+                      <option value="official">رسمی</option>
+                      <option value="project">پیمانی</option>
+                      <option value="hourly">ساعتی</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold mb-1">وضعیت تأهل</label>
+                    <select
+                      value={empForm.maritalStatus}
+                      onChange={(e) =>
+                        setEmpForm({
+                          ...empForm,
+                          maritalStatus: e.target.value as Employee['maritalStatus'],
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                    >
+                      <option value="married">متأهل</option>
+                      <option value="single">مجرد</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">تعداد فرزندان</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={empForm.childrenCount}
+                      onChange={(e) =>
+                        setEmpForm({
+                          ...empForm,
+                          childrenCount: Math.max(0, Number(e.target.value)),
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">تاریخ استخدام</label>
+                    <PersianDatePicker
+                      value={empForm.hireDate}
+                      onChange={(val) => setEmpForm({ ...empForm, hireDate: val, startDate: val })}
+                      placeholder="1404/01/01"
+                      ariaLabel="تاریخ استخدام"
+                      inputClassName="py-2 bg-slate-50 dark:bg-slate-800"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">سابقه کار قبلی (سال)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.5"
+                      value={empForm.previousYearsExperience}
+                      onChange={(e) =>
+                        setEmpForm({
+                          ...empForm,
+                          previousYearsExperience: Math.max(0, Number(e.target.value)),
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold mb-1">وضعیت معافیت مالیاتی</label>
+                    <select
+                      value={empForm.taxExemptionStatus}
+                      onChange={(e) =>
+                        setEmpForm({
+                          ...empForm,
+                          taxExemptionStatus: e.target.value as Employee['taxExemptionStatus'],
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                    >
+                      <option value="normal">عادی (پلکانی)</option>
+                      <option value="free_zone">معاف مناطق آزاد / ویژه</option>
+                      <option value="veteran_exempt">معاف ایثارگری (ماده ۵۶)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">شماره شبا (IBAN)</label>
+                    <input
+                      type="text"
+                      value={empForm.shebaNumber}
+                      onChange={(e) => setEmpForm({ ...empForm, shebaNumber: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">شماره کارت بانکی</label>
+                    <input
+                      type="text"
+                      value={empForm.bankCard}
+                      onChange={(e) => setEmpForm({ ...empForm, bankCard: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">شماره موبایل</label>
+                    <input
+                      type="text"
+                      value={empForm.mobile}
+                      onChange={(e) => setEmpForm({ ...empForm, mobile: e.target.value })}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-end gap-2.5 pt-4 border-t border-slate-200 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAddModal(false);
+                      setPrintingHistoryItem(null);
+                    }}
+                    className="px-4 h-10 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer inline-flex items-center gap-1.5"
+                  >
+                    <ArrowRight className="w-4 h-4" />
+                    <span>بازگشت به لیست پرسنل</span>
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-5 h-10 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-extrabold cursor-pointer"
+                  >
+                    ذخیره پرونده پرسنلی
+                  </button>
+                </div>
+              </form>
+            ) : liveEditingEmployee ? (
+              /* تب دوم در صفحه مستقل ویرایش کارمند: «قراردادها» */
+              printingHistoryItem ? (
+                /* نمای مستقل داخلی مشاهده و چاپ قرارداد انتخاب‌شده از تاریخچه */
+                <div className="space-y-4">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+                    <div>
+                      <h4 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                        <FileSignature className="w-4 h-4 text-[#163B6D] dark:text-sky-400 shrink-0" />
+                        <span>
+                          مشاهده و چاپ قرارداد: {printingHistoryItem.assignment.contractTitle} (
+                          {printingHistoryItem.assignment.contractCode})
+                        </span>
+                      </h4>
+                      <p className="text-xs text-slate-500 mt-1">
+                        کارمند:{' '}
+                        {printingHistoryItem.assignment.employeeFullNameSnapshot ||
+                          printingHistoryItem.employee.fullName}{' '}
+                        · بازه قرارداد: {toPersianDigits(printingHistoryItem.assignment.startDate)} تا{' '}
+                        {toPersianDigits(printingHistoryItem.assignment.endDate || '—')}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handlePrintHistoricalContract(
+                            printingHistoryItem.assignment,
+                            printingHistoryItem.employee
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-4 h-9 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold cursor-pointer"
+                      >
+                        <Printer className="w-4 h-4" />
+                        <span>چاپ مستقیم (A4)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPrintingHistoryItem(null)}
+                        className="inline-flex items-center gap-1.5 px-4 h-9 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer"
+                      >
+                        <ArrowRight className="w-4 h-4" />
+                        <span>بازگشت به تاریخچه قراردادها</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="p-4 sm:p-5 rounded-xl bg-slate-50 dark:bg-slate-950 border-2 border-[#163B6D]/30 text-xs leading-7 text-slate-800 dark:text-slate-200 whitespace-pre-wrap font-medium">
+                    {
+                      generatePopulatedHistoricalContractDocument({
+                        historyEntry: printingHistoryItem.assignment,
+                        employee: printingHistoryItem.employee,
+                        contractTemplate: contracts.find(
+                          (c) => c.id === printingHistoryItem.assignment.contractId
+                        ),
+                        workshop: workshops.find(
+                          (w) => w.id === printingHistoryItem.assignment.workshopId
+                        ),
+                        law: currentLaw,
+                      }).bodyText
+                    }
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-5">
+                  {/* ۱. خلاصه جزئیات پرونده پرسنلی */}
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
+                    <h4 className="text-xs font-extrabold text-[#163B6D] dark:text-sky-300">
+                      جزئیات پرونده پرسنلی «{liveEditingEmployee.fullName}»
+                    </h4>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 text-xs">
+                      <div>
+                        <span className="text-slate-500 block text-[11px]">کد پرسنلی:</span>
+                        <strong className="tabular-nums">
+                          {toPersianDigits(liveEditingEmployee.personnelCode)}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block text-[11px]">کد ملی:</span>
+                        <strong className="tabular-nums">
+                          {toPersianDigits(liveEditingEmployee.nationalCode)}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block text-[11px]">کارگاه محل اشتغال:</span>
+                        <strong>
+                          {workshops.find((w) => w.id === liveEditingEmployee.workshopId)?.name || '—'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block text-[11px]">سمت و واحد:</span>
+                        <strong>
+                          {liveEditingEmployee.jobTitle} ({liveEditingEmployee.department})
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block text-[11px]">قرارداد فعال فعلی:</span>
+                        <strong className="text-[#163B6D] dark:text-sky-300">
+                          {contracts.find((c) => c.id === liveEditingEmployee.currentContractId)
+                            ?.title || '—'}
+                        </strong>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* ۲. تاریخچه کامل قراردادهای کاری (جدول دسکتاپ + کارت موبایل) */}
+                  <div className="space-y-2.5">
+                    <h4 className="text-xs font-extrabold text-slate-800 dark:text-slate-200">
+                      تاریخچه کامل قراردادهای کاری ({toPersianDigits(liveEditingEmployee.contractHistory.length)} سابقه)
+                    </h4>
+
+                    {/* جدول دسکتاپ تاریخچه قراردادها */}
+                    <div className="hidden md:block overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                      <table className="w-full text-xs border-collapse">
+                        <thead>
+                          <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
+                            <th className="py-2.5 px-3 text-right">عنوان و شناسه قرارداد</th>
+                            <th className="py-2.5 px-3 text-center">تاریخ شروع</th>
+                            <th className="py-2.5 px-3 text-center">تاریخ پایان</th>
+                            <th className="py-2.5 px-3 text-center">نوع و روش قرارداد</th>
+                            <th className="py-2.5 px-3 text-center">وضعیت قرارداد</th>
+                            <th className="py-2.5 px-3 text-right">سایر اطلاعات مهم و علت</th>
+                            <th className="py-2.5 px-3 text-center">عملیات</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                          {liveEditingEmployee.contractHistory.map((his) => {
+                            const cntTemplate = contracts.find((c) => c.id === his.contractId);
+                            const methodVal = his.methodSnapshot || cntTemplate?.method || 'labor_law';
+                            const typeVal =
+                              his.contractTypeSnapshot || cntTemplate?.contractType || 'full_time';
+                            const typeLabel =
+                              typeVal === 'hourly' || his.payBasisSnapshot === 'hourly'
+                                ? 'ساعتی'
+                                : typeVal === 'part_time'
+                                ? 'پاره‌وقت'
+                                : typeVal === 'daily'
+                                ? 'روزمزد'
+                                : 'تمام‌وقت';
+                            const methodLabel = methodVal === 'labor_law' ? 'قانون کار' : 'سفارشی';
+                            return (
+                              <tr key={his.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                                <td className="py-2.5 px-3">
+                                  <div className="font-bold text-slate-900 dark:text-white">
+                                    {his.contractTitle}
+                                  </div>
+                                  <div className="text-[11px] text-slate-500 font-mono">
+                                    {his.contractCode}
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-3 text-center tabular-nums font-bold">
+                                  {toPersianDigits(his.startDate)}
+                                </td>
+                                <td className="py-2.5 px-3 text-center tabular-nums font-bold">
+                                  {toPersianDigits(his.endDate || '—')}
+                                </td>
+                                <td className="py-2.5 px-3 text-center">
+                                  <div className="font-bold text-[#163B6D] dark:text-sky-300">
+                                    {typeLabel} ({methodLabel})
+                                  </div>
+                                  <div className="text-[10px] text-slate-500 tabular-nums">
+                                    {toPersianDigits(his.weeklyWorkHoursSnapshot)} ساعت/هفته
+                                  </div>
+                                </td>
+                                <td className="py-2.5 px-3 text-center">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                                      his.status === 'active'
+                                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                        : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                    }`}
+                                  >
+                                    {his.status === 'active'
+                                      ? 'فعال'
+                                      : his.status === 'replaced'
+                                      ? 'جایگزین‌شده (محفوظ)'
+                                      : his.status === 'expired'
+                                      ? 'منقضی'
+                                      : 'خاتمه‌یافته'}
+                                  </span>
+                                </td>
+                                <td className="py-2.5 px-3 text-[11px] text-slate-600 dark:text-slate-300">
+                                  <div>
+                                    <strong>کارگاه:</strong> {his.workshopName}
+                                  </div>
+                                  <div>
+                                    <strong>نوبت‌کاری:</strong>{' '}
+                                    {getShiftRotationLabel(his.shiftRotationSnapshot)}
+                                    {his.baseMonthlySnapshot
+                                      ? ` · حق مبنا: ${formatToman(his.baseMonthlySnapshot)} تومان`
+                                      : ''}
+                                  </div>
+                                  {his.note && <div className="text-slate-400">{his.note}</div>}
+                                </td>
+                                <td className="py-2.5 px-3 text-center">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPrintingHistoryItem({
+                                        assignment: his,
+                                        employee: liveEditingEmployee,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#163B6D] hover:bg-[#102C54] text-white text-[11px] font-bold cursor-pointer shadow-xs"
+                                    title="مشاهده و چاپ متن کامل این قرارداد"
+                                  >
+                                    <Printer className="w-3.5 h-3.5" />
+                                    <span>مشاهده و چاپ قرارداد</span>
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* نمای کارت موبایل تاریخچه قراردادها (بدون اسکرول افقی) */}
+                    <div className="md:hidden space-y-2.5">
+                      {liveEditingEmployee.contractHistory.map((his) => {
+                        const cntTemplate = contracts.find((c) => c.id === his.contractId);
+                        const methodVal = his.methodSnapshot || cntTemplate?.method || 'labor_law';
+                        const typeVal =
+                          his.contractTypeSnapshot || cntTemplate?.contractType || 'full_time';
+                        const typeLabel =
+                          typeVal === 'hourly' || his.payBasisSnapshot === 'hourly'
+                            ? 'ساعتی'
+                            : typeVal === 'part_time'
+                            ? 'پاره‌وقت'
+                            : typeVal === 'daily'
+                            ? 'روزمزد'
+                            : 'تمام‌وقت';
+                        const methodLabel = methodVal === 'labor_law' ? 'قانون کار' : 'سفارشی';
+                        return (
+                          <div
+                            key={his.id}
+                            className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-2 text-xs"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div>
+                                <div className="font-extrabold text-slate-900 dark:text-white">
+                                  {his.contractTitle}
+                                </div>
+                                <div className="text-[11px] text-slate-500 font-mono">
+                                  {his.contractCode}
+                                </div>
+                              </div>
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
+                                  his.status === 'active'
+                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                    : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                }`}
+                              >
+                                {his.status === 'active'
+                                  ? 'فعال'
+                                  : his.status === 'replaced'
+                                  ? 'جایگزین‌شده'
+                                  : 'خاتمه‌یافته'}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5 text-[11px] pt-1.5 border-t border-slate-200 dark:border-slate-700">
+                              <div>
+                                <span className="text-slate-400">شروع:</span>{' '}
+                                <strong className="tabular-nums">{toPersianDigits(his.startDate)}</strong>
+                              </div>
+                              <div>
+                                <span className="text-slate-400">پایان:</span>{' '}
+                                <strong className="tabular-nums">
+                                  {toPersianDigits(his.endDate || '—')}
+                                </strong>
+                              </div>
+                              <div className="col-span-2">
+                                <span className="text-slate-400">نوع:</span>{' '}
+                                <strong>
+                                  {typeLabel} ({methodLabel}) ·{' '}
+                                  {toPersianDigits(his.weeklyWorkHoursSnapshot)} ساعت/هفته
+                                </strong>
+                              </div>
+                              <div className="col-span-2">
+                                <span className="text-slate-400">کارگاه:</span>{' '}
+                                <strong>{his.workshopName}</strong>
+                              </div>
+                              {his.note && (
+                                <div className="col-span-2 text-slate-500">
+                                  <span className="text-slate-400">علت/توضیح:</span> {his.note}
+                                </div>
+                              )}
+                            </div>
+                            <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex justify-end">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPrintingHistoryItem({
+                                    assignment: his,
+                                    employee: liveEditingEmployee,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#163B6D] hover:bg-[#102C54] text-white text-[11px] font-bold cursor-pointer"
+                              >
+                                <Printer className="w-3.5 h-3.5" />
+                                <span>مشاهده و چاپ قرارداد</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* ۳. فرم ایجاد قرارداد جدید و تمدید قرارداد قبلی همراه با ثبت علت */}
+                  <form
+                    onSubmit={handleRenewContractSubmit}
+                    className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3"
+                  >
+                    <h4 className="text-xs font-extrabold text-[#163B6D] dark:text-sky-300 flex items-center gap-1.5">
+                      <RefreshCw className="w-4 h-4 shrink-0" />
+                      <span>
+                        ایجاد قرارداد جدید یا تمدید قرارداد قبلی همراه با ثبت علت (قراردادهای قبلی در تاریخچه محفوظ می‌مانند)
+                      </span>
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-bold mb-1">قرارداد جدید</label>
+                        <select
+                          value={renewContractId}
+                          onChange={(e) => {
+                            const id = e.target.value;
+                            setRenewContractId(id);
+                            const found = contracts.find((c) => c.id === id);
+                            if (found) {
+                              setRenewStartDate(found.validFrom);
+                              setRenewEndDate(found.validTo);
+                            }
+                          }}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                          required
+                        >
+                          {activeContracts.map((cnt) => (
+                            <option key={cnt.id} value={cnt.id}>
+                              {cnt.title} ({cnt.code}) — {toPersianDigits(cnt.weeklyWorkHours)} ساعت
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold mb-1">تاریخ شروع جدید</label>
+                        <PersianDatePicker
+                          value={renewStartDate}
+                          onChange={setRenewStartDate}
+                          ariaLabel="تاریخ شروع قرارداد جدید"
+                          inputClassName="py-2"
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-bold mb-1">تاریخ پایان جدید</label>
+                        <PersianDatePicker
+                          value={renewEndDate}
+                          onChange={setRenewEndDate}
+                          ariaLabel="تاریخ پایان قرارداد جدید"
+                          inputClassName="py-2"
+                        />
+                      </div>
+                      <div className="sm:col-span-2 md:col-span-3">
+                        <label className="block text-xs font-bold mb-1">
+                          علت تغییر / تمدید قرارداد (ثبت در تاریخچه)
+                        </label>
+                        <input
+                          type="text"
+                          value={renewNote}
+                          onChange={(e) => setRenewNote(e.target.value)}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                          required
+                        />
+                      </div>
+                      <div className="flex items-end">
+                        <button
+                          type="submit"
+                          className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                        >
+                          ثبت و تمدید قرارداد
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                </div>
+              )
+            ) : (
+              <div className="p-6 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-center text-xs text-slate-600 dark:text-slate-300 space-y-2">
+                <p className="font-bold">
+                  لطفاً ابتدا مشخصات اولیه کارمند جدید را در تب «اطلاعات» تکمیل و ذخیره نمایید تا تاریخچه قراردادها ایجاد شود.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setEmpModalTab('info')}
+                  className="px-4 py-2 rounded-lg bg-[#163B6D] text-white text-xs font-bold cursor-pointer"
+                >
+                  رفتن به تب اطلاعات
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 sm:p-5 space-y-4">
           {/* فیلتر جستجو (ردیف مستقل در موبایل) + کارگاه و وضعیت پرسنل (در یک ردیف کنار هم در موبایل) */}
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
@@ -987,6 +1865,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
             )}
           </div>
         </div>
+        )
       ) : (
         /* مدیریت کارگاه‌ها (بخش چهارم پرامپت: مشاهده، جستجو، فیلتر، ویرایش، فعال/غیرفعال و حذف کنترل‌شده) */
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
@@ -1372,919 +2251,6 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
               ثبت کارگاه جدید
             </button>
           </form>
-        </div>
-      )}
-
-      {/* مودال ثبت / ویرایش کارمند — دارای ۲ تب «اطلاعات» و «قراردادها» در حالت ویرایش */}
-      {showAddModal && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
-          onClick={() => setShowAddModal(false)}
-        >
-          <div
-            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-4xl w-full p-4 sm:p-5 space-y-3.5 max-h-[92vh] overflow-y-auto shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between pb-2.5 border-b border-slate-200 dark:border-slate-800 gap-2">
-              <div className="min-w-0">
-                <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
-                  {liveEditingEmployee
-                    ? `ویرایش پرونده پرسنلی: ${liveEditingEmployee.fullName}`
-                    : `ثبت کارمند جدید (کد پرسنلی خودکار: ${toPersianDigits(empForm.personnelCode)})`}
-                </h3>
-                {liveEditingEmployee && (
-                  <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-                    کد پرسنلی: {toPersianDigits(liveEditingEmployee.personnelCode)} · سمت:{' '}
-                    {liveEditingEmployee.jobTitle} · کارگاه فعلی:{' '}
-                    {workshops.find((w) => w.id === liveEditingEmployee.workshopId)?.name || '—'}
-                  </p>
-                )}
-              </div>
-              <button
-                type="button"
-                aria-label="بستن"
-                onClick={() => setShowAddModal(false)}
-                className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* دو تب بالای پنجره ویرایش کارمند: ۱. اطلاعات ۲. قراردادها */}
-            {liveEditingEmployee && (
-              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
-                <button
-                  type="button"
-                  onClick={() => setEmpModalTab('info')}
-                  className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
-                    empModalTab === 'info'
-                      ? 'bg-[#163B6D] text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700/60'
-                  }`}
-                >
-                  <Edit3 className="w-3.5 h-3.5 shrink-0" />
-                  <span>اطلاعات</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEmpModalTab('contracts')}
-                  className={`flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-extrabold transition-all cursor-pointer ${
-                    empModalTab === 'contracts'
-                      ? 'bg-[#163B6D] text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700/60'
-                  }`}
-                >
-                  <History className="w-3.5 h-3.5 shrink-0" />
-                  <span>
-                    قراردادها ({toPersianDigits(liveEditingEmployee.contractHistory.length)})
-                  </span>
-                </button>
-              </div>
-            )}
-
-            {formError && (
-              <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-300 text-rose-800 dark:text-rose-200 text-xs font-bold">
-                {formError}
-              </div>
-            )}
-
-            {(!liveEditingEmployee || empModalTab === 'info') ? (
-              <form onSubmit={handleEmployeeFormSubmit} className="space-y-3.5">
-                {/* بخش الزامی انتخاب کارگاه و قرارداد کاری */}
-                <div className="p-3 rounded-xl bg-blue-50/60 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 space-y-2.5">
-                  <div className="text-[11px] font-extrabold text-[#163B6D] dark:text-sky-300 flex items-center gap-1.5">
-                    <FileSignature className="w-3.5 h-3.5 shrink-0" />
-                    <span>اتصال کارمند به کارگاه و قرارداد کاری</span>
-                  </div>
-
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
-                    <div className="col-span-2 md:col-span-1">
-                      <label className="block text-[11px] font-bold mb-1">کارگاه محل اشتغال *</label>
-                      <select
-                        value={empForm.workshopId}
-                        onChange={(e) => setEmpForm({ ...empForm, workshopId: e.target.value })}
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-blue-300 dark:border-blue-800 bg-white dark:bg-slate-900 text-xs font-bold"
-                        required
-                      >
-                        {workshops
-                          .filter((w) => w.isActive || w.id === empForm.workshopId)
-                          .map((ws) => (
-                            <option key={ws.id} value={ws.id}>
-                              {ws.name} {!ws.isActive ? '(غیرفعال)' : ''}
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-
-                    <div className="col-span-2 md:col-span-1">
-                      <label className="block text-[11px] font-bold mb-1">قرارداد کاری *</label>
-                      <select
-                        value={empForm.currentContractId}
-                        onChange={(e) => {
-                          const nextCntId = e.target.value;
-                          const cnt = contracts.find((c) => c.id === nextCntId);
-                          setEmpForm({
-                            ...empForm,
-                            currentContractId: nextCntId,
-                            contractType: cnt?.contractType || empForm.contractType,
-                            contractStartDate: cnt?.validFrom || empForm.contractStartDate,
-                            contractEndDate: cnt?.validTo || empForm.contractEndDate,
-                          });
-                        }}
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-blue-300 dark:border-blue-800 bg-white dark:bg-slate-900 text-xs font-bold"
-                        required
-                      >
-                        <option value="">— انتخاب قرارداد —</option>
-                        {contracts
-                          .filter((c) => c.isActive || c.id === empForm.currentContractId)
-                          .map((cnt) => (
-                            <option key={cnt.id} value={cnt.id}>
-                              {cnt.title} ({cnt.code})
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-bold mb-1">شروع قرارداد *</label>
-                      <PersianDatePicker
-                        value={empForm.contractStartDate}
-                        onChange={(val) =>
-                          setEmpForm({ ...empForm, contractStartDate: val })
-                        }
-                        placeholder="1405/01/01"
-                        ariaLabel="تاریخ شروع قرارداد"
-                        required
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold mb-1">پایان قرارداد</label>
-                      <PersianDatePicker
-                        value={empForm.contractEndDate}
-                        onChange={(val) =>
-                          setEmpForm({ ...empForm, contractEndDate: val })
-                        }
-                        placeholder="1405/12/29"
-                        ariaLabel="تاریخ پایان قرارداد"
-                      />
-                    </div>
-                  </div>
-
-                  {selectedFormContract && (
-                    <div className="p-2.5 rounded-lg bg-white/90 dark:bg-slate-900/90 border border-blue-200 dark:border-blue-800 text-[11px] text-slate-700 dark:text-slate-300">
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                        <div>
-                          <span className="text-slate-500 block text-[10px]">ساعات هفتگی / روزانه:</span>
-                          <strong className="tabular-nums">
-                            {toPersianDigits(selectedFormContract.weeklyWorkHours)} ساعت (
-                            {toPersianDigits(getContractDailyWorkHours(selectedFormContract, currentLaw).toFixed(2))} روزانه)
-                          </strong>
-                        </div>
-                        <div>
-                          <span className="text-slate-500 block text-[10px]">روزهای هفته و ضریب:</span>
-                          <strong className="tabular-nums">
-                            {toPersianDigits(getContractWorkingDaysPerWeek(selectedFormContract))} روز |{' '}
-                            {toPersianDigits(
-                              (Math.min(1, selectedFormContract.weeklyWorkHours / LEGAL_WEEKLY_HOURS) * 100).toFixed(2)
-                            )}
-                            ٪
-                          </strong>
-                        </div>
-                        <div>
-                          <span className="text-slate-500 block text-[10px]">الگوی شیفت:</span>
-                          <strong className="truncate block">
-                            {getShiftPatternLabel(selectedFormContract.shiftPattern)}
-                          </strong>
-                        </div>
-                        <div>
-                          <span className="text-slate-500 block text-[10px]">مبنای پایه / ساعتی:</span>
-                          <strong className="truncate block">
-                            {selectedFormContract.payBasis === 'hourly' && selectedFormContract.hourlyRate
-                              ? `${formatToman(selectedFormContract.hourlyRate)} ت/ساعت`
-                              : resolveContractBaseDisplay(selectedFormContract)}
-                          </strong>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* ۱۶ فیلد پرسنلی: ۴ ستون در دسکتاپ و ۲ ستون در موبایل جهت کاهش ارتفاع و اسکرول */}
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] font-bold mb-1">نام *</label>
-                    <input
-                      type="text"
-                      value={empForm.firstName ?? splitPersianFullName(empForm).firstName}
-                      onChange={(e) => {
-                        const nextFirst = e.target.value;
-                        const currentLast = empForm.lastName ?? splitPersianFullName(empForm).lastName;
-                        setEmpForm({
-                          ...empForm,
-                          firstName: nextFirst,
-                          lastName: currentLast,
-                          fullName: `${nextFirst} ${currentLast}`.trim(),
-                        });
-                      }}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold mb-1">نام خانوادگی *</label>
-                    <input
-                      type="text"
-                      value={empForm.lastName ?? splitPersianFullName(empForm).lastName}
-                      onChange={(e) => {
-                        const nextLast = e.target.value;
-                        const currentFirst = empForm.firstName ?? splitPersianFullName(empForm).firstName;
-                        setEmpForm({
-                          ...empForm,
-                          firstName: currentFirst,
-                          lastName: nextLast,
-                          fullName: `${currentFirst} ${nextLast}`.trim(),
-                        });
-                      }}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold mb-1">نام پدر *</label>
-                    <input
-                      type="text"
-                      value={empForm.fatherName}
-                      onChange={(e) => setEmpForm({ ...empForm, fatherName: e.target.value })}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold mb-1">کد ملی *</label>
-                    <input
-                      type="text"
-                      value={empForm.nationalCode}
-                      onChange={(e) => setEmpForm({ ...empForm, nationalCode: e.target.value })}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
-                      required
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold mb-1">سمت شغلی *</label>
-                    <input
-                      type="text"
-                      value={empForm.jobTitle}
-                      onChange={(e) => setEmpForm({ ...empForm, jobTitle: e.target.value })}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold mb-1">واحد سازمانی *</label>
-                    <input
-                      type="text"
-                      value={empForm.department}
-                      onChange={(e) => setEmpForm({ ...empForm, department: e.target.value })}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold mb-1">شماره بیمه تأمین اجتماعی</label>
-                    <input
-                      type="text"
-                      value={empForm.insuranceNumber}
-                      onChange={(e) => setEmpForm({ ...empForm, insuranceNumber: e.target.value })}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold mb-1">نوع استخدام</label>
-                    <select
-                      value={empForm.employmentType}
-                      onChange={(e) =>
-                        setEmpForm({
-                          ...empForm,
-                          employmentType: e.target.value as Employee['employmentType'],
-                        })
-                      }
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-                    >
-                      <option value="contractual">قراردادی</option>
-                      <option value="official">رسمی</option>
-                      <option value="project">پیمانی</option>
-                      <option value="hourly">ساعتی</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold mb-1">وضعیت تأهل</label>
-                    <select
-                      value={empForm.maritalStatus}
-                      onChange={(e) =>
-                        setEmpForm({
-                          ...empForm,
-                          maritalStatus: e.target.value as Employee['maritalStatus'],
-                        })
-                      }
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-                    >
-                      <option value="married">متأهل</option>
-                      <option value="single">مجرد</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold mb-1">تعداد فرزندان</label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={empForm.childrenCount}
-                      onChange={(e) =>
-                        setEmpForm({ ...empForm, childrenCount: Math.max(0, Number(e.target.value)) })
-                      }
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold mb-1">تاریخ استخدام</label>
-                    <PersianDatePicker
-                      value={empForm.hireDate}
-                      onChange={(val) =>
-                        setEmpForm({ ...empForm, hireDate: val, startDate: val })
-                      }
-                      placeholder="1404/01/01"
-                      ariaLabel="تاریخ استخدام"
-                      inputClassName="bg-slate-50 dark:bg-slate-800"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold mb-1">سابقه کار قبلی (سال)</label>
-                    <input
-                      type="number"
-                      min={0}
-                      step="0.5"
-                      value={empForm.previousYearsExperience}
-                      onChange={(e) =>
-                        setEmpForm({
-                          ...empForm,
-                          previousYearsExperience: Math.max(0, Number(e.target.value)),
-                        })
-                      }
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold mb-1">وضعیت معافیت مالیاتی</label>
-                    <select
-                      value={empForm.taxExemptionStatus}
-                      onChange={(e) =>
-                        setEmpForm({
-                          ...empForm,
-                          taxExemptionStatus: e.target.value as Employee['taxExemptionStatus'],
-                        })
-                      }
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-                    >
-                      <option value="normal">عادی (پلکانی)</option>
-                      <option value="free_zone">معاف مناطق آزاد / ویژه</option>
-                      <option value="veteran_exempt">معاف ایثارگری (ماده ۵۶)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold mb-1">شماره شبا (IBAN)</label>
-                    <input
-                      type="text"
-                      value={empForm.shebaNumber}
-                      onChange={(e) => setEmpForm({ ...empForm, shebaNumber: e.target.value })}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold mb-1">شماره کارت بانکی</label>
-                    <input
-                      type="text"
-                      value={empForm.bankCard}
-                      onChange={(e) => setEmpForm({ ...empForm, bankCard: e.target.value })}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold mb-1">شماره موبایل</label>
-                    <input
-                      type="text"
-                      value={empForm.mobile}
-                      onChange={(e) => setEmpForm({ ...empForm, mobile: e.target.value })}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddModal(false)}
-                    className="px-4 h-9 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold cursor-pointer"
-                  >
-                    انصراف
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-5 h-9 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold cursor-pointer"
-                  >
-                    ذخیره پرونده پرسنلی
-                  </button>
-                </div>
-              </form>
-            ) : (
-              /* تب دوم در مودال ویرایش کارمند: «قراردادها» (تاریخچه کامل، چاپ قرارداد، و فرم ثبت/تمدید قرارداد) */
-              <div className="space-y-4">
-                <div className="space-y-2.5">
-                  <h4 className="text-xs font-extrabold text-slate-800 dark:text-slate-200">
-                    تاریخچه کامل قراردادهای کاری ({toPersianDigits(liveEditingEmployee.contractHistory.length)} سابقه)
-                  </h4>
-                  <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
-                    <table className="w-full text-xs border-collapse">
-                      <thead>
-                        <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
-                          <th className="py-2.5 px-3 text-right">عنوان و شناسه قرارداد</th>
-                          <th className="py-2.5 px-3 text-center">تاریخ شروع</th>
-                          <th className="py-2.5 px-3 text-center">تاریخ پایان</th>
-                          <th className="py-2.5 px-3 text-center">نوع و روش قرارداد</th>
-                          <th className="py-2.5 px-3 text-center">وضعیت قرارداد</th>
-                          <th className="py-2.5 px-3 text-right">سایر اطلاعات مهم قرارداد</th>
-                          <th className="py-2.5 px-3 text-center">عملیات</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                        {liveEditingEmployee.contractHistory.map((his) => {
-                          const cntTemplate = contracts.find((c) => c.id === his.contractId);
-                          const methodVal = his.methodSnapshot || cntTemplate?.method || 'labor_law';
-                          const typeVal = his.contractTypeSnapshot || cntTemplate?.contractType || 'full_time';
-                          const typeLabel =
-                            typeVal === 'hourly' || his.payBasisSnapshot === 'hourly'
-                              ? 'ساعتی'
-                              : typeVal === 'part_time'
-                              ? 'پاره‌وقت'
-                              : typeVal === 'daily'
-                              ? 'روزمزد'
-                              : 'تمام‌وقت';
-                          const methodLabel = methodVal === 'labor_law' ? 'قانون کار' : 'سفارشی';
-                          return (
-                            <tr key={his.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                              <td className="py-2.5 px-3">
-                                <div className="font-bold text-slate-900 dark:text-white">
-                                  {his.contractTitle}
-                                </div>
-                                <div className="text-[11px] text-slate-500 font-mono">
-                                  {his.contractCode}
-                                </div>
-                              </td>
-                              <td className="py-2.5 px-3 text-center tabular-nums font-bold">
-                                {toPersianDigits(his.startDate)}
-                              </td>
-                              <td className="py-2.5 px-3 text-center tabular-nums font-bold">
-                                {toPersianDigits(his.endDate || '—')}
-                              </td>
-                              <td className="py-2.5 px-3 text-center">
-                                <div className="font-bold text-[#163B6D] dark:text-sky-300">
-                                  {typeLabel} ({methodLabel})
-                                </div>
-                                <div className="text-[10px] text-slate-500 tabular-nums">
-                                  {toPersianDigits(his.weeklyWorkHoursSnapshot)} ساعت/هفته
-                                </div>
-                              </td>
-                              <td className="py-2.5 px-3 text-center">
-                                <span
-                                  className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
-                                    his.status === 'active'
-                                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                      : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                                  }`}
-                                >
-                                  {his.status === 'active'
-                                    ? 'فعال'
-                                    : his.status === 'replaced'
-                                    ? 'جایگزین‌شده (محفوظ)'
-                                    : his.status === 'expired'
-                                    ? 'منقضی'
-                                    : 'خاتمه‌یافته'}
-                                </span>
-                              </td>
-                              <td className="py-2.5 px-3 text-[11px] text-slate-600 dark:text-slate-300">
-                                <div>
-                                  <strong>کارگاه:</strong> {his.workshopName}
-                                </div>
-                                <div>
-                                  <strong>نوبت‌کاری:</strong>{' '}
-                                  {getShiftRotationLabel(his.shiftRotationSnapshot)}
-                                  {his.baseMonthlySnapshot
-                                    ? ` · حق مبنا: ${formatToman(his.baseMonthlySnapshot)} تومان`
-                                    : ''}
-                                </div>
-                                {his.note && <div className="text-slate-400">{his.note}</div>}
-                              </td>
-                              <td className="py-2.5 px-3 text-center">
-                                <div className="flex items-center justify-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setPrintingHistoryItem({
-                                        assignment: his,
-                                        employee: liveEditingEmployee,
-                                      })
-                                    }
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#163B6D] hover:bg-[#102C54] text-white text-[11px] font-bold cursor-pointer shadow-xs"
-                                    title="پیش‌نمایش و چاپ متن کامل این قرارداد با اطلاعات زمان عقد قرارداد"
-                                  >
-                                    <Printer className="w-3.5 h-3.5" />
-                                    <span>چاپ قرارداد</span>
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                {/* فرم تغییر / تمدید قرارداد بدون حذف قرارداد قبلی */}
-                <form
-                  onSubmit={handleRenewContractSubmit}
-                  className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3"
-                >
-                  <h4 className="text-xs font-extrabold text-[#163B6D] dark:text-sky-300 flex items-center gap-1.5">
-                    <RefreshCw className="w-4 h-4" />
-                    <span>تغییر یا تمدید قرارداد کارمند (قراردادهای قبلی در تاریخچه محفوظ می‌مانند)</span>
-                  </h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                    <div className="sm:col-span-2">
-                      <label className="block text-[11px] font-bold mb-1">قرارداد جدید</label>
-                      <select
-                        value={renewContractId}
-                        onChange={(e) => {
-                          const id = e.target.value;
-                          setRenewContractId(id);
-                          const found = contracts.find((c) => c.id === id);
-                          if (found) {
-                            setRenewStartDate(found.validFrom);
-                            setRenewEndDate(found.validTo);
-                          }
-                        }}
-                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
-                        required
-                      >
-                        {activeContracts.map((cnt) => (
-                          <option key={cnt.id} value={cnt.id}>
-                            {cnt.title} ({cnt.code}) — {toPersianDigits(cnt.weeklyWorkHours)} ساعت
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold mb-1">تاریخ شروع جدید</label>
-                      <PersianDatePicker
-                        value={renewStartDate}
-                        onChange={setRenewStartDate}
-                        ariaLabel="تاریخ شروع قرارداد جدید"
-                        inputClassName="py-2"
-                        required
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-bold mb-1">تاریخ پایان جدید</label>
-                      <PersianDatePicker
-                        value={renewEndDate}
-                        onChange={setRenewEndDate}
-                        ariaLabel="تاریخ پایان قرارداد جدید"
-                        inputClassName="py-2"
-                      />
-                    </div>
-                    <div className="sm:col-span-3">
-                      <label className="block text-[11px] font-bold mb-1">علت تغییر / توضیح ثبت در تاریخچه</label>
-                      <input
-                        type="text"
-                        value={renewNote}
-                        onChange={(e) => setRenewNote(e.target.value)}
-                        className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                      />
-                    </div>
-                    <div className="flex items-end">
-                      <button
-                        type="submit"
-                        className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
-                      >
-                        ثبت قرارداد جدید
-                      </button>
-                    </div>
-                  </div>
-                </form>
-
-                <div className="flex items-center justify-end pt-2 border-t border-slate-200 dark:border-slate-800">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddModal(false)}
-                    className="px-4 h-9 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold cursor-pointer"
-                  >
-                    بستن
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* مودال جزئیات کارمند و «تاریخچه قراردادها» با امکان تمدید / تغییر قرارداد بدون حذف سوابق */}
-      {detailEmployee && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
-          onClick={() => setDetailEmployeeId(null)}
-        >
-          <div
-            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-4xl w-full p-4 sm:p-5 space-y-4 max-h-[92vh] overflow-y-auto shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800 gap-2">
-              <div className="min-w-0">
-                <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                  <History className="w-5 h-5 text-blue-600 shrink-0" />
-                  <span className="truncate">جزئیات پرونده و تاریخچه قراردادهای «{detailEmployee.fullName}»</span>
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  کد پرسنلی: {toPersianDigits(detailEmployee.personnelCode)} · سمت:{' '}
-                  {detailEmployee.jobTitle} · کارگاه فعلی:{' '}
-                  {workshops.find((w) => w.id === detailEmployee.workshopId)?.name || '—'}
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="بستن"
-                onClick={() => setDetailEmployeeId(null)}
-                className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* جدول تاریخچه قراردادها با ستون عملیات و دکمه مستقل «چاپ قرارداد» */}
-            <div className="space-y-2.5">
-              <h4 className="text-xs font-extrabold text-slate-800 dark:text-slate-200">
-                تاریخچه کامل قراردادهای کاری ({toPersianDigits(detailEmployee.contractHistory.length)} سابقه)
-              </h4>
-              <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
-                <table className="w-full text-xs border-collapse">
-                  <thead>
-                    <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
-                      <th className="py-2.5 px-3 text-right">عنوان و شناسه قرارداد</th>
-                      <th className="py-2.5 px-3 text-center">تاریخ شروع</th>
-                      <th className="py-2.5 px-3 text-center">تاریخ پایان</th>
-                      <th className="py-2.5 px-3 text-center">نوع و روش قرارداد</th>
-                      <th className="py-2.5 px-3 text-center">وضعیت قرارداد</th>
-                      <th className="py-2.5 px-3 text-right">سایر اطلاعات مهم قرارداد</th>
-                      <th className="py-2.5 px-3 text-center">عملیات</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                    {detailEmployee.contractHistory.map((his) => {
-                      const cntTemplate = contracts.find((c) => c.id === his.contractId);
-                      const methodVal = his.methodSnapshot || cntTemplate?.method || 'labor_law';
-                      const typeVal = his.contractTypeSnapshot || cntTemplate?.contractType || 'full_time';
-                      const typeLabel =
-                        typeVal === 'hourly' || his.payBasisSnapshot === 'hourly'
-                          ? 'ساعتی'
-                          : typeVal === 'part_time'
-                          ? 'پاره‌وقت'
-                          : typeVal === 'daily'
-                          ? 'روزمزد'
-                          : 'تمام‌وقت';
-                      const methodLabel = methodVal === 'labor_law' ? 'قانون کار' : 'سفارشی';
-                      return (
-                        <tr key={his.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                          <td className="py-2.5 px-3">
-                            <div className="font-bold text-slate-900 dark:text-white">
-                              {his.contractTitle}
-                            </div>
-                            <div className="text-[11px] text-slate-500 font-mono">
-                              {his.contractCode}
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-3 text-center tabular-nums font-bold">
-                            {toPersianDigits(his.startDate)}
-                          </td>
-                          <td className="py-2.5 px-3 text-center tabular-nums font-bold">
-                            {toPersianDigits(his.endDate || '—')}
-                          </td>
-                          <td className="py-2.5 px-3 text-center">
-                            <div className="font-bold text-[#163B6D] dark:text-sky-300">
-                              {typeLabel} ({methodLabel})
-                            </div>
-                            <div className="text-[10px] text-slate-500 tabular-nums">
-                              {toPersianDigits(his.weeklyWorkHoursSnapshot)} ساعت/هفته
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-3 text-center">
-                            <span
-                              className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
-                                his.status === 'active'
-                                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                  : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                              }`}
-                            >
-                              {his.status === 'active'
-                                ? 'فعال'
-                                : his.status === 'replaced'
-                                ? 'جایگزین‌شده (محفوظ)'
-                                : his.status === 'expired'
-                                ? 'منقضی'
-                                : 'خاتمه‌یافته'}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-3 text-[11px] text-slate-600 dark:text-slate-300">
-                            <div>
-                              <strong>کارگاه:</strong> {his.workshopName}
-                            </div>
-                            <div>
-                              <strong>نوبت‌کاری:</strong>{' '}
-                              {getShiftRotationLabel(his.shiftRotationSnapshot)}
-                              {his.baseMonthlySnapshot
-                                ? ` · حق مبنا: ${formatToman(his.baseMonthlySnapshot)} تومان`
-                                : ''}
-                            </div>
-                            {his.note && <div className="text-slate-400">{his.note}</div>}
-                          </td>
-                          <td className="py-2.5 px-3 text-center">
-                            <div className="flex items-center justify-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setPrintingHistoryItem({
-                                    assignment: his,
-                                    employee: detailEmployee,
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#163B6D] hover:bg-[#102C54] text-white text-[11px] font-bold cursor-pointer shadow-xs"
-                                title="پیش‌نمایش و چاپ متن کامل این قرارداد با اطلاعات زمان عقد قرارداد"
-                              >
-                                <Printer className="w-3.5 h-3.5" />
-                                <span>چاپ قرارداد</span>
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {/* فرم تغییر / تمدید قرارداد بدون حذف قرارداد قبلی */}
-            <form
-              onSubmit={handleRenewContractSubmit}
-              className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3"
-            >
-              <h4 className="text-xs font-extrabold text-[#163B6D] dark:text-sky-300 flex items-center gap-1.5">
-                <RefreshCw className="w-4 h-4" />
-                <span>تغییر یا تمدید قرارداد کارمند (قراردادهای قبلی در تاریخچه محفوظ می‌مانند)</span>
-              </h4>
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                <div className="sm:col-span-2">
-                  <label className="block text-[11px] font-bold mb-1">قرارداد جدید</label>
-                  <select
-                    value={renewContractId}
-                    onChange={(e) => {
-                      const id = e.target.value;
-                      setRenewContractId(id);
-                      const found = contracts.find((c) => c.id === id);
-                      if (found) {
-                        setRenewStartDate(found.validFrom);
-                        setRenewEndDate(found.validTo);
-                      }
-                    }}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
-                    required
-                  >
-                    {activeContracts.map((cnt) => (
-                      <option key={cnt.id} value={cnt.id}>
-                        {cnt.title} ({cnt.code}) — {toPersianDigits(cnt.weeklyWorkHours)} ساعت
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold mb-1">تاریخ شروع جدید</label>
-                  <PersianDatePicker
-                    value={renewStartDate}
-                    onChange={setRenewStartDate}
-                    ariaLabel="تاریخ شروع قرارداد جدید"
-                    inputClassName="py-2"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold mb-1">تاریخ پایان جدید</label>
-                  <PersianDatePicker
-                    value={renewEndDate}
-                    onChange={setRenewEndDate}
-                    ariaLabel="تاریخ پایان قرارداد جدید"
-                    inputClassName="py-2"
-                  />
-                </div>
-                <div className="sm:col-span-3">
-                  <label className="block text-[11px] font-bold mb-1">علت تغییر / توضیح ثبت در تاریخچه</label>
-                  <input
-                    type="text"
-                    value={renewNote}
-                    onChange={(e) => setRenewNote(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                  />
-                </div>
-                <div className="flex items-end">
-                  <button
-                    type="submit"
-                    className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
-                  >
-                    ثبت قرارداد جدید
-                  </button>
-                </div>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* مودال پیش‌نمایش و چاپ قرارداد تاریخی از تاریخچه قراردادهای کارمند */}
-      {printingHistoryItem && (
-        <div
-          className="fixed inset-0 z-[60] bg-slate-950/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
-          onClick={() => setPrintingHistoryItem(null)}
-        >
-          <div
-            className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-3xl w-full p-4 sm:p-5 space-y-4 max-h-[92vh] overflow-y-auto shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
-              <div className="min-w-0">
-                <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                  <FileSignature className="w-4 h-4 text-[#163B6D] dark:text-sky-400 shrink-0" />
-                  <span className="truncate">
-                    نسخه قابل چاپ قرارداد: {printingHistoryItem.assignment.contractTitle} (
-                    {printingHistoryItem.assignment.contractCode})
-                  </span>
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  کارمند:{' '}
-                  {printingHistoryItem.assignment.employeeFullNameSnapshot ||
-                    printingHistoryItem.employee.fullName}{' '}
-                  · بازه قرارداد: {toPersianDigits(printingHistoryItem.assignment.startDate)} تا{' '}
-                  {toPersianDigits(printingHistoryItem.assignment.endDate || '—')}
-                </p>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() =>
-                    handlePrintHistoricalContract(
-                      printingHistoryItem.assignment,
-                      printingHistoryItem.employee
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 sm:px-4 h-9 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold cursor-pointer whitespace-nowrap"
-                >
-                  <Printer className="w-4 h-4" />
-                  <span>چاپ مستقیم (A4)</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label="بستن"
-                  onClick={() => setPrintingHistoryItem(null)}
-                  className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="p-4 sm:p-5 rounded-xl bg-slate-50 dark:bg-slate-950 border-2 border-[#163B6D]/30 text-xs leading-7 text-slate-800 dark:text-slate-200 whitespace-pre-wrap font-medium">
-              {
-                generatePopulatedHistoricalContractDocument({
-                  historyEntry: printingHistoryItem.assignment,
-                  employee: printingHistoryItem.employee,
-                  contractTemplate: contracts.find(
-                    (c) => c.id === printingHistoryItem.assignment.contractId
-                  ),
-                  workshop: workshops.find(
-                    (w) => w.id === printingHistoryItem.assignment.workshopId
-                  ),
-                  law: currentLaw,
-                }).bodyText
-              }
-            </div>
-          </div>
         </div>
       )}
 

@@ -892,14 +892,14 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
               <table className="w-full text-right border-collapse min-w-[940px]">
                 <thead>
                   <tr className="bg-slate-100/90 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 text-xs font-black border-b border-slate-200 dark:border-slate-700">
-                    <th className="py-3 px-4">۱. عنوان و دسته‌بندی آیتم</th>
-                    <th className="py-3 px-3">۲. مبلغ ثابت ماهانه / مبلغ مبنا</th>
-                    <th className="py-3 px-2.5 text-center">۳. ضریب پاره‌وقت</th>
-                    <th className="py-3 px-2.5 text-center">۴. ضریب کارکرد ماهانه</th>
-                    <th className="py-3 px-2.5 text-center">۵. مشمول بیمه</th>
-                    <th className="py-3 px-2.5 text-center">۶. مشمول مالیات</th>
-                    <th className="py-3 px-2.5 text-center">۷. نمایش در فیش حقوقی</th>
-                    <th className="py-3 px-3 text-center">۸. عملیات</th>
+                    <th className="py-3 px-4">عنوان و دسته‌بندی آیتم</th>
+                    <th className="py-3 px-3">مبلغ ثابت ماهانه / مبلغ مبنا</th>
+                    <th className="py-3 px-2.5 text-center">ضریب پاره‌وقت</th>
+                    <th className="py-3 px-2.5 text-center">ضریب کارکرد ماهانه</th>
+                    <th className="py-3 px-2.5 text-center">مشمول بیمه</th>
+                    <th className="py-3 px-2.5 text-center">مشمول مالیات</th>
+                    <th className="py-3 px-2.5 text-center">نمایش در فیش حقوقی</th>
+                    <th className="py-3 px-3 text-center">عملیات</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
@@ -1198,16 +1198,16 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
               <table className="w-full text-right border-collapse min-w-[1120px]">
                 <thead>
                   <tr className="bg-slate-100/90 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 text-xs font-black border-b border-slate-200 dark:border-slate-700">
-                    <th className="py-3 px-3">۱. کد پرسنلی</th>
-                    <th className="py-3 px-3">۲. نام و نام خانوادگی</th>
-                    <th className="py-3 px-3">۳. کارگاه</th>
-                    <th className="py-3 px-3">۴. نرخ یک ساعت کار عادی</th>
-                    <th className="py-3 px-3">۵. نرخ یک ساعت اضافه‌کاری</th>
-                    <th className="py-3 px-3">۶. نرخ یک ساعت کسر کار</th>
-                    <th className="py-3 px-3">۷. نرخ مأموریت</th>
-                    <th className="py-3 px-3">۸. نرخ کار در روز تعطیل</th>
-                    <th className="py-3 px-3">۹. مرخصی استحقاقی سالانه</th>
-                    <th className="py-3 px-3 text-center">۱۰. عملیات</th>
+                    <th className="py-3 px-3">کد پرسنلی</th>
+                    <th className="py-3 px-3">نام و نام خانوادگی</th>
+                    <th className="py-3 px-3">کارگاه</th>
+                    <th className="py-3 px-3">ساعت کار عادی</th>
+                    <th className="py-3 px-3">نرخ یک ساعت اضافه‌کاری</th>
+                    <th className="py-3 px-3">نرخ یک ساعت کسر کار</th>
+                    <th className="py-3 px-3">نرخ مأموریت</th>
+                    <th className="py-3 px-3">نرخ کار در روز تعطیل</th>
+                    <th className="py-3 px-3">مرخصی استحقاقی سالانه</th>
+                    <th className="py-3 px-3 text-center">عملیات</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
@@ -1630,14 +1630,14 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                 <table className="w-full text-right border-collapse min-w-[960px]">
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 text-xs font-black border-b border-slate-200 dark:border-slate-700">
-                      <th className="py-3 px-4">۱. عنوان و دسته‌بندی آیتم</th>
-                      <th className="py-3 px-3">۲. مبلغ ثابت ماهانه / مبلغ مبنا</th>
-                      <th className="py-3 px-2.5 text-center">۳. ضریب پاره‌وقت</th>
-                      <th className="py-3 px-2.5 text-center">۴. ضریب کارکرد ماهانه</th>
-                      <th className="py-3 px-2.5 text-center">۵. مشمول بیمه</th>
-                      <th className="py-3 px-2.5 text-center">۶. مشمول مالیات</th>
-                      <th className="py-3 px-2.5 text-center">۷. نمایش در فیش حقوقی</th>
-                      <th className="py-3 px-3 text-center">۸. عملیات و ویرایش</th>
+                      <th className="py-3 px-4">عنوان و دسته‌بندی آیتم</th>
+                      <th className="py-3 px-3">مبلغ ثابت ماهانه / مبلغ مبنا</th>
+                      <th className="py-3 px-2.5 text-center">ضریب پاره‌وقت</th>
+                      <th className="py-3 px-2.5 text-center">ضریب کارکرد ماهانه</th>
+                      <th className="py-3 px-2.5 text-center">مشمول بیمه</th>
+                      <th className="py-3 px-2.5 text-center">مشمول مالیات</th>
+                      <th className="py-3 px-2.5 text-center">نمایش در فیش حقوقی</th>
+                      <th className="py-3 px-3 text-center">عملیات و ویرایش</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70 text-xs">
