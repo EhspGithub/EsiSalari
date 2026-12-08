@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Home,
   Users,
@@ -152,7 +152,21 @@ export default function App() {
   const [autoBackupSettings, setAutoBackupSettings] = useState<AutoBackupSettings>(() =>
     loadAutoBackupSettings()
   );
+  const [popupIntervalInput, setPopupIntervalInput] = useState<string>(() =>
+    String(loadAutoBackupSettings().intervalMinutes)
+  );
   const [showStartupBackupToast, setShowStartupBackupToast] = useState<boolean>(true);
+
+  const dbRef = useRef<PayrollDatabaseSnapshot>(db);
+  useEffect(() => {
+    dbRef.current = db;
+  }, [db]);
+
+  const autoBackupSettingsRef = useRef<AutoBackupSettings>(autoBackupSettings);
+  useEffect(() => {
+    autoBackupSettingsRef.current = autoBackupSettings;
+    setPopupIntervalInput(String(autoBackupSettings.intervalMinutes));
+  }, [autoBackupSettings]);
 
   // استعلام نسخه واقعی نصب‌شده از پل بومی (PackageManager اندروید / Tauri 2 / Electron) و بارگذاری دیتابیس
   useEffect(() => {
@@ -164,7 +178,13 @@ export default function App() {
     ]).then(([loaded, runtimeInfo, resolvedBackupCfg]) => {
       if (!active) return;
       setAppVersionInfo(runtimeInfo);
-      setAutoBackupSettings(resolvedBackupCfg);
+      setAutoBackupSettings((prev) =>
+        saveAutoBackupSettings({
+          ...prev,
+          storagePath: resolvedBackupCfg.storagePath,
+          storageMode: resolvedBackupCfg.storageMode,
+        })
+      );
       const { history } = recordAndVerifyAppUpgrade({
         currentVersion: runtimeInfo.versionName,
         currentVersionCode: runtimeInfo.versionCode,
@@ -198,17 +218,20 @@ export default function App() {
     };
   }, []);
 
-  // زمان‌بندی اجرای پشتیبان‌گیری خودکار در پس‌زمینه هنگام باز بودن برنامه
+  // زمان‌بندی اجرای پشتیبان‌گیری خودکار در پس‌زمینه هنگام باز بودن برنامه (واکنش فوری به سوییچ و عدد دقیقه)
   useEffect(() => {
     if (!isLoaded || !autoBackupSettings.enabled) return;
-    const intervalMs = Math.max(1, autoBackupSettings.intervalMinutes) * 60 * 1000;
+    const validMinutes = Math.max(1, Math.min(1440, Number(autoBackupSettings.intervalMinutes) || 15));
+    const intervalMs = validMinutes * 60 * 1000;
     const timer = window.setInterval(() => {
-      void runAutoBackupCycle(db, autoBackupSettings).then((res) => {
+      const currentCfg = autoBackupSettingsRef.current;
+      if (!currentCfg.enabled) return;
+      void runAutoBackupCycle(dbRef.current, currentCfg).then((res) => {
         setAutoBackupSettings(res.updatedSettings);
       });
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [isLoaded, autoBackupSettings, db]);
+  }, [isLoaded, autoBackupSettings.enabled, autoBackupSettings.intervalMinutes]);
 
   const handleUpdateAutoBackupSettings = (next: AutoBackupSettings) => {
     const saved = saveAutoBackupSettings(next);
@@ -216,12 +239,12 @@ export default function App() {
   };
 
   const handleSelectAutoBackupFolder = async () => {
-    const res = await selectAutoBackupFolder(autoBackupSettings);
+    const res = await selectAutoBackupFolder(autoBackupSettingsRef.current);
     setAutoBackupSettings(res.updatedSettings);
   };
 
   const handleRunAutoBackupNow = async () => {
-    const res = await runAutoBackupCycle(db, autoBackupSettings);
+    const res = await runAutoBackupCycle(dbRef.current, autoBackupSettingsRef.current);
     setAutoBackupSettings(res.updatedSettings);
   };
 
@@ -1344,10 +1367,11 @@ export default function App() {
               </span>
             </button>
             <div
-              className="text-[9.5px] font-bold text-slate-300/95 pt-0.5 text-center whitespace-nowrap overflow-hidden text-ellipsis"
-              title="طراحی و توسعه نرم‌افزار: دکتر حسن پور (پزشک و مهندس نرم‌افزار)"
+              className="text-[10px] font-bold text-slate-300/95 pt-1 text-center leading-relaxed space-y-0.5"
+              title="طراحی و توسعه نرم‌افزار: دکتر حسنپور (پزشک و مهندس نرم‌افزار)"
             >
-              طراحی و توسعه نرم‌افزار: دکتر حسن پور (پزشک و مهندس نرم‌افزار)
+              <div>طراحی و توسعه نرم‌افزار:</div>
+              <div>دکتر حسنپور (پزشک و مهندس نرم‌افزار)</div>
             </div>
           </div>
         )}
@@ -1731,49 +1755,123 @@ export default function App() {
           </div>
         </main>
 
-        {/* اعلان وضعیت پشتیبان‌گیری خودکار هنگام بازشدن برنامه در پایین سمت چپ (یک‌بار در هر شروع برنامه) */}
+        {/* پاپ‌آپ کنترلی پشتیبان‌گیری خودکار هنگام بازشدن برنامه در پایین سمت چپ */}
         {isLoaded && showStartupBackupToast && (
           <div
-            className="fixed bottom-16 md:bottom-4 left-4 z-40 max-w-xs sm:max-w-sm bg-[#0E233E] text-white rounded-2xl border border-sky-400/30 shadow-xl p-3.5 text-xs space-y-2 no-print"
+            className="fixed bottom-16 md:bottom-4 left-4 z-40 w-[310px] sm:w-[345px] bg-[#0E233E] text-white rounded-2xl border border-sky-400/30 shadow-xl p-3.5 text-xs space-y-3 no-print"
             dir="rtl"
           >
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-sky-500/20 border border-sky-400/30 flex items-center justify-center shrink-0">
-                  <Database className="w-3.5 h-3.5 text-sky-300" />
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-sky-500/20 border border-sky-400/30 flex items-center justify-center shrink-0">
+                  <Database className="w-4 h-4 text-sky-300" />
                 </div>
-                <div>
-                  <div className="font-extrabold text-white flex items-center gap-1.5">
-                    <span>پشتیبان‌گیری خودکار</span>
-                    <span
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                        autoBackupSettings.enabled
-                          ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/30'
-                          : 'bg-amber-500/25 text-amber-300 border border-amber-400/30'
-                      }`}
-                    >
-                      {autoBackupSettings.enabled ? 'فعال' : 'غیرفعال'}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-sky-100/90 mt-0.5">
-                    {autoBackupSettings.enabled
-                      ? `فاصله زمانی: هر ${toPersianDigits(autoBackupSettings.intervalMinutes)} دقیقه یک‌بار`
-                      : 'پشتیبان‌گیری خودکار در حال حاضر غیرفعال است'}
-                  </div>
+                <span className="font-extrabold text-white text-xs sm:text-[13px] truncate">
+                  پشتیبان‌گیری خودکار
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {/* سوییچ دوحالته (Toggle Switch) فعال و غیرفعال کردن پشتیبان‌گیری خودکار */}
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoBackupSettings.enabled}
+                  aria-label="سوییچ فعال‌سازی پشتیبان‌گیری خودکار"
+                  onClick={() =>
+                    handleUpdateAutoBackupSettings({
+                      ...autoBackupSettings,
+                      enabled: !autoBackupSettings.enabled,
+                    })
+                  }
+                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                    autoBackupSettings.enabled
+                      ? 'bg-emerald-500 border-emerald-400'
+                      : 'bg-slate-600 border-slate-500'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                      autoBackupSettings.enabled ? '-translate-x-5.5' : '-translate-x-0.5'
+                    }`}
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  aria-label="بستن اعلان پشتیبان‌گیری"
+                  onClick={() => setShowStartupBackupToast(false)}
+                  className="w-6 h-6 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* فیلد عددی فاصله زمانی پشتیبان‌گیری فقط در حالت فعال بودن سوییچ (با حفظ مقدار قبلی در حالت غیرفعال) */}
+            {autoBackupSettings.enabled ? (
+              <div className="bg-white/5 border border-white/10 rounded-xl p-2.5 flex items-center justify-between gap-2">
+                <label
+                  htmlFor="popup-auto-backup-interval"
+                  className="text-[11px] font-bold text-sky-100 cursor-pointer"
+                >
+                  فاصله زمانی پشتیبان‌گیری (دقیقه)
+                </label>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <input
+                    id="popup-auto-backup-interval"
+                    type="number"
+                    min={1}
+                    max={1440}
+                    value={popupIntervalInput}
+                    onChange={(e) => {
+                      const raw = e.target.value
+                        .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+                        .replace(/[^0-9]/g, '');
+                      setPopupIntervalInput(raw);
+                      if (raw !== '') {
+                        const parsed = Math.max(1, Math.min(1440, Number(raw) || 15));
+                        handleUpdateAutoBackupSettings({
+                          ...autoBackupSettings,
+                          intervalMinutes: parsed,
+                        });
+                      }
+                    }}
+                    onBlur={() => {
+                      const parsed = Math.max(
+                        1,
+                        Math.min(1440, Number(popupIntervalInput) || autoBackupSettings.intervalMinutes || 15)
+                      );
+                      setPopupIntervalInput(String(parsed));
+                      if (parsed !== autoBackupSettings.intervalMinutes) {
+                        handleUpdateAutoBackupSettings({
+                          ...autoBackupSettings,
+                          intervalMinutes: parsed,
+                        });
+                      }
+                    }}
+                    className="w-16 h-7 px-2 rounded-lg bg-[#09182C] border border-sky-400/40 text-white font-extrabold text-xs text-center tabular-nums focus:outline-none focus:ring-2 focus:ring-sky-400"
+                  />
+                  <span className="text-[10.5px] text-slate-300 font-bold">دقیقه</span>
                 </div>
               </div>
-              <button
-                type="button"
-                aria-label="بستن اعلان پشتیبان‌گیری"
-                onClick={() => setShowStartupBackupToast(false)}
-                className="w-6 h-6 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center shrink-0 cursor-pointer"
+            ) : (
+              <div className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 text-[11px] text-amber-200/90 font-semibold">
+                پشتیبان‌گیری خودکار غیرفعال است (مقدار ذخیره‌شده: {toPersianDigits(autoBackupSettings.intervalMinutes)} دقیقه)
+              </div>
+            )}
+
+            {/* مسیر ذخیره‌سازی پشتیبان به‌صورت خوانا */}
+            <div className="bg-white/5 border border-white/10 rounded-xl px-2.5 py-2 space-y-1">
+              <div className="text-[10px] font-bold text-sky-200">مسیر ذخیره‌سازی پشتیبان:</div>
+              <div
+                dir="ltr"
+                className="text-[10.5px] text-slate-200 font-mono break-all leading-snug"
               >
-                <X className="w-3.5 h-3.5" />
-              </button>
+                {autoBackupSettings.storagePath}
+              </div>
             </div>
-            <div className="text-[10.5px] text-slate-300 bg-white/5 rounded-lg px-2.5 py-1.5 truncate">
-              مسیر ذخیره: <span dir="ltr">{autoBackupSettings.storagePath}</span>
-            </div>
+
             <div className="flex items-center justify-end gap-2 pt-0.5">
               <button
                 type="button"
@@ -1782,7 +1880,7 @@ export default function App() {
                   setActiveTab('settings');
                   setShowStartupBackupToast(false);
                 }}
-                className="px-2.5 py-1 rounded-lg bg-sky-500 hover:bg-sky-600 text-white text-[11px] font-bold cursor-pointer"
+                className="px-3 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-[11px] font-bold cursor-pointer transition-colors"
               >
                 تنظیمات پشتیبان‌گیری
               </button>
@@ -1854,8 +1952,9 @@ export default function App() {
                   v{appVersionInfo.versionName}
                 </span>
               </button>
-              <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 text-center whitespace-nowrap overflow-hidden text-ellipsis pt-1">
-                طراحی و توسعه نرم‌افزار: دکتر حسن پور (پزشک و مهندس نرم‌افزار)
+              <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 text-center leading-relaxed pt-1 space-y-0.5">
+                <div>طراحی و توسعه نرم‌افزار:</div>
+                <div>دکتر حسنپور (پزشک و مهندس نرم‌افزار)</div>
               </div>
             </div>
           </div>

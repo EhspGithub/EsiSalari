@@ -2062,6 +2062,7 @@ export function printPayrollPeriodReport(params: {
 }
 
 export interface IndividualMonthlyRowData {
+  year: number;
   month: number;
   monthName: string;
   effectivePaidDays: number;
@@ -2132,7 +2133,8 @@ export function buildIndividualPersonnelReportHtml(
         : 'st-calc';
       return `
         <tr>
-          <td class="c-right c-bold">${escapeHtml(row.monthName)} (${escapeHtml(toPersianDigits(data.year))})</td>
+          <td class="c-center c-num c-bold">${escapeHtml(toPersianDigits(row.year || data.year))}</td>
+          <td class="c-center c-bold">${escapeHtml(row.monthName)}</td>
           <td class="c-center c-num">${escapeHtml(toPersianDigits(row.effectivePaidDays))} روز</td>
           <td class="c-center c-num">${escapeHtml(formatToman(row.basePay))}</td>
           <td class="c-center c-num">${escapeHtml(formatToman(row.allowances))}</td>
@@ -2338,8 +2340,9 @@ export function buildIndividualPersonnelReportHtml(
     <table class="report-table">
       <thead>
         <tr>
-          <th class="c-right">ماه</th>
-          <th>کارکرد مؤثر</th>
+          <th>سال</th>
+          <th>ماه</th>
+          <th>کارکرد ماه</th>
           <th>حقوق پایه</th>
           <th>مزایا</th>
           <th>اضافه‌کاری و سایر</th>
@@ -2352,7 +2355,7 @@ export function buildIndividualPersonnelReportHtml(
       <tbody>
         ${rowsHtml}
         <tr class="totals-row">
-          <td class="c-right">جمع کل بازه (${escapeHtml(data.periodLabel)})</td>
+          <td class="c-right" colspan="2">جمع کل در بازه انتخاب‌شده</td>
           <td class="c-center c-num">${escapeHtml(toPersianDigits(data.monthlyRows.length))} ماه</td>
           <td class="c-center c-num">${escapeHtml(formatToman(data.totals.basePay))}</td>
           <td class="c-center c-num">${escapeHtml(formatToman(data.totals.allowances))}</td>

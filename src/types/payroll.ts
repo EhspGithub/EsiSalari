@@ -476,6 +476,8 @@ export interface AttendanceRecord {
   manualAdjustmentReason?: string; // علت اصلاح دستی مقادیر
   /** وضعیت ثبت کارکرد: موقت (draft) یا نهایی (final) */
   status?: 'draft' | 'final';
+  /** وضعیت ثبت موقت یا نهایی فیش حقوقی مرتبط با این دوره کارکرد */
+  payslipDraftStatus?: 'draft' | 'final';
   isSubmitted?: boolean; // آیا به صورت قطعی ثبت شده است؟
   submittedAt?: string;
   /** تاریخ صدور سفارشی فیش حقوقی (پیش‌فرض: آخرین روز ماه مربوط به فیش) */
