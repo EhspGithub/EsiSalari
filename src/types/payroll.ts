@@ -98,11 +98,17 @@ export interface EmploymentContractTemplate {
   validFrom: string; // تاریخ شروع اعتبار (شمسی)
   validTo: string; // تاریخ پایان اعتبار (شمسی)
   isActive: boolean;
-  weeklyWorkHours: number; // مثلاً ۴۴ (تمام‌وقت) یا ۳۶ یا ۳۰ یا ۲۴ (پاره‌وقت)
-  /** ساعات کار روزانه قرارداد (مثلاً ۷.۳۳ یا ۶ یا ۵ یا ۴ ساعت) */
+  weeklyWorkHours: number; // مثلاً ۴۴ (تمام‌وقت) یا ۳۶ یا ۳۰ یا ۲۰ (پاره‌وقت)
+  /** ساعات کار روزانه قرارداد (مثلاً ۷.۳۳ یا ۸ یا ۷ یا ۵ یا ۴ ساعت) */
   dailyWorkHours?: number;
-  /** تعداد روزهای کاری در هفته (مثلاً ۶ یا ۵ روز) */
+  /** تعداد روزهای کاری در هفته (محاسبه‌شده از فهرست روزهای انتخابی، مثلاً ۵ یا ۶ روز) */
   workingDaysPerWeek?: number;
+  /** روزهای مشخص انتخاب‌شده کاری هفته (مثلاً ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه']) */
+  workingDaysList?: string[];
+  /** آیا ساعت کار هفتگی به‌صورت دستی توسط مدیر اصلاح شده است؟ */
+  isWeeklyWorkHoursManual?: boolean;
+  /** ضریب پاره‌وقت محاسبه‌شده و ذخیره‌شده (ساعت کار هفتگی ÷ ۴۴) */
+  partTimeCoefficient?: number;
   /** الگوی شیفت کاری (مجزا از عنوان نوبت‌کاری) */
   shiftPattern?: ShiftPatternType;
   /** نوع نوبت‌کاری قانونی طبق ماده ۵۶ قانون کار */
@@ -138,6 +144,9 @@ export interface EmployeeContractAssignment {
   baseMonthlySnapshot: number | null;
   weeklyWorkHoursSnapshot: number;
   dailyWorkHoursSnapshot?: number;
+  workingDaysPerWeekSnapshot?: number;
+  workingDaysListSnapshot?: string[];
+  partTimeCoefficientSnapshot?: number;
   payBasisSnapshot?: ContractPayBasis;
   shiftPatternSnapshot?: ShiftPatternType;
   shiftRotationSnapshot: ShiftRotationType;

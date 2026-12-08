@@ -1,5 +1,5 @@
 -- ============================================================================
--- اپلیکیشن حقوق و دستمزد نسیم (Nasim Payroll System v1.19.0)
+-- اپلیکیشن حقوق و دستمزد نسیم (Nasim Payroll System v1.20.0)
 -- ساختار استاندارد پایگاه داده رابطه‌ای SQLite ویژه نسخه‌های نصبی ویندوز و موبایل
 -- شامل ساختار ۱۲ منویی، فیش حقوقی استاندارد ۹بخشی، گزارش فردی پرسنل، پشتیبان‌گیری خودکار و ماژول مستقل مساعده‌ها و وام‌ها
 -- ============================================================================
@@ -54,6 +54,9 @@ CREATE TABLE IF NOT EXISTS contract_templates (
     weekly_work_hours REAL DEFAULT 44.0,
     daily_work_hours REAL DEFAULT 7.3333,
     working_days_per_week INTEGER DEFAULT 6,
+    working_days_list_json TEXT,
+    is_weekly_work_hours_manual INTEGER DEFAULT 0,
+    part_time_coefficient REAL DEFAULT 1.0,
     shift_pattern TEXT CHECK(shift_pattern IN ('fixed_morning', 'fixed_evening', 'fixed_night', 'rotating_morning_evening', 'rotating_morning_night', 'rotating_three_shifts')) DEFAULT 'fixed_morning',
     shift_rotation_type TEXT CHECK(shift_rotation_type IN ('fixed', 'morning_evening', 'three_shifts', 'night_combo')) DEFAULT 'fixed',
     requires_verified_shift_rotation INTEGER DEFAULT 1,

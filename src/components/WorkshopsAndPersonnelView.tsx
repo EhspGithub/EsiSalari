@@ -30,11 +30,13 @@ import {
   Workshop,
 } from '../types/payroll';
 import {
+  calculateContractPartTimeCoefficient,
+  formatPartTimeCoefficientPercent,
   getContractDailyWorkHours,
   getContractWorkingDaysPerWeek,
+  getDefaultWorkingDaysList,
   getShiftPatternLabel,
   getShiftRotationLabel,
-  LEGAL_WEEKLY_HOURS,
   splitPersianFullName,
 } from '../utils/payrollEngine';
 import { generatePopulatedHistoricalContractDocument } from '../utils/db';
@@ -65,6 +67,7 @@ interface WorkshopsAndPersonnelViewProps {
   onToggleEmployeeActive: (empId: string) => void;
   onDeleteEmployeeWithoutHistory: (empId: string) => void;
   onViewPayslipForEmployee?: (empId: string) => void;
+  onNavigateToContracts?: () => void;
   externalOpenEmployeeId?: { employeeId: string; signal: number } | null;
 }
 
@@ -85,6 +88,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   onChangeEmployeeContract,
   onToggleEmployeeActive,
   onDeleteEmployeeWithoutHistory,
+  onNavigateToContracts,
   externalOpenEmployeeId,
 }) => {
   const activeSubTab = mode;
@@ -115,10 +119,8 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // فرم تغییر / تمدید قرارداد در مودال جزئیات کارمند
+  // فرم تغییر / تمدید قرارداد در تب قراردادهای پرسنل
   const [renewContractId, setRenewContractId] = useState<string>('');
-  const [renewStartDate, setRenewStartDate] = useState<string>('1405/01/01');
-  const [renewEndDate, setRenewEndDate] = useState<string>('1405/12/29');
   const [renewNote, setRenewNote] = useState<string>('تمدید یا تغییر شرایط قرارداد کاری');
 
   // مودال‌های کارگاه
@@ -192,16 +194,12 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   };
 
   const buildEmptyEmployee = (): Employee => {
-    const defaultWsId = activeWorkshops[0]?.id || workshops[0]?.id || 'ws-parsian-1';
-    const defaultContract = activeContracts[0] || contracts[0];
     return {
       id: `emp-${Date.now()}`,
-      workshopId: selectedWorkshopId && workshops.some((w) => w.id === selectedWorkshopId && w.isActive)
-        ? selectedWorkshopId
-        : defaultWsId,
-      currentContractId: defaultContract?.id || '',
-      contractStartDate: defaultContract?.validFrom || `${currentLaw.year}/01/01`,
-      contractEndDate: defaultContract?.validTo || `${currentLaw.year}/12/29`,
+      workshopId: '',
+      currentContractId: '',
+      contractStartDate: '',
+      contractEndDate: '',
       contractHistory: [],
       personnelCode: nextPersonnelCode,
       firstName: '',
@@ -222,7 +220,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
       hireDate: `${currentLaw.year}/01/01`,
       startDate: `${currentLaw.year}/01/01`,
       employmentType: 'contractual',
-      contractType: defaultContract?.contractType || 'full_time',
+      contractType: 'full_time',
       insuranceNumber: '',
       bankCard: '',
       bankAccount: '',
@@ -253,9 +251,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
       activeContracts.find((c) => c.id !== emp.currentContractId) ||
       activeContracts[0] ||
       contracts[0];
-    setRenewContractId(defaultNextContract?.id || emp.currentContractId);
-    setRenewStartDate(defaultNextContract?.validFrom || `${currentLaw.year}/09/01`);
-    setRenewEndDate(defaultNextContract?.validTo || `${currentLaw.year}/12/29`);
+    setRenewContractId(defaultNextContract?.id || emp.currentContractId || '');
     setRenewNote('تغییر یا تمدید قرارداد کاری با حفظ سوابق قبلی');
   };
 
@@ -298,94 +294,110 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
       setFormError('لطفاً نام، نام خانوادگی، نام پدر و کد ملی را تکمیل نمایید.');
       return;
     }
-    if (!empForm.workshopId) {
-      setFormError('انتخاب کارگاه محل اشتغال الزامی است.');
-      return;
-    }
-    if (!empForm.currentContractId) {
-      setFormError('انتخاب قرارداد کاری فعال از بخش مدیریت قراردادها الزامی است.');
-      return;
-    }
-    if (!empForm.contractStartDate.trim()) {
-      setFormError('تاریخ شروع قرارداد کاری الزامی است.');
-      return;
-    }
 
-    const chosenWorkshop = workshops.find((w) => w.id === empForm.workshopId);
-    const chosenContract = contracts.find((c) => c.id === empForm.currentContractId);
+    const chosenWorkshop = empForm.workshopId
+      ? workshops.find((w) => w.id === empForm.workshopId)
+      : undefined;
+    const chosenContract = empForm.currentContractId
+      ? contracts.find((c) => c.id === empForm.currentContractId)
+      : undefined;
+
+    // تاریخ شروع و پایان قرارداد همیشه مستقیماً از قرارداد انتخاب‌شده خوانده می‌شود (مستقل از تاریخ استخدام)
+    const derivedContractStart = chosenContract ? chosenContract.validFrom : '';
+    const derivedContractEnd = chosenContract ? chosenContract.validTo : '';
 
     const buildHistoricalSnapshot = (
       cnt: EmploymentContractTemplate,
-      ws: Workshop,
+      ws: Workshop | undefined,
       noteText: string
-    ): EmployeeContractAssignment => ({
-      id: `his-${empForm.id}-${Date.now()}`,
-      contractId: cnt.id,
-      contractTitle: cnt.title,
-      contractCode: cnt.code,
-      workshopId: ws.id,
-      workshopName: ws.name,
-      startDate: empForm.contractStartDate,
-      endDate: empForm.contractEndDate || cnt.validTo,
-      status: 'active',
-      baseMonthlySnapshot: cnt.baseMonthlySalary,
-      weeklyWorkHoursSnapshot: cnt.weeklyWorkHours,
-      dailyWorkHoursSnapshot: getContractDailyWorkHours(cnt, currentLaw),
-      payBasisSnapshot: cnt.payBasis || (cnt.contractType === 'hourly' ? 'hourly' : 'monthly'),
-      shiftPatternSnapshot: cnt.shiftPattern || 'fixed_morning',
-      shiftRotationSnapshot: cnt.shiftRotationType,
-      methodSnapshot: cnt.method,
-      contractTypeSnapshot: cnt.contractType,
-      referenceYearSnapshot: cnt.referenceYear,
-      hourlyRateSnapshot: cnt.hourlyRate,
-      seniorityMonthlySnapshot: cnt.seniorityMonthlySalary,
-      housingSnapshot: cnt.housingOverride,
-      grocerySnapshot: cnt.groceryOverride,
-      marriageSnapshot: cnt.marriageOverride,
-      specialConditionsSnapshot: cnt.specialConditions,
-      contractBodyTextSnapshot: cnt.contractBodyText,
-      employeeFullNameSnapshot: combinedFullName,
-      fatherNameSnapshot: empForm.fatherName.trim(),
-      nationalCodeSnapshot: empForm.nationalCode.trim(),
-      idNumberSnapshot: empForm.idNumber.trim(),
-      birthDateSnapshot: empForm.birthDate.trim(),
-      personnelCodeSnapshot: empForm.personnelCode.trim(),
-      jobTitleSnapshot: empForm.jobTitle.trim(),
-      departmentSnapshot: empForm.department.trim(),
-      maritalStatusSnapshot: empForm.maritalStatus,
-      childrenCountSnapshot: empForm.childrenCount,
-      employerNameSnapshot: ws.employerName,
-      workshopSocialSecurityCodeSnapshot: ws.socialSecurityCode,
-      workshopNationalIdSnapshot: ws.nationalId,
-      workshopAddressSnapshot: ws.address,
-      workshopPhoneSnapshot: ws.phone,
-      note: noteText,
-      assignedAt: empForm.contractStartDate,
-    });
+    ): EmployeeContractAssignment => {
+      const daysList =
+        cnt.workingDaysList && cnt.workingDaysList.length > 0
+          ? [...cnt.workingDaysList]
+          : getDefaultWorkingDaysList(cnt.workingDaysPerWeek || 6);
+      return {
+        id: `his-${empForm.id}-${Date.now()}`,
+        contractId: cnt.id,
+        contractTitle: cnt.title,
+        contractCode: cnt.code,
+        workshopId: ws?.id || '',
+        workshopName: ws?.name || 'تعیین نشده',
+        startDate: cnt.validFrom,
+        endDate: cnt.validTo,
+        status: 'active',
+        baseMonthlySnapshot: cnt.baseMonthlySalary,
+        weeklyWorkHoursSnapshot: cnt.weeklyWorkHours,
+        dailyWorkHoursSnapshot: getContractDailyWorkHours(cnt, currentLaw),
+        workingDaysPerWeekSnapshot: daysList.length,
+        workingDaysListSnapshot: daysList,
+        partTimeCoefficientSnapshot: Number(
+          calculateContractPartTimeCoefficient(cnt.weeklyWorkHours).toFixed(4)
+        ),
+        payBasisSnapshot: cnt.payBasis || (cnt.contractType === 'hourly' ? 'hourly' : 'monthly'),
+        shiftPatternSnapshot: cnt.shiftPattern || 'fixed_morning',
+        shiftRotationSnapshot: cnt.shiftRotationType,
+        methodSnapshot: cnt.method,
+        contractTypeSnapshot: cnt.contractType,
+        referenceYearSnapshot: cnt.referenceYear,
+        hourlyRateSnapshot: cnt.hourlyRate,
+        seniorityMonthlySnapshot: cnt.seniorityMonthlySalary,
+        housingSnapshot: cnt.housingOverride,
+        grocerySnapshot: cnt.groceryOverride,
+        marriageSnapshot: cnt.marriageOverride,
+        specialConditionsSnapshot: cnt.specialConditions,
+        contractBodyTextSnapshot: cnt.contractBodyText,
+        employeeFullNameSnapshot: combinedFullName,
+        fatherNameSnapshot: empForm.fatherName.trim(),
+        nationalCodeSnapshot: empForm.nationalCode.trim(),
+        idNumberSnapshot: empForm.idNumber.trim(),
+        birthDateSnapshot: empForm.birthDate.trim(),
+        personnelCodeSnapshot: empForm.personnelCode.trim(),
+        jobTitleSnapshot: empForm.jobTitle.trim(),
+        departmentSnapshot: empForm.department.trim(),
+        maritalStatusSnapshot: empForm.maritalStatus,
+        childrenCountSnapshot: empForm.childrenCount,
+        employerNameSnapshot: ws?.employerName || '',
+        workshopSocialSecurityCodeSnapshot: ws?.socialSecurityCode || '',
+        workshopNationalIdSnapshot: ws?.nationalId || '',
+        workshopAddressSnapshot: ws?.address || '',
+        workshopPhoneSnapshot: ws?.phone || '',
+        note: noteText,
+        assignedAt: cnt.validFrom,
+      };
+    };
 
     let nextHistory: EmployeeContractAssignment[] = [...(empForm.contractHistory || [])];
 
     if (!editingEmployee) {
-      if (chosenContract && chosenWorkshop) {
+      if (chosenContract) {
         nextHistory = [
-          buildHistoricalSnapshot(chosenContract, chosenWorkshop, 'قرارداد اولیه بدو استخدام'),
+          buildHistoricalSnapshot(chosenContract, chosenWorkshop, 'قرارداد اولیه بدو ثبت پرونده'),
         ];
       }
     } else {
-      const contractChanged = editingEmployee.currentContractId !== empForm.currentContractId;
-      const workshopChanged = editingEmployee.workshopId !== empForm.workshopId;
-      if ((contractChanged || workshopChanged) && chosenContract && chosenWorkshop) {
+      const contractChanged = (editingEmployee.currentContractId || '') !== (empForm.currentContractId || '');
+      const workshopChanged = (editingEmployee.workshopId || '') !== (empForm.workshopId || '');
+      const hasActiveEntry = nextHistory.some((h) => h.status === 'active');
+
+      if (chosenContract) {
+        if (contractChanged || workshopChanged || !hasActiveEntry) {
+          nextHistory = nextHistory.map((h) =>
+            h.status === 'active' ? { ...h, status: 'replaced' as const } : h
+          );
+          nextHistory.push(
+            buildHistoricalSnapshot(
+              chosenContract,
+              chosenWorkshop,
+              workshopChanged && !contractChanged && chosenWorkshop
+                ? `انتقال کارگاه به «${chosenWorkshop.name}» با حفظ سوابق قبلی`
+                : 'تغییر یا اتصال قرارداد کاری در پرونده پرسنلی'
+            )
+          );
+        }
+      } else if (contractChanged && hasActiveEntry) {
+        // در صورت قطع اتصال قرارداد فعال، سابقه قبلی بدون حذف حفظ می‌شود
         nextHistory = nextHistory.map((h) =>
-          h.status === 'active' ? { ...h, status: 'replaced' as const } : h
-        );
-        nextHistory.push(
-          buildHistoricalSnapshot(
-            chosenContract,
-            chosenWorkshop,
-            workshopChanged && !contractChanged
-              ? `انتقال کارگاه به «${chosenWorkshop.name}» با حفظ سوابق قبلی`
-              : 'تغییر قرارداد کاری در پرونده پرسنلی'
-          )
+          h.status === 'active' ? { ...h, status: 'terminated' as const } : h
         );
       }
     }
@@ -401,6 +413,10 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
       firstName: splitResolved.firstName,
       lastName: splitResolved.lastName,
       fullName: combinedFullName,
+      workshopId: chosenWorkshop?.id || '',
+      currentContractId: chosenContract?.id || '',
+      contractStartDate: derivedContractStart,
+      contractEndDate: derivedContractEnd,
       contractType: chosenContract?.contractType || empForm.contractType,
       contractHistory: nextHistory,
       agreedBaseMonthly: undefined,
@@ -413,33 +429,35 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     showNotice(
       'success',
       editingEmployee
-        ? `اطلاعات پرسنلی «${sanitizedEmployee.fullName}» (کارگاه: ${chosenWorkshop?.name || '—'} · قرارداد: ${chosenContract?.title || '—'}) با موفقیت به‌روزرسانی شد.`
-        : `کارمند جدید «${sanitizedEmployee.fullName}» با کد پرسنلی ${toPersianDigits(sanitizedEmployee.personnelCode)} ثبت و به قرارداد «${chosenContract?.title || '—'}» متصل شد.`
+        ? `اطلاعات پرسنلی «${sanitizedEmployee.fullName}» (کارگاه: ${chosenWorkshop?.name || 'تعیین نشده'} · قرارداد: ${chosenContract?.title || 'بدون قرارداد'}) با موفقیت به‌روزرسانی شد.`
+        : `کارمند جدید «${sanitizedEmployee.fullName}» با کد پرسنلی ${toPersianDigits(sanitizedEmployee.personnelCode)} ثبت شد${chosenContract ? ` و به قرارداد «${chosenContract.title}» متصل گردید` : ' (بدون قرارداد متصل؛ قابل اتصال در هر زمان)'}.`
     );
   };
 
   const handleRenewContractSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const targetEmpId = editingEmployee?.id || detailEmployeeId;
-    if (!targetEmpId || !renewContractId || !renewStartDate.trim()) return;
+    const chosenCnt = contracts.find((c) => c.id === renewContractId);
+    if (!targetEmpId || !chosenCnt) return;
+    const startFromContract = chosenCnt.validFrom;
+    const endFromContract = chosenCnt.validTo;
     onChangeEmployeeContract(
       targetEmpId,
-      renewContractId,
-      renewStartDate.trim(),
-      renewEndDate.trim(),
+      chosenCnt.id,
+      startFromContract,
+      endFromContract,
       renewNote.trim()
     );
-    const chosenCnt = contracts.find((c) => c.id === renewContractId);
     setEmpForm((prev) => ({
       ...prev,
-      currentContractId: renewContractId,
-      contractType: chosenCnt?.contractType || prev.contractType,
-      contractStartDate: renewStartDate.trim(),
-      contractEndDate: renewEndDate.trim(),
+      currentContractId: chosenCnt.id,
+      contractType: chosenCnt.contractType,
+      contractStartDate: startFromContract,
+      contractEndDate: endFromContract,
     }));
     showNotice(
       'success',
-      'قرارداد جدید با موفقیت به کارمند اختصاص یافت و قراردادهای قبلی بدون حذف در تاریخچه حفظ شدند.'
+      `قرارداد «${chosenCnt.title}» به‌عنوان قرارداد فعال متصل شد و تاریخ استخدام کارمند بدون تغییر محفوظ ماند.`
     );
   };
 
@@ -808,7 +826,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                 }`}
               >
                 <Edit3 className="w-3.5 h-3.5 shrink-0" />
-                <span>اطلاعات</span>
+                <span>اطلاعات پرسنل</span>
               </button>
               <button
                 type="button"
@@ -824,7 +842,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
               >
                 <History className="w-3.5 h-3.5 shrink-0" />
                 <span>
-                  قراردادها
+                  قراردادهای پرسنل
                   {liveEditingEmployee
                     ? ` (${toPersianDigits(liveEditingEmployee.contractHistory.length)})`
                     : ''}
@@ -840,22 +858,27 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
 
             {empModalTab === 'info' ? (
               <form onSubmit={handleEmployeeFormSubmit} className="space-y-4">
-                {/* بخش الزامی انتخاب کارگاه و قرارداد کاری */}
+                {/* بخش اختیاری اتصال کارمند به کارگاه و قرارداد کاری (تاریخ قرارداد از خود قرارداد خوانده می‌شود) */}
                 <div className="p-3.5 sm:p-4 rounded-xl bg-blue-50/60 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 space-y-3">
-                  <div className="text-xs font-extrabold text-[#163B6D] dark:text-sky-300 flex items-center gap-1.5">
-                    <FileSignature className="w-4 h-4 shrink-0" />
-                    <span>اتصال کارمند به کارگاه و قرارداد کاری</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-extrabold text-[#163B6D] dark:text-sky-300 flex items-center gap-1.5">
+                      <FileSignature className="w-4 h-4 shrink-0" />
+                      <span>اتصال کارمند به کارگاه و قرارداد کاری (اختیاری)</span>
+                    </div>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      تاریخ شروع و پایان قرارداد به‌طور خودکار از قرارداد انتخاب‌شده خوانده می‌شود
+                    </span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
                     <div>
-                      <label className="block text-xs font-bold mb-1">کارگاه محل اشتغال *</label>
+                      <label className="block text-xs font-bold mb-1">کارگاه محل اشتغال</label>
                       <select
                         value={empForm.workshopId}
                         onChange={(e) => setEmpForm({ ...empForm, workshopId: e.target.value })}
                         className="w-full px-3 py-2 rounded-lg border border-blue-300 dark:border-blue-800 bg-white dark:bg-slate-900 text-xs font-bold"
-                        required
                       >
+                        <option value="">— انتخاب کارگاه (اختیاری) —</option>
                         {workshops
                           .filter((w) => w.isActive || w.id === empForm.workshopId)
                           .map((ws) => (
@@ -867,7 +890,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                     </div>
 
                     <div>
-                      <label className="block text-xs font-bold mb-1">قرارداد کاری *</label>
+                      <label className="block text-xs font-bold mb-1">قرارداد کاری</label>
                       <select
                         value={empForm.currentContractId}
                         onChange={(e) => {
@@ -877,14 +900,13 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                             ...empForm,
                             currentContractId: nextCntId,
                             contractType: cnt?.contractType || empForm.contractType,
-                            contractStartDate: cnt?.validFrom || empForm.contractStartDate,
-                            contractEndDate: cnt?.validTo || empForm.contractEndDate,
+                            contractStartDate: cnt ? cnt.validFrom : '',
+                            contractEndDate: cnt ? cnt.validTo : '',
                           });
                         }}
                         className="w-full px-3 py-2 rounded-lg border border-blue-300 dark:border-blue-800 bg-white dark:bg-slate-900 text-xs font-bold"
-                        required
                       >
-                        <option value="">— انتخاب قرارداد —</option>
+                        <option value="">انتخاب قرارداد</option>
                         {contracts
                           .filter((c) => c.isActive || c.id === empForm.currentContractId)
                           .map((cnt) => (
@@ -896,29 +918,29 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                     </div>
 
                     <div>
-                      <label className="block text-xs font-bold mb-1">شروع قرارداد *</label>
-                      <PersianDatePicker
-                        value={empForm.contractStartDate}
-                        onChange={(val) => setEmpForm({ ...empForm, contractStartDate: val })}
-                        placeholder="1405/01/01"
-                        ariaLabel="تاریخ شروع قرارداد"
-                        inputClassName="py-2"
-                        required
-                      />
+                      <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-300">
+                        تاریخ شروع قرارداد
+                      </label>
+                      <div className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800/80 text-xs font-bold tabular-nums text-slate-700 dark:text-slate-200">
+                        {selectedFormContract
+                          ? toPersianDigits(selectedFormContract.validFrom)
+                          : '— (بدون قرارداد)'}
+                      </div>
                     </div>
+
                     <div>
-                      <label className="block text-xs font-bold mb-1">پایان قرارداد</label>
-                      <PersianDatePicker
-                        value={empForm.contractEndDate}
-                        onChange={(val) => setEmpForm({ ...empForm, contractEndDate: val })}
-                        placeholder="1405/12/29"
-                        ariaLabel="تاریخ پایان قرارداد"
-                        inputClassName="py-2"
-                      />
+                      <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-300">
+                        تاریخ پایان قرارداد
+                      </label>
+                      <div className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800/80 text-xs font-bold tabular-nums text-slate-700 dark:text-slate-200">
+                        {selectedFormContract
+                          ? toPersianDigits(selectedFormContract.validTo)
+                          : '— (بدون قرارداد)'}
+                      </div>
                     </div>
                   </div>
 
-                  {selectedFormContract && (
+                  {selectedFormContract ? (
                     <div className="p-3 rounded-lg bg-white/90 dark:bg-slate-900/90 border border-blue-200 dark:border-blue-800 text-xs text-slate-700 dark:text-slate-300">
                       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
                         <div>
@@ -932,14 +954,11 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                           </strong>
                         </div>
                         <div>
-                          <span className="text-slate-500 block text-[11px]">روزهای هفته و ضریب:</span>
+                          <span className="text-slate-500 block text-[11px]">روزهای هفته و ضریب پاره‌وقت:</span>
                           <strong className="tabular-nums">
                             {toPersianDigits(getContractWorkingDaysPerWeek(selectedFormContract))} روز |{' '}
                             {toPersianDigits(
-                              (
-                                Math.min(1, selectedFormContract.weeklyWorkHours / LEGAL_WEEKLY_HOURS) *
-                                100
-                              ).toFixed(2)
+                              formatPartTimeCoefficientPercent(selectedFormContract.weeklyWorkHours)
                             )}
                             ٪
                           </strong>
@@ -960,6 +979,10 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                           </strong>
                         </div>
                       </div>
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                      می‌توانید پرونده پرسنلی را بدون اتصال فوری به کارگاه یا قرارداد ذخیره کنید و بعداً در هر زمان قرارداد را به آن متصل نمایید.
                     </div>
                   )}
                 </div>
@@ -1198,7 +1221,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                 </div>
               </form>
             ) : liveEditingEmployee ? (
-              /* تب دوم در صفحه مستقل ویرایش کارمند: «قراردادها» */
+              /* تب دوم در صفحه مستقل ویرایش کارمند: «قراردادهای پرسنل» */
               printingHistoryItem ? (
                 /* نمای مستقل داخلی مشاهده و چاپ قرارداد انتخاب‌شده از تاریخچه */
                 <div className="space-y-4">
@@ -1260,13 +1283,56 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                     }
                   </div>
                 </div>
+              ) : liveEditingEmployee.contractHistory.length === 0 &&
+                !liveEditingEmployee.currentContractId ? (
+                <div className="p-6 sm:p-8 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-dashed border-slate-300 dark:border-slate-700 text-center space-y-4">
+                  <div className="w-11 h-11 rounded-2xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-[#163B6D] dark:text-sky-300 flex items-center justify-center mx-auto">
+                    <FileSignature className="w-5 h-5" />
+                  </div>
+                  <div className="space-y-1 max-w-md mx-auto">
+                    <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                      هنوز قراردادی برای «{liveEditingEmployee.fullName}» ثبت یا متصل نشده است
+                    </h4>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      می‌توانید در تب «اطلاعات پرسنل» یکی از قراردادهای موجود را به این کارمند متصل کنید یا ابتدا به منوی «تعریف قراردادها» بروید.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setEmpModalTab('info')}
+                      className="inline-flex items-center gap-1.5 px-4 h-9 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>رفتن به تب اطلاعات پرسنل</span>
+                    </button>
+                    {onNavigateToContracts && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowAddModal(false);
+                          onNavigateToContracts();
+                        }}
+                        className="inline-flex items-center gap-1.5 px-4 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>بریم برای تعریف قرارداد</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
               ) : (
                 <div className="space-y-5">
-                  {/* ۱. خلاصه جزئیات پرونده پرسنلی */}
+                  {/* ۱. خلاصه جزئیات پرونده پرسنلی و قرارداد فعال */}
                   <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2.5">
-                    <h4 className="text-xs font-extrabold text-[#163B6D] dark:text-sky-300">
-                      جزئیات پرونده پرسنلی «{liveEditingEmployee.fullName}»
-                    </h4>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-xs font-extrabold text-[#163B6D] dark:text-sky-300">
+                        جزئیات پرونده پرسنلی «{liveEditingEmployee.fullName}»
+                      </h4>
+                      <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">
+                        تاریخ استخدام: {toPersianDigits(liveEditingEmployee.hireDate || '—')}
+                      </span>
+                    </div>
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3 text-xs">
                       <div>
                         <span className="text-slate-500 block text-[11px]">کد پرسنلی:</span>
@@ -1283,7 +1349,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                       <div>
                         <span className="text-slate-500 block text-[11px]">کارگاه محل اشتغال:</span>
                         <strong>
-                          {workshops.find((w) => w.id === liveEditingEmployee.workshopId)?.name || '—'}
+                          {workshops.find((w) => w.id === liveEditingEmployee.workshopId)?.name || 'تعیین نشده'}
                         </strong>
                       </div>
                       <div>
@@ -1294,15 +1360,15 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                       </div>
                       <div>
                         <span className="text-slate-500 block text-[11px]">قرارداد فعال فعلی:</span>
-                        <strong className="text-[#163B6D] dark:text-sky-300">
+                        <strong className="text-emerald-700 dark:text-emerald-400">
                           {contracts.find((c) => c.id === liveEditingEmployee.currentContractId)
-                            ?.title || '—'}
+                            ?.title || 'بدون قرارداد فعال'}
                         </strong>
                       </div>
                     </div>
                   </div>
 
-                  {/* ۲. تاریخچه کامل قراردادهای کاری (جدول دسکتاپ + کارت موبایل) */}
+                  {/* ۲. تاریخچه کامل قراردادهای کاری (جدول دسکتاپ + کارت موبایل با تمایز واضح قرارداد فعال) */}
                   <div className="space-y-2.5">
                     <h4 className="text-xs font-extrabold text-slate-800 dark:text-slate-200">
                       تاریخچه کامل قراردادهای کاری ({toPersianDigits(liveEditingEmployee.contractHistory.length)} سابقه)
@@ -1337,11 +1403,24 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                 ? 'روزمزد'
                                 : 'تمام‌وقت';
                             const methodLabel = methodVal === 'labor_law' ? 'قانون کار' : 'سفارشی';
+                            const isActiveEntry = his.status === 'active';
                             return (
-                              <tr key={his.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                              <tr
+                                key={his.id}
+                                className={
+                                  isActiveEntry
+                                    ? 'bg-emerald-50/70 dark:bg-emerald-950/25 hover:bg-emerald-50 dark:hover:bg-emerald-950/35'
+                                    : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                                }
+                              >
                                 <td className="py-2.5 px-3">
-                                  <div className="font-bold text-slate-900 dark:text-white">
-                                    {his.contractTitle}
+                                  <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                                    <span>{his.contractTitle}</span>
+                                    {isActiveEntry && (
+                                      <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-extrabold">
+                                        قرارداد فعال
+                                      </span>
+                                    )}
                                   </div>
                                   <div className="text-[11px] text-slate-500 font-mono">
                                     {his.contractCode}
@@ -1358,18 +1437,22 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                     {typeLabel} ({methodLabel})
                                   </div>
                                   <div className="text-[10px] text-slate-500 tabular-nums">
-                                    {toPersianDigits(his.weeklyWorkHoursSnapshot)} ساعت/هفته
+                                    {toPersianDigits(his.weeklyWorkHoursSnapshot)} ساعت/هفته · ضریب{' '}
+                                    {toPersianDigits(
+                                      formatPartTimeCoefficientPercent(his.weeklyWorkHoursSnapshot)
+                                    )}
+                                    ٪
                                   </div>
                                 </td>
                                 <td className="py-2.5 px-3 text-center">
                                   <span
                                     className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
-                                      his.status === 'active'
+                                      isActiveEntry
                                         ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
                                         : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
                                     }`}
                                   >
-                                    {his.status === 'active'
+                                    {isActiveEntry
                                       ? 'فعال'
                                       : his.status === 'replaced'
                                       ? 'جایگزین‌شده (محفوظ)'
@@ -1380,7 +1463,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                 </td>
                                 <td className="py-2.5 px-3 text-[11px] text-slate-600 dark:text-slate-300">
                                   <div>
-                                    <strong>کارگاه:</strong> {his.workshopName}
+                                    <strong>کارگاه:</strong> {his.workshopName || 'تعیین نشده'}
                                   </div>
                                   <div>
                                     <strong>نوبت‌کاری:</strong>{' '}
@@ -1430,10 +1513,15 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                             ? 'روزمزد'
                             : 'تمام‌وقت';
                         const methodLabel = methodVal === 'labor_law' ? 'قانون کار' : 'سفارشی';
+                        const isActiveEntry = his.status === 'active';
                         return (
                           <div
                             key={his.id}
-                            className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-2 text-xs"
+                            className={`p-3.5 rounded-xl border space-y-2 text-xs ${
+                              isActiveEntry
+                                ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50/70 dark:bg-emerald-950/25'
+                                : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40'
+                            }`}
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div>
@@ -1446,13 +1534,13 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                               </div>
                               <span
                                 className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
-                                  his.status === 'active'
-                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  isActiveEntry
+                                    ? 'bg-emerald-600 text-white'
                                     : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
                                 }`}
                               >
-                                {his.status === 'active'
-                                  ? 'فعال'
+                                {isActiveEntry
+                                  ? 'قرارداد فعال'
                                   : his.status === 'replaced'
                                   ? 'جایگزین‌شده'
                                   : 'خاتمه‌یافته'}
@@ -1473,12 +1561,16 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                 <span className="text-slate-400">نوع:</span>{' '}
                                 <strong>
                                   {typeLabel} ({methodLabel}) ·{' '}
-                                  {toPersianDigits(his.weeklyWorkHoursSnapshot)} ساعت/هفته
+                                  {toPersianDigits(his.weeklyWorkHoursSnapshot)} ساعت/هفته (
+                                  {toPersianDigits(
+                                    formatPartTimeCoefficientPercent(his.weeklyWorkHoursSnapshot)
+                                  )}
+                                  ٪)
                                 </strong>
                               </div>
                               <div className="col-span-2">
                                 <span className="text-slate-400">کارگاه:</span>{' '}
-                                <strong>{his.workshopName}</strong>
+                                <strong>{his.workshopName || 'تعیین نشده'}</strong>
                               </div>
                               {his.note && (
                                 <div className="col-span-2 text-slate-500">
@@ -1507,96 +1599,135 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                     </div>
                   </div>
 
-                  {/* ۳. فرم ایجاد قرارداد جدید و تمدید قرارداد قبلی همراه با ثبت علت */}
+                  {/* ۳. فرم تغییر یا تمدید قرارداد همراه با خواندن خودکار تاریخ شروع و پایان از قرارداد */}
                   <form
                     onSubmit={handleRenewContractSubmit}
                     className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3"
                   >
-                    <h4 className="text-xs font-extrabold text-[#163B6D] dark:text-sky-300 flex items-center gap-1.5">
-                      <RefreshCw className="w-4 h-4 shrink-0" />
-                      <span>
-                        ایجاد قرارداد جدید یا تمدید قرارداد قبلی همراه با ثبت علت (قراردادهای قبلی در تاریخچه محفوظ می‌مانند)
-                      </span>
-                    </h4>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
-                      <div className="sm:col-span-2">
-                        <label className="block text-xs font-bold mb-1">قرارداد جدید</label>
-                        <select
-                          value={renewContractId}
-                          onChange={(e) => {
-                            const id = e.target.value;
-                            setRenewContractId(id);
-                            const found = contracts.find((c) => c.id === id);
-                            if (found) {
-                              setRenewStartDate(found.validFrom);
-                              setRenewEndDate(found.validTo);
-                            }
-                          }}
-                          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
-                          required
-                        >
-                          {activeContracts.map((cnt) => (
-                            <option key={cnt.id} value={cnt.id}>
-                              {cnt.title} ({cnt.code}) — {toPersianDigits(cnt.weeklyWorkHours)} ساعت
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold mb-1">تاریخ شروع جدید</label>
-                        <PersianDatePicker
-                          value={renewStartDate}
-                          onChange={setRenewStartDate}
-                          ariaLabel="تاریخ شروع قرارداد جدید"
-                          inputClassName="py-2"
-                          required
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-xs font-bold mb-1">تاریخ پایان جدید</label>
-                        <PersianDatePicker
-                          value={renewEndDate}
-                          onChange={setRenewEndDate}
-                          ariaLabel="تاریخ پایان قرارداد جدید"
-                          inputClassName="py-2"
-                        />
-                      </div>
-                      <div className="sm:col-span-2 md:col-span-3">
-                        <label className="block text-xs font-bold mb-1">
-                          علت تغییر / تمدید قرارداد (ثبت در تاریخچه)
-                        </label>
-                        <input
-                          type="text"
-                          value={renewNote}
-                          onChange={(e) => setRenewNote(e.target.value)}
-                          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                          required
-                        />
-                      </div>
-                      <div className="flex items-end">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-xs font-extrabold text-[#163B6D] dark:text-sky-300 flex items-center gap-1.5">
+                        <RefreshCw className="w-4 h-4 shrink-0" />
+                        <span>
+                          تغییر یا تمدید قرارداد کاری (قراردادهای قبلی در تاریخچه محفوظ می‌مانند و تاریخ استخدام تغییر نمی‌کند)
+                        </span>
+                      </h4>
+                      {onNavigateToContracts && (
                         <button
-                          type="submit"
-                          className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                          type="button"
+                          onClick={() => {
+                            setShowAddModal(false);
+                            onNavigateToContracts();
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
                         >
-                          ثبت و تمدید قرارداد
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>بریم برای تعریف قرارداد</span>
                         </button>
-                      </div>
+                      )}
                     </div>
+                    {(() => {
+                      const selectedRenewContract = contracts.find((c) => c.id === renewContractId);
+                      return (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                          <div className="sm:col-span-2">
+                            <label className="block text-xs font-bold mb-1">قرارداد جدید</label>
+                            <select
+                              value={renewContractId}
+                              onChange={(e) => setRenewContractId(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                              required
+                            >
+                              <option value="">انتخاب قرارداد</option>
+                              {activeContracts.map((cnt) => (
+                                <option key={cnt.id} value={cnt.id}>
+                                  {cnt.title} ({cnt.code}) — {toPersianDigits(cnt.weeklyWorkHours)} ساعت
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-300">
+                              تاریخ شروع قرارداد
+                            </label>
+                            <div className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-bold tabular-nums">
+                              {selectedRenewContract
+                                ? toPersianDigits(selectedRenewContract.validFrom)
+                                : '—'}
+                            </div>
+                          </div>
+                          <div>
+                            <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-300">
+                              تاریخ پایان قرارداد
+                            </label>
+                            <div className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-bold tabular-nums">
+                              {selectedRenewContract
+                                ? toPersianDigits(selectedRenewContract.validTo)
+                                : '—'}
+                            </div>
+                          </div>
+                          <div className="sm:col-span-2 md:col-span-3">
+                            <label className="block text-xs font-bold mb-1">
+                              علت تغییر / تمدید قرارداد (ثبت در تاریخچه)
+                            </label>
+                            <input
+                              type="text"
+                              value={renewNote}
+                              onChange={(e) => setRenewNote(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                              required
+                            />
+                          </div>
+                          <div className="flex items-end">
+                            <button
+                              type="submit"
+                              disabled={!selectedRenewContract}
+                              className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                            >
+                              ثبت و تمدید قرارداد
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </form>
                 </div>
               )
             ) : (
-              <div className="p-6 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-center text-xs text-slate-600 dark:text-slate-300 space-y-2">
-                <p className="font-bold">
-                  لطفاً ابتدا مشخصات اولیه کارمند جدید را در تب «اطلاعات» تکمیل و ذخیره نمایید تا تاریخچه قراردادها ایجاد شود.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setEmpModalTab('info')}
-                  className="px-4 py-2 rounded-lg bg-[#163B6D] text-white text-xs font-bold cursor-pointer"
-                >
-                  رفتن به تب اطلاعات
-                </button>
+              <div className="p-6 sm:p-8 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-dashed border-slate-300 dark:border-slate-700 text-center space-y-4">
+                <div className="w-11 h-11 rounded-2xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-[#163B6D] dark:text-sky-300 flex items-center justify-center mx-auto">
+                  <FileSignature className="w-5 h-5" />
+                </div>
+                <div className="space-y-1 max-w-md mx-auto">
+                  <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                    هنوز قراردادی برای این پرسنل ثبت نشده است
+                  </h4>
+                  <p className="text-xs text-slate-600 dark:text-slate-400">
+                    ابتدا مشخصات پرسنل را در تب «اطلاعات پرسنل» تکمیل و ذخیره کنید، یا برای تعریف قرارداد جدید به بخش قراردادها بروید.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setEmpModalTab('info')}
+                    className="inline-flex items-center gap-1.5 px-4 h-9 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>رفتن به تب اطلاعات پرسنل</span>
+                  </button>
+                  {onNavigateToContracts && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAddModal(false);
+                        onNavigateToContracts();
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>بریم برای تعریف قرارداد</span>
+                    </button>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -1714,11 +1845,18 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                           <span>{cnt?.title || 'بدون قرارداد'}</span>
                         </div>
                         <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                          {resolveContractBaseDisplay(cnt)} ·{' '}
-                          {toPersianDigits(cnt?.weeklyWorkHours ?? LEGAL_WEEKLY_HOURS)} ساعت/هفته
-                          {cnt && cnt.shiftRotationType !== 'fixed'
-                            ? ` · ${getShiftRotationLabel(cnt.shiftRotationType)}`
-                            : ''}
+                          {cnt ? (
+                            <>
+                              {resolveContractBaseDisplay(cnt)} ·{' '}
+                              {toPersianDigits(cnt.weeklyWorkHours)} ساعت/هفته (
+                              {toPersianDigits(formatPartTimeCoefficientPercent(cnt.weeklyWorkHours))}٪)
+                              {cnt.shiftRotationType !== 'fixed'
+                                ? ` · ${getShiftRotationLabel(cnt.shiftRotationType)}`
+                                : ''}
+                            </>
+                          ) : (
+                            'قرارداد کاری هنوز متصل نشده است'
+                          )}
                         </div>
                       </td>
                       <td className="py-3 px-3 text-center font-semibold">

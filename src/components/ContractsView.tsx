@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   FileSignature,
-  FileCheck2,
   Plus,
   Search,
   Edit3,
@@ -11,13 +10,16 @@ import {
   Trash2,
   CheckCircle2,
   ShieldAlert,
-  Briefcase,
-  X,
   RefreshCw,
   ArrowRight,
   Users,
   ExternalLink,
   Building2,
+  AlertTriangle,
+  CalendarDays,
+  ChevronDown,
+  Clock,
+  RotateCcw,
 } from 'lucide-react';
 import {
   AnnualLaw,
@@ -35,11 +37,16 @@ import {
 } from '../types/payroll';
 import { generateOfficialContractBodyText } from '../utils/db';
 import {
+  calculateContractPartTimeCoefficient,
+  calculateContractWeeklyHours,
+  formatPartTimeCoefficientPercent,
   getDefaultRotationForPattern,
+  getDefaultWorkingDaysList,
   getShiftPatternLabel,
   getShiftRotationLabel,
   getShiftRotationPercent,
   LEGAL_WEEKLY_HOURS,
+  PERSIAN_WEEK_DAYS,
 } from '../utils/payrollEngine';
 import { formatToman, toPersianDigits } from '../utils/numberToPersianWords';
 import { PersianDatePicker } from './PersianDatePicker';
@@ -79,10 +86,15 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
   const [previewContract, setPreviewContract] = useState<EmploymentContractTemplate | null>(null);
   const [connectedContract, setConnectedContract] = useState<EmploymentContractTemplate | null>(null);
   const [useCustomItemRules, setUseCustomItemRules] = useState(false);
+  const [daysDropdownOpen, setDaysDropdownOpen] = useState(false);
+  const [pendingWeeklyRecalc, setPendingWeeklyRecalc] = useState<{
+    calculatedWeekly: number;
+    reason: string;
+  } | null>(null);
 
   const defaultLaw = annualLaws[selectedYear] || annualLaws[1404];
 
-  const buildEmptyContract = (method: ContractTemplateMethod): EmploymentContractTemplate => {
+  const buildEmptyContract = (method: ContractTemplateMethod = 'labor_law'): EmploymentContractTemplate => {
     const codeNum = contracts.length + 1;
     const yearLaw = annualLaws[selectedYear] || defaultLaw;
     const isLawMethod = method === 'labor_law';
@@ -91,6 +103,9 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
       : `قرارداد اختصاصی کارفرما #${toPersianDigits(codeNum)}`;
     const validFrom = `${selectedYear}/01/01`;
     const validTo = `${selectedYear}/12/29`;
+    const defaultDaysList = getDefaultWorkingDaysList(6);
+    const defaultDailyHours = 7.3333;
+    const defaultWeeklyHours = calculateContractWeeklyHours(defaultDailyHours, defaultDaysList.length);
 
     return {
       id: `cnt-${Date.now()}`,
@@ -103,9 +118,12 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
       validFrom,
       validTo,
       isActive: true,
-      weeklyWorkHours: 44,
-      dailyWorkHours: 7.3333,
-      workingDaysPerWeek: 6,
+      weeklyWorkHours: defaultWeeklyHours,
+      dailyWorkHours: defaultDailyHours,
+      workingDaysPerWeek: defaultDaysList.length,
+      workingDaysList: defaultDaysList,
+      isWeeklyWorkHoursManual: false,
+      partTimeCoefficient: Number(calculateContractPartTimeCoefficient(defaultWeeklyHours).toFixed(4)),
       shiftPattern: 'fixed_morning',
       shiftRotationType: 'fixed',
       requiresVerifiedShiftRotation: true,
@@ -121,7 +139,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
         title,
         method,
         year: selectedYear,
-        weeklyWorkHours: 44,
+        weeklyWorkHours: defaultWeeklyHours,
         shiftRotationType: 'fixed',
         baseMonthly: yearLaw.minMonthlyWage,
         housing: yearLaw.housingAllowance,
@@ -139,18 +157,139 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
 
   const [form, setForm] = useState<EmploymentContractTemplate>(() => buildEmptyContract('labor_law'));
 
-  const openCreateModal = (method: ContractTemplateMethod) => {
+  const openCreateModal = (method: ContractTemplateMethod = 'labor_law') => {
     setEditingId(null);
     setUseCustomItemRules(false);
+    setDaysDropdownOpen(false);
+    setPendingWeeklyRecalc(null);
     setForm(buildEmptyContract(method));
     setShowFormModal(true);
   };
 
   const openEditModal = (cnt: EmploymentContractTemplate) => {
+    const resolvedDaysList =
+      cnt.workingDaysList && cnt.workingDaysList.length > 0
+        ? [...cnt.workingDaysList]
+        : getDefaultWorkingDaysList(cnt.workingDaysPerWeek || 6);
+    const resolvedDaily =
+      cnt.dailyWorkHours && cnt.dailyWorkHours > 0
+        ? cnt.dailyWorkHours
+        : Number((cnt.weeklyWorkHours / Math.max(1, resolvedDaysList.length)).toFixed(2));
+    const expectedWeekly = calculateContractWeeklyHours(resolvedDaily, resolvedDaysList.length);
+    const isManual =
+      typeof cnt.isWeeklyWorkHoursManual === 'boolean'
+        ? cnt.isWeeklyWorkHoursManual
+        : Math.abs(cnt.weeklyWorkHours - expectedWeekly) > 0.25;
+
     setEditingId(cnt.id);
     setUseCustomItemRules(Boolean(cnt.itemRules && cnt.itemRules.length > 0));
-    setForm({ ...cnt, itemRules: cnt.itemRules ? cnt.itemRules.map((r) => ({ ...r })) : undefined });
+    setDaysDropdownOpen(false);
+    setPendingWeeklyRecalc(null);
+    setForm({
+      ...cnt,
+      workingDaysList: resolvedDaysList,
+      workingDaysPerWeek: resolvedDaysList.length,
+      dailyWorkHours: resolvedDaily,
+      isWeeklyWorkHoursManual: isManual,
+      partTimeCoefficient: Number(
+        calculateContractPartTimeCoefficient(cnt.weeklyWorkHours).toFixed(4)
+      ),
+      itemRules: cnt.itemRules ? cnt.itemRules.map((r) => ({ ...r })) : undefined,
+    });
     setShowFormModal(true);
+  };
+
+  const currentWorkingDaysList =
+    form.workingDaysList && form.workingDaysList.length > 0
+      ? form.workingDaysList
+      : getDefaultWorkingDaysList(form.workingDaysPerWeek || 6);
+
+  const currentDailyHours =
+    form.dailyWorkHours && form.dailyWorkHours > 0
+      ? form.dailyWorkHours
+      : Number((form.weeklyWorkHours / Math.max(1, currentWorkingDaysList.length)).toFixed(2));
+
+  const autoCalculatedWeeklyHours = calculateContractWeeklyHours(
+    currentDailyHours,
+    currentWorkingDaysList.length
+  );
+
+  const livePartTimeCoefficient = calculateContractPartTimeCoefficient(form.weeklyWorkHours);
+  const livePartTimePercent = formatPartTimeCoefficientPercent(form.weeklyWorkHours);
+
+  const applyScheduleChange = (
+    nextDaily: number,
+    nextDaysList: string[],
+    reason: string
+  ) => {
+    const safeDaily = Number.isFinite(nextDaily) && nextDaily > 0 ? nextDaily : 0;
+    const calculatedWeekly = calculateContractWeeklyHours(safeDaily, nextDaysList.length);
+
+    if (form.isWeeklyWorkHoursManual) {
+      setForm((prev) => ({
+        ...prev,
+        dailyWorkHours: safeDaily,
+        workingDaysList: nextDaysList,
+        workingDaysPerWeek: nextDaysList.length,
+      }));
+      if (calculatedWeekly > 0 && Math.abs(calculatedWeekly - form.weeklyWorkHours) > 0.01) {
+        setPendingWeeklyRecalc({ calculatedWeekly, reason });
+      } else {
+        setPendingWeeklyRecalc(null);
+      }
+      return;
+    }
+
+    setPendingWeeklyRecalc(null);
+    setForm((prev) => ({
+      ...prev,
+      dailyWorkHours: safeDaily,
+      workingDaysList: nextDaysList,
+      workingDaysPerWeek: nextDaysList.length,
+      weeklyWorkHours: calculatedWeekly,
+      partTimeCoefficient: Number(
+        calculateContractPartTimeCoefficient(calculatedWeekly).toFixed(4)
+      ),
+    }));
+  };
+
+  const handleToggleWorkingDay = (dayName: string) => {
+    const exists = currentWorkingDaysList.includes(dayName);
+    if (exists && currentWorkingDaysList.length <= 1) {
+      setNotice({ type: 'error', text: 'حداقل یک روز کاری در هفته باید انتخاب شود.' });
+      setTimeout(() => setNotice(null), 3500);
+      return;
+    }
+    const nextList = exists
+      ? currentWorkingDaysList.filter((d) => d !== dayName)
+      : PERSIAN_WEEK_DAYS.filter((d) => d === dayName || currentWorkingDaysList.includes(d));
+    applyScheduleChange(currentDailyHours, nextList, 'تغییر روزهای کاری هفته');
+  };
+
+  const handleManualWeeklyHoursChange = (nextWeekly: number) => {
+    const safeWeekly = Number.isFinite(nextWeekly) ? nextWeekly : 0;
+    const isDifferentFromAuto = Math.abs(safeWeekly - autoCalculatedWeeklyHours) > 0.01;
+    setPendingWeeklyRecalc(null);
+    setForm((prev) => ({
+      ...prev,
+      weeklyWorkHours: safeWeekly,
+      isWeeklyWorkHoursManual: isDifferentFromAuto,
+      partTimeCoefficient: Number(
+        calculateContractPartTimeCoefficient(safeWeekly).toFixed(4)
+      ),
+    }));
+  };
+
+  const handleResetWeeklyHoursToAuto = () => {
+    setPendingWeeklyRecalc(null);
+    setForm((prev) => ({
+      ...prev,
+      weeklyWorkHours: autoCalculatedWeeklyHours,
+      isWeeklyWorkHoursManual: false,
+      partTimeCoefficient: Number(
+        calculateContractPartTimeCoefficient(autoCalculatedWeeklyHours).toFixed(4)
+      ),
+    }));
   };
 
   const handleRegenerateContractText = (nextForm: EmploymentContractTemplate) => {
@@ -252,18 +391,32 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
       setNotice({ type: 'error', text: 'لطفاً عنوان و کد قرارداد را وارد نمایید.' });
       return;
     }
+    if (currentWorkingDaysList.length < 1) {
+      setNotice({ type: 'error', text: 'لطفاً حداقل یک روز کاری هفته را انتخاب نمایید.' });
+      return;
+    }
     if (form.weeklyWorkHours <= 0 || form.weeklyWorkHours > 60) {
       setNotice({ type: 'error', text: 'ساعات کار هفتگی باید بین ۱ تا ۶۰ ساعت باشد.' });
       return;
     }
+    if (!form.validFrom.trim() || !form.validTo.trim()) {
+      setNotice({ type: 'error', text: 'لطفاً تاریخ شروع و تاریخ پایان قرارداد را مشخص نمایید.' });
+      return;
+    }
+    const finalWeekly = Number(form.weeklyWorkHours);
+    const finalPartTime = Number(calculateContractPartTimeCoefficient(finalWeekly).toFixed(4));
     const payload: EmploymentContractTemplate = {
       ...form,
       payBasis: form.payBasis || (form.contractType === 'hourly' ? 'hourly' : 'monthly'),
-      workingDaysPerWeek: form.workingDaysPerWeek || 6,
+      workingDaysList: [...currentWorkingDaysList],
+      workingDaysPerWeek: currentWorkingDaysList.length,
       dailyWorkHours:
         form.dailyWorkHours && form.dailyWorkHours > 0
           ? form.dailyWorkHours
-          : Number((form.weeklyWorkHours / (form.workingDaysPerWeek || 6)).toFixed(2)),
+          : Number((finalWeekly / Math.max(1, currentWorkingDaysList.length)).toFixed(2)),
+      weeklyWorkHours: finalWeekly,
+      isWeeklyWorkHoursManual: Boolean(form.isWeeklyWorkHoursManual),
+      partTimeCoefficient: finalPartTime,
       shiftPattern: form.shiftPattern || 'fixed_morning',
       requiresVerifiedShiftRotation: form.requiresVerifiedShiftRotation !== false,
       itemRules: useCustomItemRules ? form.itemRules : undefined,
@@ -272,6 +425,8 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
     };
     onSaveContract(payload);
     setShowFormModal(false);
+    setDaysDropdownOpen(false);
+    setPendingWeeklyRecalc(null);
     setNotice({
       type: 'success',
       text: editingId
@@ -333,20 +488,14 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
         </div>
 
         {!showFormModal && !previewContract && !connectedContract ? (
-          <div className="grid grid-cols-2 gap-2 w-full md:w-auto md:flex md:items-center md:gap-2.5 shrink-0">
+          <div className="flex items-center justify-end w-full md:w-auto shrink-0">
             <button
+              type="button"
               onClick={() => openCreateModal('labor_law')}
-              className="inline-flex items-center justify-center gap-1.5 px-2 sm:px-3.5 h-9 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white border border-emerald-400/30 text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap min-w-0"
+              className="inline-flex items-center justify-center gap-1.5 px-4 h-9 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white border border-emerald-400/30 text-xs font-extrabold shadow-xs transition-colors cursor-pointer whitespace-nowrap w-full md:w-auto"
             >
-              <FileCheck2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span className="truncate">قرارداد مطابق قانون کار</span>
-            </button>
-            <button
-              onClick={() => openCreateModal('custom_employer')}
-              className="inline-flex items-center justify-center gap-1.5 px-2 sm:px-3.5 h-9 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/25 text-[11px] sm:text-xs font-bold shadow-xs transition-colors cursor-pointer whitespace-nowrap min-w-0"
-            >
-              <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span className="truncate">قرارداد اختصاصی کارفرما</span>
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>تعریف قرارداد جدید</span>
             </button>
           </div>
         ) : (
@@ -357,6 +506,8 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                 setShowFormModal(false);
                 setPreviewContract(null);
                 setConnectedContract(null);
+                setDaysDropdownOpen(false);
+                setPendingWeeklyRecalc(null);
               }}
               className="inline-flex items-center justify-center gap-1.5 px-4 h-9 rounded-xl bg-rose-600 hover:bg-rose-700 text-white border border-rose-500 text-xs font-extrabold shadow-sm transition-colors cursor-pointer whitespace-nowrap w-full md:w-auto"
             >
@@ -425,10 +576,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                   cnt.method === 'labor_law'
                     ? yearLaw.monthlySeveranceBase
                     : cnt.seniorityMonthlySalary ?? yearLaw.monthlySeveranceBase;
-                const ptPercent =
-                  cnt.weeklyWorkHours >= LEGAL_WEEKLY_HOURS
-                    ? 100
-                    : Number(((cnt.weeklyWorkHours / LEGAL_WEEKLY_HOURS) * 100).toFixed(2));
+                const ptPercent = formatPartTimeCoefficientPercent(cnt.weeklyWorkHours);
                 const linkedCount = employees.filter((e) => e.currentContractId === cnt.id).length;
 
                 return (
@@ -533,7 +681,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
               {filteredContracts.length === 0 && (
                 <tr>
                   <td colSpan={9} className="py-8 text-center text-slate-500 font-medium">
-                    هیچ قراردادی ثبت نشده یا مطابق جستجو یافت نشد. از دکمه‌های بالا قرارداد جدید تعریف کنید.
+                    هیچ قراردادی ثبت نشده یا مطابق جستجو یافت نشد. از دکمه «تعریف قرارداد جدید» در بالا استفاده کنید.
                   </td>
                 </tr>
               )}
@@ -549,10 +697,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
               cnt.method === 'labor_law'
                 ? yearLaw.minMonthlyWage
                 : cnt.baseMonthlySalary ?? yearLaw.minMonthlyWage;
-            const ptPercent =
-              cnt.weeklyWorkHours >= LEGAL_WEEKLY_HOURS
-                ? 100
-                : Number(((cnt.weeklyWorkHours / LEGAL_WEEKLY_HOURS) * 100).toFixed(2));
+            const ptPercent = formatPartTimeCoefficientPercent(cnt.weeklyWorkHours);
             const linkedCount = employees.filter((e) => e.currentContractId === cnt.id).length;
             return (
               <div
@@ -751,17 +896,16 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
       {showFormModal && (
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 w-full p-4 sm:p-6 space-y-5 shadow-sm no-print">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-3 border-b border-slate-200 dark:border-slate-800 gap-3">
-            <div>
-              <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                {editingId ? `ویرایش قرارداد: ${form.title}` : 'تعریف قرارداد کاری جدید'}
-              </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                صفحه مستقل مدیریت و ویرایش مفاد قرارداد کاری بدون محدودیت پاپ‌آپ
-              </p>
-            </div>
+            <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+              {editingId ? `ویرایش قرارداد: ${form.title}` : 'تعریف قرارداد کاری جدید'}
+            </h3>
             <button
               type="button"
-              onClick={() => setShowFormModal(false)}
+              onClick={() => {
+                setShowFormModal(false);
+                setDaysDropdownOpen(false);
+                setPendingWeeklyRecalc(null);
+              }}
               className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-xs transition-colors cursor-pointer shrink-0"
             >
               <ArrowRight className="w-4 h-4 shrink-0" />
@@ -770,9 +914,9 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-4">
-              {/* چیدمان ۴ ستونه استاندارد در دسکتاپ و ریسپانسیو در موبایل/تبلت */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3.5">
-                {/* ردیف اول: کد قرارداد (۱ ستون) | سال مبنای قوانین (۱ ستون) | عنوان قرارداد (۲ ستون) */}
+              {/* چیدمان ۵ ستونه استاندارد در دسکتاپ و ریسپانسیو در موبایل و تبلت */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+                {/* ردیف اول: کد قرارداد | روش قرارداد | سال مبنای قرارداد | عنوان قرارداد | نوع پرداخت */}
                 <div>
                   <label className="block text-xs font-bold mb-1">کد قرارداد *</label>
                   <input
@@ -786,7 +930,21 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold mb-1">سال مبنای قوانین</label>
+                  <label className="block text-xs font-bold mb-1">روش قرارداد</label>
+                  <select
+                    value={form.method}
+                    onChange={(e) =>
+                      handleSwitchMethod(e.target.value as ContractTemplateMethod)
+                    }
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                  >
+                    <option value="labor_law">قرارداد مطابق قانون کار سال جاری</option>
+                    <option value="custom_employer">قرارداد اختصاصی کارفرما</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">سال مبنای قرارداد</label>
                   <select
                     value={form.referenceYear}
                     onChange={(e) => {
@@ -811,30 +969,16 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                   </select>
                 </div>
 
-                <div className="sm:col-span-2 md:col-span-2">
+                <div>
                   <label className="block text-xs font-bold mb-1">عنوان قرارداد *</label>
                   <input
                     type="text"
                     value={form.title}
                     onChange={(e) => setForm({ ...form, title: e.target.value })}
+                    placeholder="مثلاً: قرارداد پاره‌وقت صبح یا تمام‌وقت"
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                     required
                   />
-                </div>
-
-                {/* ردیف دوم: روش قرارداد (۱ ستون) | نوع پرداخت (۱ ستون) | وضعیت قرارداد (۱ ستون) | شیفت کاری (۱ ستون) */}
-                <div>
-                  <label className="block text-xs font-bold mb-1">روش قرارداد</label>
-                  <select
-                    value={form.method}
-                    onChange={(e) =>
-                      handleSwitchMethod(e.target.value as ContractTemplateMethod)
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
-                  >
-                    <option value="labor_law">قرارداد مطابق قانون کار</option>
-                    <option value="custom_employer">قرارداد اختصاصی کارفرما</option>
-                  </select>
                 </div>
 
                 <div>
@@ -865,28 +1009,17 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                   </select>
                 </div>
 
+                {/* ردیف دوم: وضعیت قرارداد | شیفت کاری | ساعت کار روزانه قرارداد | روزهای کاری هفته | ساعت کار هفتگی */}
                 <div>
                   <label className="block text-xs font-bold mb-1">وضعیت قرارداد</label>
                   <select
                     value={form.contractType}
                     onChange={(e) => {
                       const nextType = e.target.value as ContractType;
-                      const nextWeekly =
-                        nextType === 'part_time' && form.weeklyWorkHours === 44
-                          ? 36
-                          : nextType === 'full_time'
-                          ? 44
-                          : form.weeklyWorkHours;
-                      const days = form.workingDaysPerWeek || 6;
                       setForm({
                         ...form,
                         contractType: nextType,
                         payBasis: nextType === 'hourly' ? 'hourly' : 'monthly',
-                        weeklyWorkHours: nextWeekly,
-                        dailyWorkHours:
-                          nextWeekly === 44 && days === 6
-                            ? 7.3333
-                            : Number((nextWeekly / days).toFixed(2)),
                       });
                     }}
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
@@ -921,73 +1054,245 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                   </select>
                 </div>
 
-                {/* ردیف سوم: ساعت کار هفتگی (۱ ستون) | ساعت کار روزانه قرارداد (۱ ستون) | روزهای کاری هفته (۱ ستون) | نوبت کاری (ماده ۵۶) (۱ ستون) */}
-                <div>
-                  <label className="block text-xs font-bold mb-1">ساعت کار هفتگی</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={60}
-                    step="0.5"
-                    value={form.weeklyWorkHours}
-                    onChange={(e) => {
-                      const w = Number(e.target.value);
-                      const days = form.workingDaysPerWeek || 6;
-                      setForm({
-                        ...form,
-                        weeklyWorkHours: w,
-                        dailyWorkHours:
-                          w === 44 && days === 6 ? 7.3333 : Number((w / days).toFixed(2)),
-                      });
-                    }}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums"
-                  />
-                </div>
-
                 <div>
                   <label className="block text-xs font-bold mb-1">ساعت کار روزانه قرارداد</label>
                   <input
                     type="number"
-                    min={1}
-                    max={12}
+                    min={0.5}
+                    max={24}
                     step="0.25"
-                    value={
-                      form.dailyWorkHours ??
-                      Number((form.weeklyWorkHours / (form.workingDaysPerWeek || 6)).toFixed(2))
-                    }
+                    value={currentDailyHours}
                     onChange={(e) =>
-                      setForm({ ...form, dailyWorkHours: Number(e.target.value) })
+                      applyScheduleChange(
+                        Number(e.target.value),
+                        currentWorkingDaysList,
+                        'تغییر ساعت کار روزانه'
+                      )
                     }
                     className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums"
                   />
                 </div>
 
-                <div>
+                <div className="relative">
                   <label className="block text-xs font-bold mb-1">روزهای کاری هفته</label>
-                  <select
-                    value={form.workingDaysPerWeek ?? 6}
-                    onChange={(e) => {
-                      const days = Number(e.target.value);
-                      setForm({
-                        ...form,
-                        workingDaysPerWeek: days,
-                        dailyWorkHours:
-                          form.weeklyWorkHours === 44 && days === 6
-                            ? 7.3333
-                            : Number((form.weeklyWorkHours / days).toFixed(2)),
-                      });
-                    }}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                  <button
+                    type="button"
+                    onClick={() => setDaysDropdownOpen((prev) => !prev)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold flex items-center justify-between gap-2 cursor-pointer text-right"
                   >
-                    <option value={6}>۶ روز کاری در هفته (شنبه تا پنجشنبه)</option>
-                    <option value={5}>۵ روز کاری در هفته (شنبه تا چهارشنبه)</option>
-                    <option value={4}>۴ روز کاری در هفته</option>
-                    <option value={3}>۳ روز کاری در هفته</option>
-                  </select>
+                    <span className="truncate">
+                      {toPersianDigits(currentWorkingDaysList.length)} روز کاری در هفته
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 text-slate-500 shrink-0 transition-transform ${
+                        daysDropdownOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                  {daysDropdownOpen && (
+                    <div className="absolute z-30 top-full mt-1.5 right-0 left-0 min-w-[220px] p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-lg space-y-2">
+                      <div className="flex items-center justify-between pb-1.5 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                        <span>انتخاب روزهای کاری:</span>
+                        <button
+                          type="button"
+                          onClick={() => setDaysDropdownOpen(false)}
+                          className="text-blue-600 dark:text-sky-400 hover:underline cursor-pointer"
+                        >
+                          بستن
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {PERSIAN_WEEK_DAYS.map((day) => {
+                          const checked = currentWorkingDaysList.includes(day);
+                          return (
+                            <label
+                              key={day}
+                              className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
+                                checked
+                                  ? 'bg-[#163B6D]/10 dark:bg-sky-900/40 border-[#163B6D]/40 dark:border-sky-600 text-[#163B6D] dark:text-sky-200'
+                                  : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => handleToggleWorkingDay(day)}
+                                className="w-3.5 h-3.5 accent-[#163B6D]"
+                              />
+                              <span>{day}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                      <div className="flex items-center gap-1.5 pt-1.5 border-t border-slate-200 dark:border-slate-800">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            applyScheduleChange(
+                              currentDailyHours,
+                              getDefaultWorkingDaysList(6),
+                              'انتخاب پیش‌فرض ۶ روزه'
+                            )
+                          }
+                          className="flex-1 py-1 px-2 rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-[10px] font-bold cursor-pointer"
+                        >
+                          شنبه تا پنجشنبه (۶ روز)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            applyScheduleChange(
+                              currentDailyHours,
+                              getDefaultWorkingDaysList(5),
+                              'انتخاب پیش‌فرض ۵ روزه'
+                            )
+                          }
+                          className="flex-1 py-1 px-2 rounded-md bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-[10px] font-bold cursor-pointer"
+                        >
+                          شنبه تا چهارشنبه (۵ روز)
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold mb-1">نوبت کاری (ماده ۵۶)</label>
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <label className="text-xs font-bold">ساعت کار هفتگی</label>
+                    {form.isWeeklyWorkHoursManual ? (
+                      <button
+                        type="button"
+                        onClick={handleResetWeeklyHoursToAuto}
+                        title="بازگردانی به محاسبه خودکار (ساعت روزانه × روزهای کاری)"
+                        className="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-amber-700 dark:text-amber-300 hover:underline cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>دستی (بازنشانی)</span>
+                      </button>
+                    ) : (
+                      <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
+                        محاسبه خودکار
+                      </span>
+                    )}
+                  </div>
+                  <input
+                    type="number"
+                    min={1}
+                    max={60}
+                    step="0.25"
+                    value={form.weeklyWorkHours}
+                    onChange={(e) => handleManualWeeklyHoursChange(Number(e.target.value))}
+                    className={`w-full px-3 py-2 rounded-lg border text-xs font-bold tabular-nums ${
+                      form.isWeeklyWorkHoursManual
+                        ? 'border-amber-400 dark:border-amber-700 bg-amber-50/50 dark:bg-amber-950/20'
+                        : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800'
+                    }`}
+                  />
+                </div>
+              </div>
+
+              {/* نوار انتخاب سریع روزهای کاری هفته و نمایش زنده فرمول ساعت هفتگی و ضریب پاره‌وقت */}
+              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
+                <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+                  <div className="space-y-1.5">
+                    <div className="text-[11px] font-extrabold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                      <CalendarDays className="w-3.5 h-3.5 text-[#163B6D] dark:text-sky-400 shrink-0" />
+                      <span>
+                        روزهای کاری انتخاب‌شده ({toPersianDigits(currentWorkingDaysList.length)} روز از ۷ روز هفته):
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {PERSIAN_WEEK_DAYS.map((day) => {
+                        const active = currentWorkingDaysList.includes(day);
+                        return (
+                          <button
+                            key={day}
+                            type="button"
+                            onClick={() => handleToggleWorkingDay(day)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#163B6D] text-white border-[#163B6D] shadow-xs'
+                                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 border-slate-300 dark:border-slate-700 hover:border-slate-400'
+                            }`}
+                          >
+                            {day}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5 text-xs tabular-nums">
+                    <div className="px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                      <span className="text-[10px] text-slate-500 block">محاسبه ساعت هفتگی</span>
+                      <strong className="text-slate-900 dark:text-white font-extrabold">
+                        {toPersianDigits(Number(currentDailyHours.toFixed(2)))} ×{' '}
+                        {toPersianDigits(currentWorkingDaysList.length)} ={' '}
+                        {toPersianDigits(form.weeklyWorkHours)} ساعت
+                      </strong>
+                    </div>
+
+                    <div className="px-3 py-2 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800">
+                      <span className="text-[10px] text-blue-700 dark:text-sky-300 flex items-center gap-1">
+                        <Clock className="w-3 h-3" />
+                        <span>ضریب پاره‌وقت (مبنای {toPersianDigits(LEGAL_WEEKLY_HOURS)} ساعت)</span>
+                      </span>
+                      <strong className="text-[#163B6D] dark:text-sky-200 font-extrabold">
+                        {toPersianDigits(livePartTimePercent)}٪ (
+                        {toPersianDigits(livePartTimeCoefficient.toFixed(4))})
+                      </strong>
+                    </div>
+                  </div>
+                </div>
+
+                {pendingWeeklyRecalc && (
+                  <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 text-xs">
+                    <div className="flex items-start gap-2 text-amber-900 dark:text-amber-200 font-bold">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                      <span>
+                        ساعت کار هفتگی قبلاً به‌صورت دستی روی{' '}
+                        <strong>{toPersianDigits(form.weeklyWorkHours)} ساعت</strong> تنظیم شده است. با{' '}
+                        {pendingWeeklyRecalc.reason}، مقدار محاسبه‌شده جدید{' '}
+                        <strong>{toPersianDigits(pendingWeeklyRecalc.calculatedWeekly)} ساعت</strong> است.
+                        آیا مقدار دستی با مقدار جدید جایگزین شود؟
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setForm((prev) => ({
+                            ...prev,
+                            weeklyWorkHours: pendingWeeklyRecalc.calculatedWeekly,
+                            isWeeklyWorkHoursManual: false,
+                            partTimeCoefficient: Number(
+                              calculateContractPartTimeCoefficient(
+                                pendingWeeklyRecalc.calculatedWeekly
+                              ).toFixed(4)
+                            ),
+                          }));
+                          setPendingWeeklyRecalc(null);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        جایگزینی با {toPersianDigits(pendingWeeklyRecalc.calculatedWeekly)} ساعت
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPendingWeeklyRecalc(null)}
+                        className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-200 text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        حفظ مقدار دستی
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* ردیف سوم به بعد: نوبت‌کاری | تاریخ شروع قرارداد | تاریخ پایان قرارداد | الزام احراز گردش واقعی شیفت (+ نرخ ساعتی در صورت ساعتی بودن) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+                <div>
+                  <label className="block text-xs font-bold mb-1">نوبت‌کاری (موضوع ماده ۵۶ قانون کار)</label>
                   <select
                     value={form.shiftRotationType}
                     onChange={(e) =>
@@ -1002,9 +1307,8 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                   </select>
                 </div>
 
-                {/* ردیف چهارم: تاریخ شروع (۱ ستون) | تاریخ پایان (۱ ستون) | الزام احراز گردش واقعی شیفت در کارکرد ماهانه (۲ ستون) */}
                 <div>
-                  <label className="block text-xs font-bold mb-1">تاریخ شروع</label>
+                  <label className="block text-xs font-bold mb-1">تاریخ شروع قرارداد *</label>
                   <PersianDatePicker
                     value={form.validFrom}
                     onChange={(val) => setForm({ ...form, validFrom: val })}
@@ -1015,7 +1319,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold mb-1">تاریخ پایان</label>
+                  <label className="block text-xs font-bold mb-1">تاریخ پایان قرارداد *</label>
                   <PersianDatePicker
                     value={form.validTo}
                     onChange={(val) => setForm({ ...form, validTo: val })}
@@ -1025,7 +1329,13 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                   />
                 </div>
 
-                <div className="sm:col-span-2 md:col-span-2 flex items-end">
+                <div
+                  className={
+                    form.payBasis === 'hourly' || form.contractType === 'hourly'
+                      ? 'flex items-end'
+                      : 'sm:col-span-2 lg:col-span-2 flex items-end'
+                  }
+                >
                   <label className="flex items-center gap-2 p-2.5 rounded-lg bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-[11px] font-bold text-amber-900 dark:text-amber-200 cursor-pointer w-full">
                     <input
                       type="checkbox"
@@ -1040,7 +1350,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                 </div>
 
                 {(form.payBasis === 'hourly' || form.contractType === 'hourly') && (
-                  <div className="sm:col-span-2 md:col-span-2">
+                  <div>
                     <label className="block text-xs font-bold mb-1 text-blue-700 dark:text-sky-300">
                       نرخ ساعتی قرارداد (تومان) *
                     </label>

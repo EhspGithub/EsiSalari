@@ -2,7 +2,7 @@ const { app, BrowserWindow, shell, dialog, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
-const APP_TITLE = 'نرم‌افزار جامع حقوق و دستمزد نسیم - نسخه ۱.۱۹.۰';
+const APP_TITLE = 'نرم‌افزار جامع حقوق و دستمزد نسیم - نسخه ۱.۲۰.۰';
 const DEFAULT_BACKUP_FOLDER_NAME = 'Nasim Backups';
 
 function resolveDefaultBackupDir() {

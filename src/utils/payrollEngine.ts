@@ -210,6 +210,53 @@ export function resolveEffectiveEmployeeItemOverride(
 
 export const LEGAL_WEEKLY_HOURS = 44;
 
+export const PERSIAN_WEEK_DAYS = [
+  'شنبه',
+  'یکشنبه',
+  'دوشنبه',
+  'سه‌شنبه',
+  'چهارشنبه',
+  'پنجشنبه',
+  'جمعه',
+] as const;
+
+export function getDefaultWorkingDaysList(workingDaysCount: number = 6): string[] {
+  const safeCount = Math.max(1, Math.min(7, Math.round(workingDaysCount || 6)));
+  return PERSIAN_WEEK_DAYS.slice(0, safeCount);
+}
+
+/**
+ * محاسبه خودکار ساعت کار هفتگی از حاصل‌ضرب ساعت روزانه در تعداد روزهای کاری هفته
+ */
+export function calculateContractWeeklyHours(
+  dailyWorkHours: number,
+  workingDaysCount: number
+): number {
+  const safeDaily = Math.max(0, Number(dailyWorkHours) || 0);
+  const safeDays = Math.max(0, Math.min(7, Math.round(Number(workingDaysCount) || 0)));
+  const raw = safeDaily * safeDays;
+  // حفظ دقت استاندارد قانون کار (۷.۳۳۳۳ × ۶ = ۴۴ ساعت)
+  if (Math.abs(raw - Math.round(raw)) < 0.02) {
+    return Math.round(raw);
+  }
+  return Number(raw.toFixed(2));
+}
+
+/**
+ * منطق مرکزی و یکپارچه محاسبه ضریب پاره‌وقت قرارداد بر مبنای ۴۴ ساعت قانونی هفته
+ * فرمول: ضریب پاره‌وقت = ساعت کار هفتگی قرارداد ÷ ۴۴ (حداکثر ۱ برای ۴۴ ساعت و بالاتر)
+ */
+export function calculateContractPartTimeCoefficient(weeklyWorkHours: number): number {
+  const safeWeekly = Math.max(0, Number(weeklyWorkHours) || 0);
+  if (safeWeekly >= LEGAL_WEEKLY_HOURS) return 1;
+  return safeWeekly / LEGAL_WEEKLY_HOURS;
+}
+
+export function formatPartTimeCoefficientPercent(weeklyWorkHours: number): number {
+  const coeff = calculateContractPartTimeCoefficient(weeklyWorkHours);
+  return Number((coeff * 100).toFixed(2));
+}
+
 /**
  * همگام‌سازی و «برگزاری» جدول آیتم‌های حقوق و مزایا (تب ۱ منوی ۷) از روی اطلاعات قانونی سال انتخاب‌شده در منوی ۸
  * بدون ایجاد آیتم تکراری و با حفظ آیتم‌های سفارشی تعریف‌شده توسط کارفرما
@@ -663,6 +710,9 @@ export function getContractWorkingDaysPerWeek(
   ) {
     return employee.workHoursConfig.workingDaysPerWeek;
   }
+  if (Array.isArray(contract?.workingDaysList) && contract.workingDaysList.length > 0) {
+    return contract.workingDaysList.length;
+  }
   return contract?.workingDaysPerWeek && contract.workingDaysPerWeek > 0
     ? contract.workingDaysPerWeek
     : 6;
@@ -904,8 +954,7 @@ export function computePayrollCoefficients(params: {
   finalCoefficient: number;
 } {
   const { weeklyWorkHours, calendarEmploymentDays, standardMonthDays } = params;
-  const safeWeekly = Math.max(0, weeklyWorkHours);
-  const partTimeCoefficient = safeWeekly >= LEGAL_WEEKLY_HOURS ? 1 : safeWeekly / LEGAL_WEEKLY_HOURS;
+  const partTimeCoefficient = calculateContractPartTimeCoefficient(weeklyWorkHours);
 
   const safeStandardDays = standardMonthDays > 0 ? standardMonthDays : 30;
   const clampedDays = Math.min(safeStandardDays, Math.max(0, calendarEmploymentDays));
@@ -921,7 +970,11 @@ export function computePayrollCoefficients(params: {
 }
 
 /**
- * یافتن قرارداد معتبر کارمند برای یک سال و ماه مشخص از روی تاریخچه قراردادها
+ * یافتن قرارداد معتبر و فعال کارمند برای یک سال و ماه مشخص
+ * اولویت‌بندی اصولی جهت جلوگیری از بازگشت اشتباه قرارداد قبلی (جایگزین‌شده):
+ * ۱) بررسی قرارداد فعال فعلی در تاریخچه (status === 'active') در صورت انطباق با دوره
+ * ۲) بررسی آخرین سابقه معتبر تاریخی (از جدید به قدیم) جهت حفظ محاسبات ماه‌های گذشته پیش از تغییر قرارداد
+ * ۳) بازگشت به قرارداد فعال ثبت‌شده در employee.currentContractId
  */
 export function resolveContractForPeriod(
   employee: Employee,
@@ -930,20 +983,56 @@ export function resolveContractForPeriod(
   month: number
 ): EmploymentContractTemplate | undefined {
   const targetYm = `${year}/${String(month).padStart(2, '0')}`;
+  const history = Array.isArray(employee.contractHistory) ? employee.contractHistory : [];
 
-  if (employee.contractHistory && employee.contractHistory.length > 0) {
-    const matchedHistory = employee.contractHistory.find((h) => {
-      const startYm = (h.startDate || '').slice(0, 7);
-      const endYm = (h.endDate || '9999/12').slice(0, 7);
-      return startYm <= targetYm && targetYm <= endYm;
-    });
-    if (matchedHistory) {
-      const found = contracts.find((c) => c.id === matchedHistory.contractId);
+  const isInRange = (startDate?: string, endDate?: string): boolean => {
+    const startYm = (startDate || '').trim().slice(0, 7);
+    const endYm = (endDate || '').trim().slice(0, 7) || '9999/12';
+    if (!startYm) return true;
+    return startYm <= targetYm && targetYm <= endYm;
+  };
+
+  // اولویت ۱: قرارداد فعال فعلی در تاریخچه (جستجو از جدیدترین به قدیمی‌ترین)
+  for (let i = history.length - 1; i >= 0; i--) {
+    const h = history[i];
+    if (h.status !== 'active') continue;
+    if (employee.currentContractId && h.contractId !== employee.currentContractId) continue;
+    const found = contracts.find((c) => c.id === h.contractId);
+    if (!found) continue;
+    const effStart = h.startDate || found.validFrom;
+    const effEnd = h.endDate || found.validTo;
+    if (isInRange(effStart, effEnd)) {
+      return found;
+    }
+  }
+
+  // اولویت ۲: اگر پرسنل دارای currentContractId بدون ردیف active منطبق در تاریخچه باشد
+  if (employee.currentContractId) {
+    const activeById = contracts.find((c) => c.id === employee.currentContractId);
+    const hasAnyActiveHistory = history.some(
+      (h) => h.status === 'active' && h.contractId === employee.currentContractId
+    );
+    if (activeById && !hasAnyActiveHistory && isInRange(activeById.validFrom, activeById.validTo)) {
+      return activeById;
+    }
+  }
+
+  // اولویت ۳: سوابق تاریخی غیرفعال/جایگزین‌شده برای ماه‌های گذشته (جستجو از جدیدترین به قدیمی‌ترین)
+  for (let i = history.length - 1; i >= 0; i--) {
+    const h = history[i];
+    if (h.status === 'active') continue;
+    if (isInRange(h.startDate, h.endDate)) {
+      const found = contracts.find((c) => c.id === h.contractId);
       if (found) return found;
     }
   }
 
-  return contracts.find((c) => c.id === employee.currentContractId);
+  // اولویت ۴: قرارداد فعال فعلی پرسنل (در صورت عدم تطابق تاریخ با هیچ سابقه قدیمی)
+  if (employee.currentContractId) {
+    return contracts.find((c) => c.id === employee.currentContractId);
+  }
+
+  return undefined;
 }
 
 /**
