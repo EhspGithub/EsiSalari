@@ -51,7 +51,9 @@ import {
   saveDatabaseToIndexedDB,
 } from './utils/db';
 import {
+  calculateContractPartTimeCoefficient,
   calculateMonthlyPayroll,
+  getDefaultWorkingDaysList,
   getShiftRotationPercent,
   LEGAL_WEEKLY_HOURS,
   resolveContractForPeriod,
@@ -651,12 +653,75 @@ export default function App() {
   const handleSaveContract = (contract: EmploymentContractTemplate) => {
     setDb((prev) => {
       const exists = prev.contracts.some((c) => c.id === contract.id);
-      const tagged = { ...contract, isSeedData: false };
+      const daysList =
+        contract.workingDaysList && contract.workingDaysList.length > 0
+          ? [...contract.workingDaysList]
+          : getDefaultWorkingDaysList(contract.workingDaysPerWeek || 6);
+      const partTimeCoeff = Number(
+        calculateContractPartTimeCoefficient(contract.weeklyWorkHours).toFixed(4)
+      );
+      const tagged: EmploymentContractTemplate = {
+        ...contract,
+        workingDaysList: daysList,
+        workingDaysPerWeek: daysList.length,
+        partTimeCoefficient: partTimeCoeff,
+        isSeedData: false,
+      };
+
+      const nextContracts = exists
+        ? prev.contracts.map((c) => (c.id === contract.id ? tagged : c))
+        : [tagged, ...prev.contracts];
+
+      // اگر قالب قرارداد موجود ویرایش شده، تاریخ شروع/پایان و اسنپ‌شات قرارداد فعالِ پرسنل متصل را همگام کن
+      // (بدون دست‌زدن به تاریخ استخدام، تاریخچه جایگزین‌شده قبلی یا فیش‌های قطعی‌شده)
+      const nextEmployees = exists
+        ? prev.employees.map((emp) => {
+            if (emp.currentContractId !== tagged.id) return emp;
+            return {
+              ...emp,
+              contractType: tagged.contractType,
+              contractStartDate: tagged.validFrom,
+              contractEndDate: tagged.validTo,
+              contractHistory: (emp.contractHistory || []).map((h) =>
+                h.status === 'active' && h.contractId === tagged.id
+                  ? {
+                      ...h,
+                      contractTitle: tagged.title,
+                      contractCode: tagged.code,
+                      startDate: tagged.validFrom,
+                      endDate: tagged.validTo,
+                      weeklyWorkHoursSnapshot: tagged.weeklyWorkHours,
+                      dailyWorkHoursSnapshot: tagged.dailyWorkHours,
+                      workingDaysPerWeekSnapshot: daysList.length,
+                      workingDaysListSnapshot: daysList,
+                      partTimeCoefficientSnapshot: partTimeCoeff,
+                      payBasisSnapshot:
+                        tagged.payBasis ||
+                        (tagged.contractType === 'hourly' ? 'hourly' : 'monthly'),
+                      shiftPatternSnapshot: tagged.shiftPattern || 'fixed_morning',
+                      shiftRotationSnapshot: tagged.shiftRotationType,
+                      methodSnapshot: tagged.method,
+                      contractTypeSnapshot: tagged.contractType,
+                      referenceYearSnapshot: tagged.referenceYear,
+                      hourlyRateSnapshot: tagged.hourlyRate,
+                      baseMonthlySnapshot: tagged.baseMonthlySalary,
+                      seniorityMonthlySnapshot: tagged.seniorityMonthlySalary,
+                      housingSnapshot: tagged.housingOverride,
+                      grocerySnapshot: tagged.groceryOverride,
+                      marriageSnapshot: tagged.marriageOverride,
+                      specialConditionsSnapshot: tagged.specialConditions,
+                      contractBodyTextSnapshot: tagged.contractBodyText,
+                    }
+                  : h
+              ),
+            };
+          })
+        : prev.employees;
+
       return {
         ...prev,
-        contracts: exists
-          ? prev.contracts.map((c) => (c.id === contract.id ? tagged : c))
-          : [tagged, ...prev.contracts],
+        contracts: nextContracts,
+        employees: nextEmployees,
       };
     });
   };
@@ -712,14 +777,23 @@ export default function App() {
       const targetContract = prev.contracts.find((c) => c.id === newContractId);
       if (!targetContract) return prev;
 
+      const resolvedStart = startDate || targetContract.validFrom;
+      const resolvedEnd = endDate || targetContract.validTo;
+      const daysList =
+        targetContract.workingDaysList && targetContract.workingDaysList.length > 0
+          ? [...targetContract.workingDaysList]
+          : getDefaultWorkingDaysList(targetContract.workingDaysPerWeek || 6);
+      const partTimeCoeff = Number(
+        calculateContractPartTimeCoefficient(targetContract.weeklyWorkHours).toFixed(4)
+      );
+
       return {
         ...prev,
         employees: prev.employees.map((emp) => {
           if (emp.id !== empId) return emp;
-          const ws =
-            prev.workshops.find((w) => w.id === emp.workshopId) ||
-            prev.workshops[0] ||
-            EMPTY_WORKSHOP_FALLBACK;
+          const ws = emp.workshopId
+            ? prev.workshops.find((w) => w.id === emp.workshopId)
+            : undefined;
           const updatedOldHistory: EmployeeContractAssignment[] = (emp.contractHistory || []).map(
             (h) => (h.status === 'active' ? { ...h, status: 'replaced' as const } : h)
           );
@@ -728,14 +802,17 @@ export default function App() {
             contractId: targetContract.id,
             contractTitle: targetContract.title,
             contractCode: targetContract.code,
-            workshopId: ws.id,
-            workshopName: ws.name,
-            startDate,
-            endDate: endDate || targetContract.validTo,
+            workshopId: ws?.id || '',
+            workshopName: ws?.name || 'تعیین نشده',
+            startDate: resolvedStart,
+            endDate: resolvedEnd,
             status: 'active',
             baseMonthlySnapshot: targetContract.baseMonthlySalary,
             weeklyWorkHoursSnapshot: targetContract.weeklyWorkHours,
             dailyWorkHoursSnapshot: targetContract.dailyWorkHours,
+            workingDaysPerWeekSnapshot: daysList.length,
+            workingDaysListSnapshot: daysList,
+            partTimeCoefficientSnapshot: partTimeCoeff,
             payBasisSnapshot:
               targetContract.payBasis ||
               (targetContract.contractType === 'hourly' ? 'hourly' : 'monthly'),
@@ -761,20 +838,20 @@ export default function App() {
             departmentSnapshot: emp.department,
             maritalStatusSnapshot: emp.maritalStatus,
             childrenCountSnapshot: emp.childrenCount,
-            employerNameSnapshot: ws.employerName,
-            workshopSocialSecurityCodeSnapshot: ws.socialSecurityCode,
-            workshopNationalIdSnapshot: ws.nationalId,
-            workshopAddressSnapshot: ws.address,
-            workshopPhoneSnapshot: ws.phone,
+            employerNameSnapshot: ws?.employerName || '',
+            workshopSocialSecurityCodeSnapshot: ws?.socialSecurityCode || '',
+            workshopNationalIdSnapshot: ws?.nationalId || '',
+            workshopAddressSnapshot: ws?.address || '',
+            workshopPhoneSnapshot: ws?.phone || '',
             note: note || 'تمدید / تغییر قرارداد کاری',
-            assignedAt: startDate,
+            assignedAt: resolvedStart,
           };
           return {
             ...emp,
             currentContractId: targetContract.id,
             contractType: targetContract.contractType,
-            contractStartDate: startDate,
-            contractEndDate: endDate || targetContract.validTo,
+            contractStartDate: resolvedStart,
+            contractEndDate: resolvedEnd,
             contractHistory: [...updatedOldHistory, newEntry],
           };
         }),
@@ -1544,6 +1621,7 @@ export default function App() {
               onChangeEmployeeContract={handleChangeEmployeeContract}
               onToggleEmployeeActive={handleToggleEmployeeActive}
               onDeleteEmployeeWithoutHistory={handleDeleteEmployeeWithoutHistory}
+              onNavigateToContracts={() => handleSelectNavTab('contracts')}
               externalOpenEmployeeId={externalOpenEmployeeId}
             />
           )}

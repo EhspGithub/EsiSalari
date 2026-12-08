@@ -39,6 +39,7 @@ import {
   calculateMonthlyDutyHours,
   calculateMonthlyPayroll,
   computeAttendanceDeficitBreakdown,
+  formatPartTimeCoefficientPercent,
   getContractDailyWorkHours,
   getContractWorkingDaysPerWeek,
   getShiftPatternLabel,
@@ -283,7 +284,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   }, [selectedEmployee, workshops]);
 
   const sourceRecord = savedAttendance || fallbackAttendance;
-  const periodKey = `${selectedEmployee?.id || ''}-${selectedYear}-${selectedMonth}-${savedAttendance?.submittedAt || savedAttendance?.status || savedAttendance?.id || 'draft'}`;
+  const periodKey = `${selectedEmployee?.id || ''}-${selectedYear}-${selectedMonth}-${savedAttendance?.submittedAt || savedAttendance?.status || savedAttendance?.id || 'draft'}-${resolvedContract?.id || 'none'}-${resolvedContract?.weeklyWorkHours || 0}-${resolvedContract?.dailyWorkHours || 0}-${resolvedContract?.workingDaysPerWeek || 0}-${resolvedContract?.shiftRotationType || 'fixed'}-${resolvedContract?.validFrom || ''}-${resolvedContract?.validTo || ''}-${resolvedContract?.updatedAt || ''}`;
 
   const [attDraft, setAttDraft] = useState<AttendanceRecord | undefined>(() =>
     sourceRecord ? buildInitialDraft(sourceRecord, resolvedContract, currentLaw) : undefined
@@ -1466,7 +1467,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                   <div className="px-3 py-1.5 rounded-lg bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 flex items-center gap-1.5 tabular-nums">
                     <span className="text-slate-600 dark:text-slate-400">ضریب پاره‌وقت:</span>
                     <strong className="font-extrabold text-[#163B6D] dark:text-sky-300">
-                      {toPersianDigits((livePayroll.partTimeCoefficient * 100).toFixed(2))}٪
+                      {toPersianDigits(formatPartTimeCoefficientPercent(resolvedContract.weeklyWorkHours))}٪
                     </strong>
                   </div>
 
@@ -1485,15 +1486,15 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                   </div>
 
                   <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5 tabular-nums">
-                    <span className="text-slate-500">شروع / نرخ ساعت:</span>
+                    <span className="text-slate-500">بازه قرارداد / نرخ ساعت:</span>
                     <strong className="font-bold text-slate-800 dark:text-slate-200">
-                      {toPersianDigits(selectedEmployee.contractStartDate || resolvedContract.validFrom)} · {formatToman(livePayroll.normalHourlyRate)} ت
+                      {toPersianDigits(resolvedContract.validFrom)} تا {toPersianDigits(resolvedContract.validTo)} · {formatToman(livePayroll.normalHourlyRate)} ت
                     </strong>
                   </div>
                 </div>
               ) : (
                 <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-800 dark:text-rose-200 font-semibold">
-                  برای این کارمند در دوره انتخابی قرارداد معتبری یافت نشد. از بخش «پرسنل و کارگاه» قرارداد فعال را متصل کنید.
+                  برای این کارمند در دوره انتخابی قرارداد معتبری یافت نشد. از بخش «پرسنل» قرارداد فعال را به این کارمند متصل کنید.
                 </div>
               )}
             </div>

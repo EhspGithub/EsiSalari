@@ -16,7 +16,13 @@ import {
   Workshop,
 } from '../types/payroll';
 import { formatToman, toPersianDigits } from './numberToPersianWords';
-import { getShiftRotationLabel, splitPersianFullName, syncSalaryItemConfigsFromAnnualLaw } from './payrollEngine';
+import {
+  calculateContractPartTimeCoefficient,
+  getDefaultWorkingDaysList,
+  getShiftRotationLabel,
+  splitPersianFullName,
+  syncSalaryItemConfigsFromAnnualLaw,
+} from './payrollEngine';
 import { normalizeLegacyLoanRecord } from './loanEngine';
 import { BUILD_APP_VERSION } from './appVersion';
 
@@ -2210,7 +2216,11 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
     : defaults.contracts;
 
   const contracts: EmploymentContractTemplate[] = rawContracts.map((c) => {
-    const workingDaysPerWeek = c.workingDaysPerWeek && c.workingDaysPerWeek > 0 ? c.workingDaysPerWeek : 6;
+    const inferredDaysList =
+      Array.isArray(c.workingDaysList) && c.workingDaysList.length > 0
+        ? c.workingDaysList
+        : getDefaultWorkingDaysList(c.workingDaysPerWeek && c.workingDaysPerWeek > 0 ? c.workingDaysPerWeek : 6);
+    const workingDaysPerWeek = inferredDaysList.length;
     const weekly = c.weeklyWorkHours || 44;
     const inferredDaily =
       c.dailyWorkHours && c.dailyWorkHours > 0
@@ -2227,10 +2237,15 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
         : c.shiftRotationType === 'night_combo'
         ? 'rotating_morning_night'
         : 'fixed_morning');
+    const computedPartTimeCoeff = Number(calculateContractPartTimeCoefficient(weekly).toFixed(4));
     return {
       ...c,
       payBasis: c.payBasis || (c.contractType === 'hourly' ? 'hourly' : 'monthly'),
       workingDaysPerWeek,
+      workingDaysList: inferredDaysList,
+      isWeeklyWorkHoursManual:
+        typeof c.isWeeklyWorkHoursManual === 'boolean' ? c.isWeeklyWorkHoursManual : false,
+      partTimeCoefficient: computedPartTimeCoeff,
       dailyWorkHours: inferredDaily,
       shiftPattern: inferredShiftPattern,
       requiresVerifiedShiftRotation:
@@ -2272,11 +2287,12 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
     };
   });
 
-  // مهاجرت پرسنل به ساختار متصل به قرارداد، تاریخچه قراردادها و برچسب isSeedData
+  // مهاجرت پرسنل به ساختار متصل به قرارداد (با پشتیبانی کامل از پرسنل بدون قرارداد و بدون کارگاه)
   const migratedEmployees: Employee[] = rawEmployeesSource.map((emp) => {
     const inferredSeed =
       typeof emp.isSeedData === 'boolean' ? emp.isSeedData : KNOWN_SEED_EMPLOYEE_IDS.has(emp.id);
 
+    const hasExplicitEmptyWorkshop = emp.workshopId === '';
     let resolvedWorkshopId = emp.workshopId;
     if (
       resolvedWorkshopId === 'ws-parsian-2' &&
@@ -2284,20 +2300,34 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
     ) {
       resolvedWorkshopId = emp.id === 'emp-1028' ? 'ws-parsian-3' : workshops[0]?.id || 'ws-parsian-1';
     }
-    const ws = workshops.find((w) => w.id === resolvedWorkshopId) || workshops[0];
+    const ws = hasExplicitEmptyWorkshop
+      ? undefined
+      : workshops.find((w) => w.id === resolvedWorkshopId) || (inferredSeed ? workshops[0] : undefined);
 
-    const assignedContractId =
-      emp.currentContractId && contracts.some((c) => c.id === emp.currentContractId)
-        ? emp.currentContractId
-        : emp.agreedBaseMonthly === 38000000
-        ? 'cnt-custom-manager'
-        : emp.agreedBaseMonthly === 30000000
-        ? 'cnt-custom-tech-senior'
-        : contracts[0]?.id || '';
+    const hasExplicitEmptyContract =
+      emp.currentContractId === '' &&
+      emp.agreedBaseMonthly === undefined &&
+      (!Array.isArray(emp.contractHistory) || emp.contractHistory.length === 0);
 
-    const assignedContract = contracts.find((c) => c.id === assignedContractId) || contracts[0];
-    const start = emp.contractStartDate || emp.startDate || '1404/01/01';
-    const end = emp.contractEndDate || '1404/12/29';
+    const assignedContractId = hasExplicitEmptyContract
+      ? ''
+      : emp.currentContractId && contracts.some((c) => c.id === emp.currentContractId)
+      ? emp.currentContractId
+      : emp.agreedBaseMonthly === 38000000
+      ? 'cnt-custom-manager'
+      : emp.agreedBaseMonthly === 30000000
+      ? 'cnt-custom-tech-senior'
+      : emp.currentContractId === ''
+      ? ''
+      : contracts[0]?.id || '';
+
+    const assignedContract = assignedContractId
+      ? contracts.find((c) => c.id === assignedContractId)
+      : undefined;
+    const start = assignedContract
+      ? emp.contractStartDate || assignedContract.validFrom || emp.startDate || '1404/01/01'
+      : '';
+    const end = assignedContract ? emp.contractEndDate || assignedContract.validTo || '1404/12/29' : '';
 
     const rawHistory =
       Array.isArray(emp.contractHistory) && emp.contractHistory.length > 0
@@ -2315,20 +2345,24 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
             }
             return h;
           })
-        : assignedContract && ws
+        : assignedContract
         ? [
             {
               id: `hist-migrated-${emp.id}`,
               contractId: assignedContract.id,
               contractTitle: assignedContract.title,
               contractCode: assignedContract.code,
-              workshopId: ws.id,
-              workshopName: ws.name,
+              workshopId: ws?.id || '',
+              workshopName: ws?.name || 'تعیین‌نشده',
               startDate: start,
               endDate: end,
               status: emp.isActive ? ('active' as const) : ('terminated' as const),
               baseMonthlySnapshot: emp.agreedBaseMonthly ?? assignedContract.baseMonthlySalary,
               weeklyWorkHoursSnapshot: assignedContract.weeklyWorkHours,
+              dailyWorkHoursSnapshot: assignedContract.dailyWorkHours,
+              workingDaysPerWeekSnapshot: assignedContract.workingDaysPerWeek,
+              workingDaysListSnapshot: assignedContract.workingDaysList,
+              partTimeCoefficientSnapshot: assignedContract.partTimeCoefficient,
               shiftRotationSnapshot: assignedContract.shiftRotationType,
               note: 'تبدیل خودکار و امن از نسخه قبلی',
               assignedAt: start,
@@ -2349,6 +2383,11 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
         housingSnapshot: h.housingSnapshot ?? cnt?.housingOverride,
         grocerySnapshot: h.grocerySnapshot ?? cnt?.groceryOverride,
         marriageSnapshot: h.marriageSnapshot ?? cnt?.marriageOverride,
+        workingDaysPerWeekSnapshot: h.workingDaysPerWeekSnapshot ?? cnt?.workingDaysPerWeek,
+        workingDaysListSnapshot: h.workingDaysListSnapshot ?? cnt?.workingDaysList,
+        partTimeCoefficientSnapshot:
+          h.partTimeCoefficientSnapshot ??
+          Number(calculateContractPartTimeCoefficient(h.weeklyWorkHoursSnapshot || cnt?.weeklyWorkHours || 44).toFixed(4)),
         specialConditionsSnapshot: h.specialConditionsSnapshot ?? cnt?.specialConditions,
         contractBodyTextSnapshot: h.contractBodyTextSnapshot ?? cnt?.contractBodyText,
         employeeFullNameSnapshot: h.employeeFullNameSnapshot ?? emp.fullName,
@@ -2376,8 +2415,8 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
       ...emp,
       firstName: splitName.firstName,
       lastName: splitName.lastName,
-      workshopId: ws?.id || emp.workshopId,
-      currentContractId: assignedContract?.id || emp.currentContractId,
+      workshopId: hasExplicitEmptyWorkshop ? '' : ws?.id || emp.workshopId || '',
+      currentContractId: assignedContract?.id || '',
       contractStartDate: start,
       contractEndDate: end,
       contractHistory: history,
