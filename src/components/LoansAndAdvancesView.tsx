@@ -833,23 +833,23 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
           </div>
         )}
 
-        {/* نوار بالای صفحه جزئیات */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+        {/* نوار بالای صفحه جزئیات با پس‌زمینه آبی تیره سازمانی یکپارچه */}
+        <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setSelectedLoanId(null)}
-              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white border border-rose-400/40 text-xs font-extrabold cursor-pointer shrink-0 shadow-xs"
             >
               <ArrowRight className="w-4 h-4" />
               <span>بازگشت به فهرست</span>
             </button>
             <div className="min-w-0">
-              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white truncate">
+              <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
                 {selectedLoan.title}
               </h2>
-              <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
-                <span className="font-bold text-slate-700 dark:text-slate-300">
+              <div className="text-xs text-sky-100/90 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
+                <span className="font-bold text-white">
                   {empDisp.fullName}
                 </span>
                 <span>·</span>
@@ -857,19 +857,19 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
                 {empDisp.isDeleted && (
                   <>
                     <span>·</span>
-                    <span className="text-rose-600 font-bold">کارمند حذف‌شده (سابقه محفوظ)</span>
+                    <span className="text-rose-200 font-bold">کارمند حذف‌شده (سابقه محفوظ)</span>
                   </>
                 )}
                 {!empDisp.isDeleted && empDisp.isInactive && (
                   <>
                     <span>·</span>
-                    <span className="text-amber-600 font-bold">کارمند غیرفعال</span>
+                    <span className="text-amber-200 font-bold">کارمند غیرفعال</span>
                   </>
                 )}
                 <span>·</span>
                 <span>{getFacilityTypeLabel(selectedLoan.type)}</span>
                 <span>·</span>
-                <span className="font-bold text-[#163B6D] dark:text-sky-300">
+                <span className="font-bold text-amber-300">
                   {getLoanFacilityStatusLabel(selectedLoan.status)}
                 </span>
               </div>
@@ -880,7 +880,7 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
             <button
               type="button"
               onClick={() => openEditFacilityModal(selectedLoan)}
-              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-xs font-bold text-white cursor-pointer whitespace-nowrap"
             >
               <Edit3 className="w-3.5 h-3.5" />
               <span>ویرایش مشخصات</span>
@@ -896,7 +896,7 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
                     setForgiveReason('');
                     setShowForgivenessModal(true);
                   }}
-                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-amber-400 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-950/30 text-xs font-bold cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold cursor-pointer whitespace-nowrap"
                 >
                   <Gift className="w-3.5 h-3.5" />
                   <span>ثبت بخشودگی</span>
@@ -909,7 +909,7 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
                     setEarlySettleReason('');
                     setShowEarlySettleModal(true);
                   }}
-                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white border border-emerald-400/30 text-xs font-bold cursor-pointer whitespace-nowrap"
                 >
                   <Zap className="w-3.5 h-3.5" />
                   <span>تسویه زودتر از موعد</span>
@@ -921,7 +921,7 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
               <button
                 type="button"
                 onClick={() => onJumpToAttendance(selectedLoan.employeeId, selectedYear, selectedMonth)}
-                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-white text-[#12335D] hover:bg-sky-50 text-xs font-bold cursor-pointer whitespace-nowrap"
               >
                 <Calendar className="w-3.5 h-3.5" />
                 <span>ثبت کسر در کارکرد ماهانه</span>

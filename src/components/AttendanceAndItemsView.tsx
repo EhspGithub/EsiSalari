@@ -1187,14 +1187,16 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   if (showPayslipPreview) {
     return (
       <div className="space-y-4">
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3 no-print">
+        <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm p-4 flex flex-wrap items-center justify-between gap-3 no-print">
           <div className="flex items-center gap-2.5">
-            <Eye className="w-5 h-5 text-[#163B6D] dark:text-sky-400 shrink-0" />
+            <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
+              <Eye className="w-4 h-4" />
+            </div>
             <div>
-              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+              <h3 className="text-sm font-extrabold text-white">
                 پیش‌نمایش کامل فیش حقوقی — {selectedEmployee.fullName} ({getMonthName(selectedMonth)} {toPersianDigits(selectedYear)})
               </h3>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-sky-100/90 mt-0.5">
                 {hasUnsavedChanges
                   ? 'محاسبه‌شده بر اساس تغییرات ذخیره‌نشده فرم کارکرد (برای ذخیره از دکمه‌های زیر استفاده کنید).'
                   : isSavedDraft
@@ -1210,7 +1212,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
             <button
               type="button"
               onClick={() => setShowPayslipPreview(false)}
-              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-amber-400 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-amber-900 dark:text-amber-200 text-xs font-bold cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-extrabold cursor-pointer"
             >
               <ArrowRight className="w-4 h-4" />
               <span>بازگشت به ویرایش کارکرد</span>
@@ -1220,7 +1222,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleSaveRecord('draft')}
-                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 text-slate-800 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-bold cursor-pointer"
               >
                 <FileEdit className="w-3.5 h-3.5" />
                 <span>ثبت موقت</span>
@@ -1231,7 +1233,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleSaveRecord('final')}
-                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold cursor-pointer"
+                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white border border-emerald-400/30 text-xs font-bold cursor-pointer"
               >
                 <Save className="w-3.5 h-3.5" />
                 <span>ثبت نهایی</span>
