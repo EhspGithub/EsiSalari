@@ -36,11 +36,13 @@ import {
   Workshop,
 } from '../types/payroll';
 import {
+  calculateMonthlyDutyBreakdown,
   calculateMonthlyDutyHours,
   calculateMonthlyPayroll,
   computeAttendanceDeficitBreakdown,
   formatPartTimeCoefficientPercent,
   getContractDailyWorkHours,
+  getContractWorkingDaysList,
   getContractWorkingDaysPerWeek,
   getShiftPatternLabel,
   getShiftRotationLabel,
@@ -113,23 +115,34 @@ const CONTRACT_TYPE_LABELS: Record<string, string> = {
 function buildInitialDraft(
   base: AttendanceRecord,
   contract: EmploymentContractTemplate | undefined,
-  law: AnnualLaw
+  law: AnnualLaw,
+  employee?: Employee
 ): AttendanceRecord {
   const weeklyHours = contract?.weeklyWorkHours ?? base.weeklyWorkHours ?? LEGAL_WEEKLY_HOURS;
-  const dailyHours = getContractDailyWorkHours(contract, law);
-  const workingDaysPerWeek = getContractWorkingDaysPerWeek(contract);
-  const standardMonthDays = base.standardMonthDays || 30;
-  const actualWorkDays = base.actualWorkDays ?? standardMonthDays;
-  const weeklyPaidFridays = base.weeklyPaidFridays ?? 4;
-  const officialHolidayDays = base.officialHolidayDays ?? 1;
+  const dailyHours = getContractDailyWorkHours(contract, law, employee);
+  const workingDaysList = getContractWorkingDaysList(contract, employee);
+  const workingDaysPerWeek = workingDaysList.length;
 
-  const autoDuty = calculateMonthlyDutyHours({
-    calendarEmploymentDays: actualWorkDays,
-    weeklyPaidFridays,
-    officialHolidayDays,
+  const baseCalendar = calculateMonthlyDutyBreakdown({
+    year: base.year,
+    month: base.month,
+    calendarEmploymentDays: base.actualWorkDays,
+    weeklyPaidFridays: base.weeklyPaidFridays,
+    officialHolidayDays: base.officialHolidayDays ?? 0,
     dailyWorkHours: dailyHours,
     workingDaysPerWeek,
+    workingDaysList,
+    contractStartDate: employee?.contractStartDate || contract?.validFrom,
+    contractEndDate: employee?.contractEndDate || contract?.validTo,
+    hireDate: employee?.hireDate || employee?.startDate,
   });
+
+  const standardMonthDays = base.standardMonthDays || baseCalendar.monthDays;
+  const actualWorkDays = base.actualWorkDays ?? baseCalendar.employedDays;
+  const weeklyPaidFridays = base.weeklyPaidFridays ?? baseCalendar.calendarFridaysCount;
+  const officialHolidayDays = base.officialHolidayDays ?? 0;
+
+  const autoDuty = baseCalendar.monthlyDutyHours;
 
   const monthlyDutyHours =
     base.monthlyDutyHours !== undefined && base.monthlyDutyHours > 0
@@ -284,10 +297,12 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   }, [selectedEmployee, workshops]);
 
   const sourceRecord = savedAttendance || fallbackAttendance;
-  const periodKey = `${selectedEmployee?.id || ''}-${selectedYear}-${selectedMonth}-${savedAttendance?.submittedAt || savedAttendance?.status || savedAttendance?.id || 'draft'}-${resolvedContract?.id || 'none'}-${resolvedContract?.weeklyWorkHours || 0}-${resolvedContract?.dailyWorkHours || 0}-${resolvedContract?.workingDaysPerWeek || 0}-${resolvedContract?.shiftRotationType || 'fixed'}-${resolvedContract?.validFrom || ''}-${resolvedContract?.validTo || ''}-${resolvedContract?.updatedAt || ''}`;
+  const periodKey = `${selectedEmployee?.id || ''}-${selectedYear}-${selectedMonth}-${savedAttendance?.submittedAt || savedAttendance?.status || savedAttendance?.id || 'draft'}-${resolvedContract?.id || 'none'}-${resolvedContract?.weeklyWorkHours || 0}-${resolvedContract?.dailyWorkHours || 0}-${resolvedContract?.workingDaysPerWeek || 0}-${(resolvedContract?.workingDaysList || []).join(',')}-${resolvedContract?.shiftRotationType || 'fixed'}-${resolvedContract?.validFrom || ''}-${resolvedContract?.validTo || ''}-${resolvedContract?.updatedAt || ''}`;
 
   const [attDraft, setAttDraft] = useState<AttendanceRecord | undefined>(() =>
-    sourceRecord ? buildInitialDraft(sourceRecord, resolvedContract, currentLaw) : undefined
+    sourceRecord
+      ? buildInitialDraft(sourceRecord, resolvedContract, currentLaw, selectedEmployee)
+      : undefined
   );
   const [dutyAutoSync, setDutyAutoSync] = useState<boolean>(true);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
@@ -300,7 +315,12 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   // همگام‌سازی پیش‌نویس فقط هنگام تغییر کارمند، سال، ماه یا نسخه ذخیره‌شده
   useEffect(() => {
     if (sourceRecord) {
-      const initialized = buildInitialDraft(sourceRecord, resolvedContract, currentLaw);
+      const initialized = buildInitialDraft(
+        sourceRecord,
+        resolvedContract,
+        currentLaw,
+        selectedEmployee
+      );
       setAttDraft(initialized);
       setDutyAutoSync(true);
       setHasUnsavedChanges(false);
@@ -314,24 +334,43 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   }, [periodKey]);
 
   const contractDailyHours = useMemo(
-    () => getContractDailyWorkHours(resolvedContract, currentLaw),
-    [resolvedContract, currentLaw]
+    () => getContractDailyWorkHours(resolvedContract, currentLaw, selectedEmployee),
+    [resolvedContract, currentLaw, selectedEmployee]
+  );
+  const contractWorkingDaysList = useMemo(
+    () => getContractWorkingDaysList(resolvedContract, selectedEmployee),
+    [resolvedContract, selectedEmployee]
   );
   const contractWorkingDaysPerWeek = useMemo(
-    () => getContractWorkingDaysPerWeek(resolvedContract),
-    [resolvedContract]
+    () => getContractWorkingDaysPerWeek(resolvedContract, selectedEmployee),
+    [resolvedContract, selectedEmployee]
   );
 
-  const autoCalendarDutyHours = useMemo(() => {
-    if (!attDraft) return 0;
-    return calculateMonthlyDutyHours({
+  const calendarDutyBreakdown = useMemo(() => {
+    if (!attDraft) return undefined;
+    return calculateMonthlyDutyBreakdown({
+      year: attDraft.year,
+      month: attDraft.month,
       calendarEmploymentDays: attDraft.actualWorkDays,
       weeklyPaidFridays: attDraft.weeklyPaidFridays,
       officialHolidayDays: attDraft.officialHolidayDays,
       dailyWorkHours: contractDailyHours,
       workingDaysPerWeek: contractWorkingDaysPerWeek,
+      workingDaysList: contractWorkingDaysList,
+      contractStartDate: selectedEmployee?.contractStartDate || resolvedContract?.validFrom,
+      contractEndDate: selectedEmployee?.contractEndDate || resolvedContract?.validTo,
+      hireDate: selectedEmployee?.hireDate || selectedEmployee?.startDate,
     });
-  }, [attDraft, contractDailyHours, contractWorkingDaysPerWeek]);
+  }, [
+    attDraft,
+    contractDailyHours,
+    contractWorkingDaysPerWeek,
+    contractWorkingDaysList,
+    selectedEmployee,
+    resolvedContract,
+  ]);
+
+  const autoCalendarDutyHours = calendarDutyBreakdown?.monthlyDutyHours ?? 0;
 
   const deficitBreakdown = useMemo(() => {
     if (!attDraft) return undefined;
@@ -339,8 +378,9 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
       attendance: attDraft,
       contract: resolvedContract,
       law: currentLaw,
+      employee: selectedEmployee,
     });
-  }, [attDraft, resolvedContract, currentLaw]);
+  }, [attDraft, resolvedContract, currentLaw, selectedEmployee]);
 
   const hasFinalizedRecord = Boolean(finalizedRecord);
   const isLocked = hasFinalizedRecord && !editingFinalizedUnlocked;
@@ -511,11 +551,17 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
       }
       if (dutyAutoSync) {
         const nextDuty = calculateMonthlyDutyHours({
+          year: next.year,
+          month: next.month,
           calendarEmploymentDays: next.actualWorkDays,
           weeklyPaidFridays: next.weeklyPaidFridays,
           officialHolidayDays: next.officialHolidayDays,
           dailyWorkHours: contractDailyHours,
           workingDaysPerWeek: contractWorkingDaysPerWeek,
+          workingDaysList: contractWorkingDaysList,
+          contractStartDate: selectedEmployee?.contractStartDate || resolvedContract?.validFrom,
+          contractEndDate: selectedEmployee?.contractEndDate || resolvedContract?.validTo,
+          hireDate: selectedEmployee?.hireDate || selectedEmployee?.startDate,
         });
         const prevWasSyncedToDuty =
           prev.scheduledWorkHours === undefined ||
@@ -531,7 +577,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
   const handleResetToSaved = () => {
     if (!sourceRecord) return;
-    setAttDraft(buildInitialDraft(sourceRecord, resolvedContract, currentLaw));
+    setAttDraft(buildInitialDraft(sourceRecord, resolvedContract, currentLaw, selectedEmployee));
     setDutyAutoSync(true);
     setHasUnsavedChanges(false);
     setEditingFinalizedUnlocked(false);
@@ -1410,6 +1456,143 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
           onSubmit={(e) => handleSaveRecord('final', e)}
           className="xl:col-span-7 space-y-4 min-w-0"
         >
+          {/* خلاصه محاسباتی پویا بالای فرم ثبت کارکرد (تفکیک تقویم، موظفی، برنامه کارفرما و کارکرد واقعی) */}
+          {calendarDutyBreakdown && (
+            <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden">
+              <div className="bg-gradient-to-b from-[#0E284D] via-[#153D73] to-[#235898] dark:from-[#0B1E38] dark:via-[#12325D] dark:to-[#1B467C] text-white px-4 py-2.5 sm:px-5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <CalendarDays className="w-4 h-4 text-sky-200 shrink-0" />
+                  <h3 className="text-xs sm:text-sm font-extrabold text-white">
+                    خلاصه محاسباتی تقویم و کارکرد — {getMonthName(selectedMonth)}{' '}
+                    {toPersianDigits(selectedYear)}
+                  </h3>
+                </div>
+                <span className="text-[10.5px] font-bold text-sky-100 bg-white/15 border border-white/20 px-2.5 py-0.5 rounded-md tabular-nums">
+                  {toPersianDigits(calendarDutyBreakdown.netWorkingDays)} روز کاری قرارداد ×{' '}
+                  {toPersianDigits(Number(contractDailyHours.toFixed(2)))} س ={' '}
+                  {toPersianDigits(deficitBreakdown.monthlyDutyHours)} ساعت موظفی
+                </span>
+              </div>
+
+              <div className="p-3 sm:p-3.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 text-[11px] tabular-nums">
+                  <div className="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between gap-1">
+                    <span className="text-slate-500 dark:text-slate-400">مبنای محاسبه:</span>
+                    <strong className="font-extrabold text-slate-900 dark:text-white">
+                      {toPersianDigits(attDraft.standardMonthDays)} روز
+                    </strong>
+                  </div>
+
+                  <div className="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between gap-1">
+                    <span className="text-slate-500 dark:text-slate-400">اشتغال تقویمی:</span>
+                    <strong className="font-extrabold text-slate-900 dark:text-white">
+                      {toPersianDigits(attDraft.actualWorkDays)} روز
+                    </strong>
+                  </div>
+
+                  <div className="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between gap-1">
+                    <span className="text-slate-500 dark:text-slate-400">تعداد جمعه‌ها:</span>
+                    <strong className="font-extrabold text-slate-900 dark:text-white">
+                      {toPersianDigits(calendarDutyBreakdown.effectiveFridaysCount)} روز
+                    </strong>
+                  </div>
+
+                  <div className="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between gap-1">
+                    <span className="text-slate-500 dark:text-slate-400">
+                      {calendarDutyBreakdown.nonWorkingContractDayNames.length === 1 &&
+                      calendarDutyBreakdown.nonWorkingContractDayNames[0] === 'پنجشنبه'
+                        ? 'پنجشنبه‌های غیرکاری:'
+                        : 'روزهای غیرکاری:'}
+                    </span>
+                    <strong className="font-extrabold text-slate-900 dark:text-white">
+                      {toPersianDigits(calendarDutyBreakdown.nonWorkingContractDaysCount)} روز
+                    </strong>
+                  </div>
+
+                  <div className="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between gap-1">
+                    <span className="text-slate-500 dark:text-slate-400">روزهای کاری قرارداد:</span>
+                    <strong className="font-extrabold text-[#163B6D] dark:text-sky-300">
+                      {toPersianDigits(calendarDutyBreakdown.netWorkingDays)} روز
+                    </strong>
+                  </div>
+
+                  <div className="px-2.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between gap-1">
+                    <span className="text-slate-500 dark:text-slate-400">ساعت کار روزانه:</span>
+                    <strong className="font-extrabold text-slate-900 dark:text-white">
+                      {toPersianDigits(Number(contractDailyHours.toFixed(2)))} ساعت
+                    </strong>
+                  </div>
+
+                  <div className="px-2.5 py-2 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 flex items-center justify-between gap-1">
+                    <span className="text-blue-800 dark:text-blue-200 font-semibold">ساعت موظفی:</span>
+                    <strong className="font-extrabold text-blue-900 dark:text-white">
+                      {toPersianDigits(deficitBreakdown.monthlyDutyHours)} ساعت
+                    </strong>
+                  </div>
+
+                  <div className="px-2.5 py-2 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex items-center justify-between gap-1">
+                    <span className="text-emerald-800 dark:text-emerald-200 font-semibold">
+                      برنامه کارفرما:
+                    </span>
+                    <strong className="font-extrabold text-emerald-900 dark:text-white">
+                      {toPersianDigits(deficitBreakdown.scheduledWorkHours)} ساعت
+                    </strong>
+                  </div>
+
+                  <div className="px-2.5 py-2 rounded-xl bg-slate-100/80 dark:bg-slate-800 border border-slate-300/80 dark:border-slate-700 flex items-center justify-between gap-1">
+                    <span className="text-slate-700 dark:text-slate-300 font-semibold">کارکرد واقعی:</span>
+                    <strong className="font-extrabold text-slate-900 dark:text-white">
+                      {toPersianDigits(attDraft.actualWorkHours)} ساعت
+                    </strong>
+                  </div>
+
+                  <div className="px-2.5 py-2 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-900 flex items-center justify-between gap-1">
+                    <span className="text-indigo-800 dark:text-indigo-200 font-semibold">اضافه‌کاری:</span>
+                    <strong className="font-extrabold text-indigo-900 dark:text-white">
+                      {attDraft.overtimeHours > 0
+                        ? `${toPersianDigits(attDraft.overtimeHours)} ساعت`
+                        : deficitBreakdown.suggestedOvertimeHours > 0
+                        ? `${toPersianDigits(deficitBreakdown.suggestedOvertimeHours)} س پیشنهادی`
+                        : 'صفر'}
+                    </strong>
+                  </div>
+
+                  <div
+                    className={`px-2.5 py-2 rounded-xl border flex items-center justify-between gap-1 ${
+                      deficitBreakdown.unapprovedDeficitHours > 0
+                        ? 'bg-amber-50/80 dark:bg-amber-950/35 border-amber-300 dark:border-amber-800'
+                        : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200/80 dark:border-slate-700/80'
+                    }`}
+                  >
+                    <span className="text-amber-800 dark:text-amber-200 font-semibold">
+                      تعیین‌تکلیف‌نشده:
+                    </span>
+                    <strong className="font-extrabold text-amber-900 dark:text-amber-100">
+                      {deficitBreakdown.unapprovedDeficitHours > 0
+                        ? `${toPersianDigits(deficitBreakdown.unapprovedDeficitHours)} ساعت`
+                        : 'صفر'}
+                    </strong>
+                  </div>
+
+                  <div
+                    className={`px-2.5 py-2 rounded-xl border flex items-center justify-between gap-1 ${
+                      deficitBreakdown.deductibleDeficitHours > 0
+                        ? 'bg-rose-50/80 dark:bg-rose-950/35 border-rose-300 dark:border-rose-800'
+                        : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200/80 dark:border-slate-700/80'
+                    }`}
+                  >
+                    <span className="text-rose-800 dark:text-rose-200 font-semibold">کسری قابل کسر:</span>
+                    <strong className="font-extrabold text-rose-900 dark:text-rose-100">
+                      {deficitBreakdown.deductibleDeficitHours > 0
+                        ? `${toPersianDigits(deficitBreakdown.deductibleDeficitHours)} ساعت`
+                        : 'صفر'}
+                    </strong>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
           {/* بخش الف: اطلاعات قرارداد فعال (فقط خواندنی) */}
           <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden">
             <div className="bg-gradient-to-b from-[#0E284D] via-[#153D73] to-[#235898] dark:from-[#0B1E38] dark:via-[#12325D] dark:to-[#1B467C] text-white px-4 py-2.5 sm:px-5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
@@ -1461,6 +1644,13 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                     <span className="text-slate-500">ساعات روزانه:</span>
                     <strong className="font-extrabold text-slate-900 dark:text-white">
                       {toPersianDigits(Number(contractDailyHours.toFixed(2)))} س ({toPersianDigits(contractWorkingDaysPerWeek)} روز)
+                    </strong>
+                  </div>
+
+                  <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5 sm:col-span-2 lg:col-span-2">
+                    <span className="text-slate-500 shrink-0">روزهای کاری قرارداد:</span>
+                    <strong className="font-bold text-slate-800 dark:text-slate-200 truncate">
+                      {contractWorkingDaysList.join('، ')}
                     </strong>
                   </div>
 
@@ -1572,11 +1762,16 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                   }
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
                 />
+                <span className="block text-[10px] text-slate-500 mt-0.5 truncate">
+                  تقویم {getMonthName(selectedMonth)}:{' '}
+                  {toPersianDigits(calendarDutyBreakdown?.calendarFridaysCount ?? attDraft.weeklyPaidFridays)}{' '}
+                  جمعه
+                </span>
               </div>
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  تعطیلات رسمی ماه
+                  تعطیلات رسمی در روز کاری
                 </label>
                 <input
                   type="number"
@@ -1589,6 +1784,9 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                   }
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
                 />
+                <span className="block text-[10px] text-slate-500 mt-0.5 truncate">
+                  کسر از موظفی بدون غیبت
+                </span>
               </div>
             </div>
 
@@ -1596,7 +1794,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                    ساعات موظفی ماهانه
+                    ساعت موظفی ماهانه (تعهد قراردادی)
                   </label>
                   {!dutyAutoSync && !isLocked && (
                     <button
@@ -1629,26 +1827,16 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                   }}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50/50 dark:bg-slate-800 text-xs font-extrabold tabular-nums disabled:opacity-60"
                 />
-                <div className="flex items-center gap-1.5 text-[10px] text-slate-500 mt-1 flex-wrap">
-                  <span>فرمول تقویمی:</span>
-                  <span
-                    dir="ltr"
-                    className="inline-block font-mono font-bold text-slate-700 dark:text-slate-300 tabular-nums"
-                  >
-                    {toPersianDigits(Number(contractDailyHours.toFixed(2)))} × (
-                    {toPersianDigits(attDraft.actualWorkDays)} -{' '}
-                    {toPersianDigits(attDraft.weeklyPaidFridays)} -{' '}
-                    {toPersianDigits(attDraft.officialHolidayDays)}) ={' '}
-                    {toPersianDigits(autoCalendarDutyHours)}
-                  </span>
-                  <span>ساعت</span>
+                <div className="text-[10px] text-slate-600 dark:text-slate-400 mt-1 leading-relaxed tabular-nums">
+                  <span className="font-bold text-[#163B6D] dark:text-sky-300">تقاطع تقویم و قرارداد: </span>
+                  <span>{calendarDutyBreakdown?.formulaText}</span>
                 </div>
               </div>
 
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                    ساعات برنامه‌ریزی‌شده کارفرما
+                    ساعت برنامه‌ریزی‌شده کارفرما
                   </label>
                   {!isLocked &&
                     Math.abs(
@@ -1665,7 +1853,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                         }
                         className="text-[10px] font-bold text-blue-600 hover:underline cursor-pointer"
                       >
-                        همسان با موظفی
+                        همسان با موظفی ({toPersianDigits(attDraft.monthlyDutyHours ?? autoCalendarDutyHours)})
                       </button>
                     )}
                 </div>
@@ -1683,9 +1871,15 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                   }
                   className="w-full px-2.5 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/40 dark:bg-slate-800 text-xs font-extrabold tabular-nums disabled:opacity-60"
                 />
-                <span className="block text-[10px] text-slate-500 mt-1 truncate">
-                  کمتر از موظفی ← کسری کارفرما (غیرقابل کسر)
-                </span>
+                {deficitBreakdown.employerCausedDeficitHours > 0 ? (
+                  <div className="text-[10px] text-emerald-700 dark:text-emerald-300 font-bold mt-1 leading-relaxed tabular-nums">
+                    {toPersianDigits(deficitBreakdown.employerCausedDeficitHours)} ساعت کسری ناشی از برنامه‌ریزی کارفرما — غیرقابل کسر از حقوق کارمند (موظفی بدون تغییر باقی می‌ماند).
+                  </div>
+                ) : (
+                  <span className="block text-[10px] text-slate-500 mt-1 leading-relaxed">
+                    پیش‌فرض برابر ساعت موظفی؛ کاهش دستی باعث کسری کارفرما (غیرقابل کسر از حقوق) می‌شود و ساعت موظفی را تغییر نمی‌دهد.
+                  </span>
+                )}
               </div>
             </div>
             </div>
@@ -2040,6 +2234,137 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               </div>
             </div>
 
+            {/* تشخیص خودکار ساعت مازاد (اضافه‌کاری پیشنهادی) از مقایسه جدول ب و ج */}
+            {deficitBreakdown.suggestedOvertimeHours > 0 && (
+              <div className="p-3 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/35 border border-indigo-200 dark:border-indigo-800 text-xs flex flex-wrap items-center justify-between gap-2.5">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="font-extrabold text-indigo-900 dark:text-indigo-200 flex items-center gap-1.5 tabular-nums">
+                    <Clock className="w-4 h-4 text-indigo-600 shrink-0" />
+                    <span>
+                      ساعت مازاد شناسایی‌شده (اضافه‌کاری پیشنهادی):{' '}
+                      {toPersianDigits(deficitBreakdown.suggestedOvertimeHours)} ساعت
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-indigo-800/90 dark:text-indigo-300 leading-relaxed tabular-nums">
+                    کارکرد واقعی ({toPersianDigits(attDraft.actualWorkHours)} ساعت) بیشتر از ساعت برنامه‌ریزی‌شده ({toPersianDigits(deficitBreakdown.scheduledWorkHours)} ساعت) است. پس از احراز شرایط قانونی و موافقت کارگر، می‌توانید ساعت مازاد را در فیلد اضافه‌کاری تأیید کنید.
+                  </p>
+                </div>
+                {!isLocked &&
+                  Math.abs((attDraft.overtimeHours || 0) - deficitBreakdown.suggestedOvertimeHours) > 0.05 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateDraft((prev) => ({
+                          ...prev,
+                          overtimeHours: deficitBreakdown.suggestedOvertimeHours,
+                        }))
+                      }
+                      className="px-3 py-1.5 rounded-lg bg-[#163B6D] hover:bg-[#102C54] text-white text-[11px] font-bold cursor-pointer shrink-0 tabular-nums"
+                    >
+                      تأیید و ثبت {toPersianDigits(deficitBreakdown.suggestedOvertimeHours)} ساعت اضافه‌کاری
+                    </button>
+                  )}
+              </div>
+            )}
+
+            {/* تشخیص خودکار کسری کار تعیین‌تکلیف‌نشده با تخصیص تک‌کلیکی علت (بدون کسر خودکار و بدون دوباره‌کاری) */}
+            {deficitBreakdown.unapprovedDeficitHours > 0 && (
+              <div className="p-3 rounded-xl bg-amber-50/85 dark:bg-amber-950/35 border border-amber-300 dark:border-amber-800 text-xs space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-extrabold text-amber-900 dark:text-amber-200 flex items-center gap-1.5 tabular-nums">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>
+                      کسری کار تعیین‌تکلیف‌نشده:{' '}
+                      {toPersianDigits(deficitBreakdown.unapprovedDeficitHours)} ساعت
+                    </span>
+                  </div>
+                  <span className="text-[10.5px] font-bold text-amber-800 dark:text-amber-300">
+                    تا پیش از تعیین علت، خودکار از حقوق کسر نمی‌شود
+                  </span>
+                </div>
+                <p className="text-[11px] text-amber-900/90 dark:text-amber-200/90 leading-relaxed tabular-nums">
+                  کارکرد قابل قبول ({toPersianDigits(deficitBreakdown.acceptableWorkedHours)} ساعت) کمتر از برنامه کاری ({toPersianDigits(deficitBreakdown.scheduledWorkHours)} ساعت) است. برای جلوگیری از کسر اشتباه یا ثبت تکراری، علت این{' '}
+                  {toPersianDigits(deficitBreakdown.unapprovedDeficitHours)} ساعت را مشخص کنید:
+                </p>
+                {!isLocked && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateDraft((prev) => ({
+                          ...prev,
+                          sickLeaveHours: Number(
+                            ((prev.sickLeaveHours ?? 0) + deficitBreakdown.unapprovedDeficitHours).toFixed(2)
+                          ),
+                        }))
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 text-[11px] font-bold cursor-pointer"
+                    >
+                      + ثبت در مرخصی استعلاجی
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateDraft((prev) => ({
+                          ...prev,
+                          paidLeaveHours: Number(
+                            ((prev.paidLeaveHours ?? 0) + deficitBreakdown.unapprovedDeficitHours).toFixed(2)
+                          ),
+                        }))
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-blue-300 dark:border-blue-800 text-blue-800 dark:text-blue-300 hover:bg-blue-50 text-[11px] font-bold cursor-pointer"
+                    >
+                      + ثبت در مرخصی استحقاقی
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateDraft((prev) => ({
+                          ...prev,
+                          approvedDeficitHours: Number(
+                            ((prev.approvedDeficitHours ?? 0) + deficitBreakdown.unapprovedDeficitHours).toFixed(2)
+                          ),
+                        }))
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 text-[11px] font-bold cursor-pointer"
+                    >
+                      + ثبت به‌عنوان کسری مجاز
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateDraft((prev) => ({
+                          ...prev,
+                          unpaidLeaveHours: Number(
+                            ((prev.unpaidLeaveHours ?? 0) + deficitBreakdown.unapprovedDeficitHours).toFixed(2)
+                          ),
+                          deductibleDeficitHours: undefined,
+                        }))
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-300 hover:bg-rose-50 text-[11px] font-bold cursor-pointer"
+                    >
+                      + ثبت در مرخصی بدون حقوق
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateDraft((prev) => ({
+                          ...prev,
+                          absenceHours: Number(
+                            ((prev.absenceHours ?? 0) + deficitBreakdown.unapprovedDeficitHours).toFixed(2)
+                          ),
+                          deductibleDeficitHours: undefined,
+                        }))
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-rose-400 dark:border-rose-700 text-rose-800 dark:text-rose-200 hover:bg-rose-50 text-[11px] font-bold cursor-pointer"
+                    >
+                      + ثبت در غیبت غیرمجاز
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* کنترل فشرده و تک‌خطی احراز گردش واقعی شیفت (ماده ۵۶) */}
             {shiftHasRotation && (
               <div className="px-3 py-2 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 flex flex-wrap items-center justify-between gap-2">
@@ -2308,7 +2633,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-2.5 text-xs">
               <div className="px-2.5 sm:px-3 py-2 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex items-center justify-between gap-1.5">
                 <span className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200">
-                  ۱. کسری کارفرما (معاف):
+                  ۱. کسری برنامه‌ریزی کارفرما (معاف):
                 </span>
                 <strong className="text-xs sm:text-sm font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0">
                   {toPersianDigits(deficitBreakdown.employerCausedDeficitHours)} س
@@ -2317,7 +2642,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
               <div className="px-2.5 sm:px-3 py-2 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 flex items-center justify-between gap-1.5">
                 <span className="text-[11px] font-bold text-amber-900 dark:text-amber-200">
-                  ۲. کل کسری کارمند:
+                  ۲. کل اختلاف کارکرد با برنامه:
                 </span>
                 <strong className="text-xs sm:text-sm font-extrabold text-amber-800 dark:text-amber-300 tabular-nums shrink-0">
                   {toPersianDigits(deficitBreakdown.employeeCausedDeficitHours)} س
@@ -2326,7 +2651,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
               <div className="col-span-2 sm:col-span-1 px-2.5 sm:px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-1.5">
                 <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                  ۵. کسری تأییدنشده:
+                  ۵. کسری تعیین‌تکلیف‌نشده:
                 </span>
                 <strong className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white tabular-nums shrink-0">
                   {toPersianDigits(deficitBreakdown.unapprovedDeficitHours)} س
