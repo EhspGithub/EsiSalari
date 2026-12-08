@@ -455,6 +455,8 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
   // ============================================================================
   // تب ۳: «حقوق و مزایای اشخاص» — ارث‌بری هوشمند از تب اول + ویرایش اختصاصی هر شخص
   // ============================================================================
+  const [showTab1Descriptions, setShowTab1Descriptions] = useState<boolean>(true);
+  const [showTab2Descriptions, setShowTab2Descriptions] = useState<boolean>(true);
   const [tab3WorkshopFilter, setTab3WorkshopFilter] = useState<string>('ALL');
   const [tab3EmployeeSearch, setTab3EmployeeSearch] = useState<string>('');
   const [selectedPersonId, setSelectedPersonId] = useState<string>(
@@ -471,6 +473,25 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
     effectiveShowInPayslip: boolean;
     note: string;
   } | null>(null);
+
+  const formatItemAmountWithoutToman = (
+    calcType: SalaryItemConfig['calcType'],
+    amount: number,
+    ratePercent?: number | null,
+    unit?: string
+  ) => {
+    const cleanUnit = unit && unit !== 'تومان' ? unit : '';
+    if (calcType === 'percentage' || calcType === 'percent_of_item') {
+      return `${toPersianDigits(ratePercent ?? 0)}٪ (${cleanUnit || 'درصد'})`;
+    }
+    if (amount > 0) {
+      return cleanUnit ? `${formatToman(amount)} ${cleanUnit}` : `${formatToman(amount)}`;
+    }
+    if (ratePercent) {
+      return `نرخ ${toPersianDigits(ratePercent)}٪ (${cleanUnit || 'ساعت'})`;
+    }
+    return cleanUnit ? `بر اساس کارکرد (${cleanUnit})` : 'بر اساس کارکرد';
+  };
 
   const filteredTab3Employees = useMemo(() => {
     const q = tab3EmployeeSearch.trim();
@@ -659,32 +680,32 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
         </div>
       )}
 
-      {/* هدر منوی شماره ۷ («تنظیم حقوق و ساعت کار») و ساختار ۳ تب متمایز */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
+      {/* هدر منوی شماره ۷ («تنظیم حقوق و ساعات کار») و ساختار ۳ تب متمایز با پس‌زمینه آبی تیره سازمانی */}
+      <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white border border-[#1E4F8A]/40 rounded-2xl p-4 shadow-sm">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="flex items-start gap-3">
-            <div className="w-11 h-11 rounded-xl bg-indigo-950 text-amber-400 flex items-center justify-center shrink-0 shadow-sm">
+            <div className="w-11 h-11 rounded-xl bg-white/15 border border-white/20 text-amber-300 flex items-center justify-center shrink-0 shadow-xs">
               <Sliders className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">
-                تنظیم حقوق و ساعت کار
+              <h2 className="text-base sm:text-lg font-black text-white">
+                تنظیم حقوق و ساعات کار
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                مدیریت یکپارچه آیتم‌های حقوق و مزایای عمومی، نرخ‌های ساعت کار پرسنل و تنظیمات اختصاصی اشخاص با ارث‌بری هوشمند
+              <p className="text-xs text-sky-100/90 mt-0.5 leading-relaxed">
+                مدیریت پارامترهای حقوق و مزایای عمومی، نحوه ساعت کار و تنظیمات اختصاصی افراد
               </p>
             </div>
           </div>
 
           {/* ۳ تب اصلی با طراحی مدرن و تفکیک رنگی واضح */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 bg-slate-100 dark:bg-slate-800/90 p-1.5 rounded-2xl border border-slate-200/80 dark:border-slate-700">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 bg-white/10 p-1.5 rounded-2xl border border-white/15">
             <button
               type="button"
               onClick={() => setActiveTab('tab1_global_items')}
               className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
                 activeTab === 'tab1_global_items'
-                  ? 'bg-indigo-950 text-amber-300 shadow-md ring-2 ring-indigo-900/20'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700/60'
+                  ? 'bg-white text-[#12335D] shadow-sm'
+                  : 'text-sky-100 hover:bg-white/15 hover:text-white'
               }`}
             >
               <Layers className="w-4 h-4 shrink-0" />
@@ -696,12 +717,12 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
               onClick={() => setActiveTab('tab2_work_hours')}
               className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
                 activeTab === 'tab2_work_hours'
-                  ? 'bg-emerald-700 text-white shadow-md ring-2 ring-emerald-600/25'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700/60'
+                  ? 'bg-emerald-500 text-white shadow-sm'
+                  : 'text-sky-100 hover:bg-white/15 hover:text-white'
               }`}
             >
               <Clock className="w-4 h-4 shrink-0" />
-              <span>ساعت کار</span>
+              <span>ساعت کار اشخاص</span>
             </button>
 
             <button
@@ -709,8 +730,8 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
               onClick={() => setActiveTab('tab3_person_items')}
               className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-black transition-all cursor-pointer ${
                 activeTab === 'tab3_person_items'
-                  ? 'bg-amber-600 text-white shadow-md ring-2 ring-amber-500/25'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700/60'
+                  ? 'bg-amber-400 text-slate-950 shadow-sm'
+                  : 'text-sky-100 hover:bg-white/15 hover:text-white'
               }`}
             >
               <UserCheck className="w-4 h-4 shrink-0" />
@@ -725,8 +746,8 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
          ======================================================================== */}
       {activeTab === 'tab1_global_items' && (
         <div className="space-y-4">
-          {/* نوار بالای تب اول: فقط فیلتر انتخاب سال + دکمه «برگزاری» + دکمه ایجاد آیتم حقوقی جدید */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          {/* نوار بالای تب اول: فیلتر انتخاب سال + دکمه «برگزاری» + چک‌باکس «نمایش توضیحات» + اعلام واحد پول + دکمه تعریف آیتم جدید */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="flex items-center gap-2 bg-slate-100 dark:bg-slate-800 px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700">
                 <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
@@ -754,17 +775,35 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                 <span>برگزاری</span>
               </button>
 
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                {currentYearLaw
-                  ? `متصل به بخشنامه سال ${toPersianDigits(selectedYear)} در منوی «بیمه، مالیات و قوانین»`
-                  : `اطلاعات قانونی سال ${toPersianDigits(selectedYear)} هنوز در منوی شماره ۸ ثبت نشده است`}
+              {/* چک‌باکس نمایش توضیحات در تب اول */}
+              <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showTab1Descriptions}
+                  onChange={(e) => setShowTab1Descriptions(e.target.checked)}
+                  className="w-4 h-4 rounded accent-[#12335D] cursor-pointer"
+                />
+                <span>نمایش توضیحات</span>
+              </label>
+
+              {/* اعلام یک‌باره واحد مبالغ در بالای جدول */}
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-200 text-xs font-black">
+                <span>تمام مبالغ به تومان است</span>
               </span>
+
+              {showTab1Descriptions && (
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {currentYearLaw
+                    ? `متصل به بخشنامه سال ${toPersianDigits(selectedYear)} در منوی «بیمه، مالیات و قوانین»`
+                    : `اطلاعات قانونی سال ${toPersianDigits(selectedYear)} هنوز در منوی شماره ۸ ثبت نشده است`}
+                </span>
+              )}
             </div>
 
             <button
               type="button"
               onClick={() => setShowNewItemModal(true)}
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-indigo-950 hover:bg-indigo-900 text-amber-300 shadow-sm transition-colors cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-indigo-950 hover:bg-indigo-900 text-amber-300 shadow-sm transition-colors cursor-pointer shrink-0"
             >
               <Plus className="w-4 h-4" />
               <span>تعریف آیتم حقوقی جدید</span>
@@ -799,9 +838,11 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                           {isEarning ? 'مزایا / پرداختی' : 'کسورات'}
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-1">
-                        {item.legalReference || 'ماده ۳۵ و ۴۱ قانون کار'}
-                      </div>
+                      {showTab1Descriptions && (
+                        <div className="text-[11px] text-slate-500 mt-1">
+                          {item.legalReference || 'ماده ۳۵ و ۴۱ قانون کار'}
+                        </div>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -814,24 +855,27 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                   </div>
 
                   <div
-                    className={`px-3 py-2 rounded-xl border ${
+                    className={`w-full flex flex-col justify-center px-3 py-2 rounded-xl border text-center tabular-nums ${
                       isStatutory && !item.useCustomAmountOverride
                         ? 'bg-emerald-50/90 dark:bg-emerald-950/40 border-emerald-200 text-emerald-900 dark:text-emerald-200'
                         : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 text-slate-800 dark:text-slate-100'
                     }`}
                   >
                     <div className="font-black">
-                      {item.calcType === 'percentage' || item.calcType === 'percent_of_item'
-                        ? `${toPersianDigits(item.ratePercent ?? 0)}٪ (${item.unit || 'درصد'})`
-                        : item.defaultAmount > 0
-                        ? `${formatToman(item.defaultAmount)} ${item.unit || 'تومان'}`
-                        : `بر اساس کارکرد (${item.unit || 'تومان'})`}
+                      {formatItemAmountWithoutToman(
+                        item.calcType,
+                        item.defaultAmount,
+                        item.ratePercent,
+                        item.unit
+                      )}
                     </div>
-                    <div className="text-[10px] opacity-80">
-                      {isStatutory && !item.useCustomAmountOverride
-                        ? `مبلغ قانونی سال ${toPersianDigits(selectedYear)}`
-                        : 'مبلغ سفارشی کارفرما'}
-                    </div>
+                    {showTab1Descriptions && (
+                      <div className="text-[10px] opacity-80 mt-0.5">
+                        {isStatutory && !item.useCustomAmountOverride
+                          ? `مبلغ قانونی سال ${toPersianDigits(selectedYear)}`
+                          : 'مبلغ سفارشی کارفرما'}
+                      </div>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-2 gap-2 pt-1 border-t border-slate-100 dark:border-slate-800">
@@ -892,8 +936,8 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
               <table className="w-full text-right border-collapse min-w-[940px]">
                 <thead>
                   <tr className="bg-slate-100/90 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 text-xs font-black border-b border-slate-200 dark:border-slate-700">
-                    <th className="py-3 px-4">عنوان و دسته‌بندی آیتم</th>
-                    <th className="py-3 px-3">مبلغ ثابت ماهانه / مبلغ مبنا</th>
+                    <th className="py-3 px-4">عنوان و دسته‌بندی</th>
+                    <th className="py-3 px-3">مبلغ ثابت ماهانه / مبنا</th>
                     <th className="py-3 px-2.5 text-center">ضریب پاره‌وقت</th>
                     <th className="py-3 px-2.5 text-center">ضریب کارکرد ماهانه</th>
                     <th className="py-3 px-2.5 text-center">مشمول بیمه</th>
@@ -914,7 +958,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                         key={item.id}
                         className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
                       >
-                        {/* ستون ۱: عنوان و دسته‌بندی + مستند قانونی زیر عنوان (بدون کد انگلیسی) */}
+                        {/* ستون ۱: عنوان و دسته‌بندی + مستند قانونی زیر عنوان */}
                         <td className="py-3 px-4">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-black text-slate-900 dark:text-white text-xs sm:text-sm">
@@ -933,35 +977,38 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                               {CALC_TYPE_LABELS[item.calcType] || 'ماهانه'}
                             </span>
                           </div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1.5">
-                            <Scale className="w-3 h-3 text-slate-400 shrink-0" />
-                            <span>{item.legalReference || 'ماده ۳۵ و ۴۱ قانون کار'}</span>
-                          </div>
+                          {showTab1Descriptions && (
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1.5">
+                              <Scale className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span>{item.legalReference || 'ماده ۳۵ و ۴۱ قانون کار'}</span>
+                            </div>
+                          )}
                         </td>
 
-                        {/* ستون ۲: مبلغ ثابت ماهانه / مبلغ مبنا (هایلایت سبز ملایم برای مبالغ قانونی) */}
+                        {/* ستون ۲: مبلغ ثابت ماهانه / مبنا (کارت‌های هم‌عرض و هم‌تراز بدون کلمه تومان) */}
                         <td className="py-3 px-3">
                           <div
-                            className={`inline-flex flex-col px-3 py-1.5 rounded-xl border ${
+                            className={`w-44 flex flex-col justify-center px-3 py-1.5 rounded-xl border text-center tabular-nums ${
                               isStatutory && !item.useCustomAmountOverride
                                 ? 'bg-emerald-50/90 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/70 text-emerald-900 dark:text-emerald-200'
                                 : 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100'
                             }`}
                           >
                             <div className="font-black text-xs">
-                              {item.calcType === 'percentage' || item.calcType === 'percent_of_item'
-                                ? `${toPersianDigits(item.ratePercent ?? 0)}٪ (${item.unit || 'درصد'})`
-                                : item.defaultAmount > 0
-                                ? `${formatToman(item.defaultAmount)} ${item.unit || 'تومان'}`
-                                : item.ratePercent
-                                ? `نرخ ${toPersianDigits(item.ratePercent)}٪ (${item.unit || 'ساعت'})`
-                                : `بر اساس کارکرد (${item.unit || 'تومان'})`}
+                              {formatItemAmountWithoutToman(
+                                item.calcType,
+                                item.defaultAmount,
+                                item.ratePercent,
+                                item.unit
+                              )}
                             </div>
-                            <div className="text-[10px] opacity-80 mt-0.5">
-                              {isStatutory && !item.useCustomAmountOverride
-                                ? `مبلغ قانونی سال ${toPersianDigits(selectedYear)}`
-                                : 'مبلغ سفارشی کارفرما'}
-                            </div>
+                            {showTab1Descriptions && (
+                              <div className="text-[10px] opacity-80 mt-0.5">
+                                {isStatutory && !item.useCustomAmountOverride
+                                  ? `مبلغ قانونی سال ${toPersianDigits(selectedYear)}`
+                                  : 'مبلغ سفارشی کارفرما'}
+                              </div>
+                            )}
                           </div>
                         </td>
 
@@ -1062,11 +1109,11 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
       )}
 
       {/* ========================================================================
-          تب دوم: «ساعت کار» (مدیریت ساعات کاری، نرخ‌های ساعتی و مرخصی استحقاقی پرسنل)
+          تب دوم: «ساعت کار اشخاص» (مدیریت ساعات کاری، نرخ‌های ساعتی و مرخصی استحقاقی پرسنل)
          ======================================================================== */}
       {activeTab === 'tab2_work_hours' && (
         <div className="space-y-4">
-          {/* نوار بالای تب دوم: فیلتر کارگاه + جستجوی پرسنل + راهنمای سال مبنا */}
+          {/* نوار بالای تب دوم: فیلتر کارگاه + جستجوی پرسنل + چک‌باکس نمایش توضیحات + راهنمای سال مبنا */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm flex flex-col md:flex-row md:items-center md:justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2.5">
               {/* فیلتر کارگاه */}
@@ -1102,6 +1149,17 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                   className="w-full pr-8 pl-3 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
                 />
               </div>
+
+              {/* چک‌باکس نمایش توضیحات مستقل در تب دوم */}
+              <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={showTab2Descriptions}
+                  onChange={(e) => setShowTab2Descriptions(e.target.checked)}
+                  className="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+                />
+                <span>نمایش توضیحات</span>
+              </label>
             </div>
 
             <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/60 px-3 py-1.5 rounded-xl">
@@ -1114,7 +1172,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
             </div>
           </div>
 
-          {/* نمای کارتی موبایل تب «ساعت کار» */}
+          {/* نمای کارتی موبایل تب «ساعت کار اشخاص» */}
           <div className="md:hidden space-y-3">
             {filteredTab2Employees.map((emp) => {
               const ws = workshops.find((w) => w.id === emp.workshopId);
@@ -1138,15 +1196,17 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                       <div className="text-[11px] text-slate-500 mt-0.5">
                         کد: {toPersianDigits(emp.personnelCode)} · {ws?.name || '—'}
                       </div>
-                      <span
-                        className={`inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-bold border ${
-                          isManual
-                            ? 'bg-amber-50 text-amber-800 border-amber-200'
-                            : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                        }`}
-                      >
-                        {rates.modeLabel} ({toPersianDigits(rates.weeklyWorkHours)} ساعت/هفته)
-                      </span>
+                      {showTab2Descriptions && (
+                        <span
+                          className={`inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-bold border ${
+                            isManual
+                              ? 'bg-amber-50 text-amber-800 border-amber-200'
+                              : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                          }`}
+                        >
+                          {rates.modeLabel} ({toPersianDigits(rates.weeklyWorkHours)} ساعت/هفته)
+                        </span>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -1159,13 +1219,13 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                   </div>
                   <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
                     <div className="bg-slate-50 dark:bg-slate-800/70 p-2 rounded-lg">
-                      <div className="text-[10px] text-slate-400">ساعت عادی</div>
+                      <div className="text-[10px] text-slate-400">ساعت کار</div>
                       <div className="font-black text-emerald-800 dark:text-emerald-300">
                         {formatToman(rates.normalHourlyRate)} ت
                       </div>
                     </div>
                     <div className="bg-slate-50 dark:bg-slate-800/70 p-2 rounded-lg">
-                      <div className="text-[10px] text-slate-400">اضافه‌کاری</div>
+                      <div className="text-[10px] text-slate-400">اضافه‌کار</div>
                       <div className="font-black">{formatToman(rates.overtimeHourlyRate)} ت</div>
                     </div>
                     <div className="bg-slate-50 dark:bg-slate-800/70 p-2 rounded-lg">
@@ -1175,7 +1235,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                       </div>
                     </div>
                     <div className="bg-slate-50 dark:bg-slate-800/70 p-2 rounded-lg">
-                      <div className="text-[10px] text-slate-400">مأموریت / تعطیل</div>
+                      <div className="text-[10px] text-slate-400">مأموریت / کار در روز تعطیل</div>
                       <div className="font-black">{formatToman(rates.missionRate)} ت</div>
                     </div>
                     <div className="bg-indigo-50/70 dark:bg-indigo-950/40 p-2 rounded-lg col-span-2 flex items-center justify-between">
@@ -1192,21 +1252,21 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
             })}
           </div>
 
-          {/* جدول ۱۰ ستونی تب «ساعت کار» (دسکتاپ) */}
+          {/* جدول ۱۰ ستونی تب «ساعت کار اشخاص» (دسکتاپ - عناوین ستون‌ها وسط‌چین) */}
           <div className="hidden md:block bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-right border-collapse min-w-[1120px]">
                 <thead>
                   <tr className="bg-slate-100/90 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 text-xs font-black border-b border-slate-200 dark:border-slate-700">
-                    <th className="py-3 px-3">کد پرسنلی</th>
-                    <th className="py-3 px-3">نام و نام خانوادگی</th>
-                    <th className="py-3 px-3">کارگاه</th>
-                    <th className="py-3 px-3">ساعت کار عادی</th>
-                    <th className="py-3 px-3">نرخ یک ساعت اضافه‌کاری</th>
-                    <th className="py-3 px-3">نرخ یک ساعت کسر کار</th>
-                    <th className="py-3 px-3">نرخ مأموریت</th>
-                    <th className="py-3 px-3">نرخ کار در روز تعطیل</th>
-                    <th className="py-3 px-3">مرخصی استحقاقی سالانه</th>
+                    <th className="py-3 px-3 text-center">کد پرسنلی</th>
+                    <th className="py-3 px-3 text-center">نام و نام خانوادگی</th>
+                    <th className="py-3 px-3 text-center">کارگاه</th>
+                    <th className="py-3 px-3 text-center">ساعت کار</th>
+                    <th className="py-3 px-3 text-center">اضافه‌کار</th>
+                    <th className="py-3 px-3 text-center">کسر کار</th>
+                    <th className="py-3 px-3 text-center">مأموریت</th>
+                    <th className="py-3 px-3 text-center">کار در روز تعطیل</th>
+                    <th className="py-3 px-3 text-center">مرخصی استحقاقی سالانه</th>
                     <th className="py-3 px-3 text-center">عملیات</th>
                   </tr>
                 </thead>
@@ -1226,72 +1286,84 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                         key={emp.id}
                         className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
                       >
-                        <td className="py-3 px-3 font-black text-slate-700 dark:text-slate-200">
+                        <td className="py-3 px-3 text-center font-black text-slate-700 dark:text-slate-200">
                           {toPersianDigits(emp.personnelCode)}
                         </td>
                         <td className="py-3 px-3">
                           <div className="font-black text-slate-900 dark:text-white">
                             {emp.fullName}
                           </div>
-                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
-                            <span
-                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
-                                isManual
-                                  ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800'
-                                  : 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'
-                              }`}
-                            >
-                              {rates.modeLabel}
-                            </span>
-                            <span className="text-[10px] text-slate-500">
-                              {toPersianDigits(rates.weeklyWorkHours)} ساعت/هفته ({toPersianDigits(rates.workingDaysPerWeek)} روز)
-                            </span>
-                          </div>
+                          {showTab2Descriptions && (
+                            <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                                  isManual
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800'
+                                    : 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800'
+                                }`}
+                              >
+                                {rates.modeLabel}
+                              </span>
+                              <span className="text-[10px] text-slate-500">
+                                {toPersianDigits(rates.weeklyWorkHours)} ساعت/هفته ({toPersianDigits(rates.workingDaysPerWeek)} روز)
+                              </span>
+                            </div>
+                          )}
                         </td>
-                        <td className="py-3 px-3 text-slate-600 dark:text-slate-300 font-bold">
+                        <td className="py-3 px-3 text-center text-slate-600 dark:text-slate-300 font-bold">
                           {ws?.name || '—'}
                         </td>
-                        <td className="py-3 px-3">
+                        <td className="py-3 px-3 text-center">
                           <div className="font-black text-emerald-800 dark:text-emerald-300">
                             {formatToman(rates.normalHourlyRate)} تومان
                           </div>
-                          <div className="text-[10px] text-slate-400">
-                            روزانه {toPersianDigits(rates.dailyWorkHours)} ساعت
-                          </div>
+                          {showTab2Descriptions && (
+                            <div className="text-[10px] text-slate-400">
+                              روزانه {toPersianDigits(rates.dailyWorkHours)} ساعت
+                            </div>
+                          )}
                         </td>
-                        <td className="py-3 px-3">
+                        <td className="py-3 px-3 text-center">
                           <div className="font-black text-slate-800 dark:text-slate-100">
                             {formatToman(rates.overtimeHourlyRate)} تومان
                           </div>
-                          <div className="text-[10px] text-slate-400">
-                            ضریب {toPersianDigits(rates.overtimeMultiplier)} (+{toPersianDigits(rates.overtimeRatePercent)}٪)
-                          </div>
+                          {showTab2Descriptions && (
+                            <div className="text-[10px] text-slate-400">
+                              ضریب {toPersianDigits(rates.overtimeMultiplier)} (+{toPersianDigits(rates.overtimeRatePercent)}٪)
+                            </div>
+                          )}
                         </td>
-                        <td className="py-3 px-3">
+                        <td className="py-3 px-3 text-center">
                           <div className="font-black text-rose-700 dark:text-rose-300">
                             {formatToman(rates.undertimeHourlyRate)} تومان
                           </div>
-                          <div className="text-[10px] text-slate-400">در هر ساعت کسری مجاز</div>
+                          {showTab2Descriptions && (
+                            <div className="text-[10px] text-slate-400">در هر ساعت کسری مجاز</div>
+                          )}
                         </td>
-                        <td className="py-3 px-3">
+                        <td className="py-3 px-3 text-center">
                           <div className="font-black text-slate-800 dark:text-slate-100">
                             {formatToman(rates.missionRate)}{' '}
                             {rates.missionCalculationBasis === 'hourly_custom'
                               ? 'تومان/ساعت'
                               : 'تومان/روز'}
                           </div>
-                          <div className="text-[10px] text-slate-400">{rates.missionBasisLabel}</div>
+                          {showTab2Descriptions && (
+                            <div className="text-[10px] text-slate-400">{rates.missionBasisLabel}</div>
+                          )}
                         </td>
-                        <td className="py-3 px-3">
+                        <td className="py-3 px-3 text-center">
                           <div className="font-black text-slate-800 dark:text-slate-100">
                             جمعه: {formatToman(rates.fridayWorkHourlyRate)} تومان
                           </div>
-                          <div className="text-[10px] text-slate-400">
-                            تعطیل رسمی: {formatToman(rates.officialHolidayHourlyRate)} (×
-                            {toPersianDigits(rates.officialHolidayMultiplier)})
-                          </div>
+                          {showTab2Descriptions && (
+                            <div className="text-[10px] text-slate-400">
+                              تعطیل رسمی: {formatToman(rates.officialHolidayHourlyRate)} (×
+                              {toPersianDigits(rates.officialHolidayMultiplier)})
+                            </div>
+                          )}
                         </td>
-                        <td className="py-3 px-3">
+                        <td className="py-3 px-3 text-center">
                           <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-900 dark:text-indigo-200 font-black border border-indigo-200 dark:border-indigo-800">
                             <span>{toPersianDigits(rates.annualLeaveHours)}</span>
                             <span>ساعت در سال</span>
@@ -1385,9 +1457,16 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
               </div>
             </div>
 
+            {/* اعلام یک‌باره واحد مبالغ در بالای جدول تب سوم */}
+            <div className="mt-3 flex items-center justify-between flex-wrap gap-2">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-200 text-xs font-black">
+                <span>تمام مبالغ به تومان است</span>
+              </span>
+            </div>
+
             {/* کارت خلاصه اطلاعات کارمند انتخاب‌شده در بالای جدول */}
             {selectedPerson ? (
-              <div className="mt-3.5 pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+              <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
                 <div className="bg-slate-50 dark:bg-slate-800/60 px-3 py-2 rounded-xl">
                   <div className="text-[10px] text-slate-400">نام و نام خانوادگی</div>
                   <div className="font-black text-slate-900 dark:text-white mt-0.5">
@@ -1541,12 +1620,24 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                       </div>
                     </div>
 
-                    <div className="font-black text-emerald-800 dark:text-emerald-300">
-                      {baseItem.calcType === 'percentage' || baseItem.calcType === 'percent_of_item'
-                        ? `${toPersianDigits(effectiveRate)}٪ (${baseItem.unit || 'درصد'})`
-                        : effectiveAmount > 0
-                        ? `${formatToman(effectiveAmount)} ${baseItem.unit || 'تومان'}`
-                        : `بر اساس کارکرد (${baseItem.unit || 'تومان'})`}
+                    <div
+                      className={`w-full flex flex-col justify-center px-3 py-2 rounded-xl border text-center tabular-nums ${
+                        isCustomized
+                          ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-950 dark:text-amber-200'
+                          : 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60 text-emerald-900 dark:text-emerald-200'
+                      }`}
+                    >
+                      <div className="font-black">
+                        {formatItemAmountWithoutToman(
+                          baseItem.calcType,
+                          effectiveAmount,
+                          effectiveRate,
+                          baseItem.unit
+                        )}
+                      </div>
+                      <div className="text-[10px] opacity-80 mt-0.5">
+                        {isCustomized ? 'مبلغ اختصاصی شخص' : 'مبلغ عمومی تب اول'}
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
@@ -1630,8 +1721,8 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                 <table className="w-full text-right border-collapse min-w-[960px]">
                   <thead>
                     <tr className="bg-slate-100/90 dark:bg-slate-800/90 text-slate-700 dark:text-slate-200 text-xs font-black border-b border-slate-200 dark:border-slate-700">
-                      <th className="py-3 px-4">عنوان و دسته‌بندی آیتم</th>
-                      <th className="py-3 px-3">مبلغ ثابت ماهانه / مبلغ مبنا</th>
+                      <th className="py-3 px-4">عنوان و دسته‌بندی</th>
+                      <th className="py-3 px-3">مبلغ ثابت ماهانه / مبنا</th>
                       <th className="py-3 px-2.5 text-center">ضریب پاره‌وقت</th>
                       <th className="py-3 px-2.5 text-center">ضریب کارکرد ماهانه</th>
                       <th className="py-3 px-2.5 text-center">مشمول بیمه</th>
@@ -1717,22 +1808,22 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                             </div>
                           </td>
 
-                          {/* ستون ۲: مبلغ ثابت ماهانه / مبلغ مبنا */}
+                          {/* ستون ۲: مبلغ ثابت ماهانه / مبنا (کارت هم‌عرض و هم‌تراز بدون کلمه تومان) */}
                           <td className="py-3 px-3">
                             <div
-                              className={`inline-flex flex-col px-3 py-1.5 rounded-xl border ${
+                              className={`w-44 flex flex-col justify-center px-3 py-1.5 rounded-xl border text-center tabular-nums ${
                                 isCustomized
                                   ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-950 dark:text-amber-200'
                                   : 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60 text-emerald-900 dark:text-emerald-200'
                               }`}
                             >
                               <div className="font-black text-xs">
-                                {baseItem.calcType === 'percentage' ||
-                                baseItem.calcType === 'percent_of_item'
-                                  ? `${toPersianDigits(effectiveRate)}٪ (${baseItem.unit || 'درصد'})`
-                                  : effectiveAmount > 0
-                                  ? `${formatToman(effectiveAmount)} ${baseItem.unit || 'تومان'}`
-                                  : `بر اساس کارکرد (${baseItem.unit || 'تومان'})`}
+                                {formatItemAmountWithoutToman(
+                                  baseItem.calcType,
+                                  effectiveAmount,
+                                  effectiveRate,
+                                  baseItem.unit
+                                )}
                               </div>
                               <div className="text-[10px] opacity-80 mt-0.5">
                                 {isCustomized ? 'مبلغ اختصاصی شخص' : 'مبلغ عمومی تب اول'}
