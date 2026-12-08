@@ -30,6 +30,11 @@ import {
   createLoanFacility,
   getAvailableBalanceForPeriod,
 } from './loanEngine';
+import {
+  getJalaliMonthCalendarBreakdown,
+  JalaliMonthCalendarBreakdown,
+  normalizeWorkingDaysList,
+} from './jalaliCalendar';
 
 /**
  * تفکیک استاندارد «نام» و «نام خانوادگی» برای جدول پرسنل و فیش حقوقی
@@ -700,18 +705,34 @@ export function getDefaultRotationForPattern(pattern: ShiftPatternType): ShiftRo
   }
 }
 
+export function getContractWorkingDaysList(
+  contract?: EmploymentContractTemplate,
+  employee?: Employee
+): string[] {
+  if (Array.isArray(contract?.workingDaysList) && contract.workingDaysList.length > 0) {
+    return normalizeWorkingDaysList(contract.workingDaysList);
+  }
+  if (
+    Array.isArray(employee?.workHoursConfig?.workingDaysList) &&
+    employee.workHoursConfig.workingDaysList.length > 0
+  ) {
+    return normalizeWorkingDaysList(employee.workHoursConfig.workingDaysList);
+  }
+  return normalizeWorkingDaysList(undefined, getContractWorkingDaysPerWeek(contract, employee));
+}
+
 export function getContractWorkingDaysPerWeek(
   contract?: EmploymentContractTemplate,
   employee?: Employee
 ): number {
+  if (Array.isArray(contract?.workingDaysList) && contract.workingDaysList.length > 0) {
+    return contract.workingDaysList.length;
+  }
   if (
     employee?.workHoursConfig?.workingDaysPerWeek &&
     employee.workHoursConfig.workingDaysPerWeek > 0
   ) {
     return employee.workHoursConfig.workingDaysPerWeek;
-  }
-  if (Array.isArray(contract?.workingDaysList) && contract.workingDaysList.length > 0) {
-    return contract.workingDaysList.length;
   }
   return contract?.workingDaysPerWeek && contract.workingDaysPerWeek > 0
     ? contract.workingDaysPerWeek
@@ -723,19 +744,21 @@ export function getContractDailyWorkHours(
   law?: AnnualLaw,
   employee?: Employee
 ): number {
+  if (contract?.dailyWorkHours && contract.dailyWorkHours > 0) {
+    return contract.dailyWorkHours;
+  }
   if (
     employee?.workHoursConfig?.dailyWorkHours &&
     employee.workHoursConfig.dailyWorkHours > 0
   ) {
     return employee.workHoursConfig.dailyWorkHours;
   }
-  if (contract?.dailyWorkHours && contract.dailyWorkHours > 0) {
-    return contract.dailyWorkHours;
-  }
   const weekly =
-    employee?.workHoursConfig?.weeklyWorkHours && employee.workHoursConfig.weeklyWorkHours > 0
+    contract?.weeklyWorkHours && contract.weeklyWorkHours > 0
+      ? contract.weeklyWorkHours
+      : employee?.workHoursConfig?.weeklyWorkHours && employee.workHoursConfig.weeklyWorkHours > 0
       ? employee.workHoursConfig.weeklyWorkHours
-      : contract?.weeklyWorkHours || LEGAL_WEEKLY_HOURS;
+      : LEGAL_WEEKLY_HOURS;
   const daysPerWeek = getContractWorkingDaysPerWeek(contract, employee);
   if (weekly >= LEGAL_WEEKLY_HOURS && daysPerWeek === 6) {
     return law?.standardDailyHours || 7.3333;
@@ -744,9 +767,39 @@ export function getContractDailyWorkHours(
 }
 
 /**
- * محاسبه ساعات موظفی ماهانه بر اساس تقویم و برنامه کاری واقعی کارمند (بدون فرض ثابت ۲۲۰ یا ۱۵۴.۳ ساعت)
- * اگر کارمند ۵ روز کاری در هفته داشته باشد (مثلاً شنبه تا چهارشنبه، پنجشنبه تعطیل قراردادی و جمعه تعطیل هفتگی)،
- * روزهای استراحت قراردادی (مانند پنجشنبه‌ها) نیز علاوه بر جمعه‌ها و تعطیلات رسمی از روزهای تقویمی اشتغال کسر می‌شوند.
+ * دریافت جزئیات کامل تقویم شمسی و ساعت موظفی ماهانه بر اساس تقاطع روزهای کاری قرارداد فعال با تقویم واقعی ماه
+ */
+export function calculateMonthlyDutyBreakdown(params: {
+  year: number;
+  month: number;
+  calendarEmploymentDays?: number;
+  weeklyPaidFridays?: number;
+  officialHolidayDays?: number;
+  dailyWorkHours: number;
+  workingDaysPerWeek?: number;
+  workingDaysList?: string[];
+  contractStartDate?: string;
+  contractEndDate?: string;
+  hireDate?: string;
+}): JalaliMonthCalendarBreakdown {
+  return getJalaliMonthCalendarBreakdown({
+    year: params.year,
+    month: params.month,
+    workingDaysList: params.workingDaysList,
+    workingDaysPerWeek: params.workingDaysPerWeek,
+    dailyWorkHours: params.dailyWorkHours,
+    calendarEmploymentDays: params.calendarEmploymentDays,
+    weeklyPaidFridaysOverride: params.weeklyPaidFridays,
+    officialHolidayDays: params.officialHolidayDays ?? 0,
+    contractStartDate: params.contractStartDate,
+    contractEndDate: params.contractEndDate,
+    hireDate: params.hireDate,
+  });
+}
+
+/**
+ * محاسبه ساعات موظفی ماهانه بر اساس تقویم واقعی شمسی و روزهای کاری قرارداد فعال
+ * (بدون فرمول ثابت یا تخمین اشتباه ضرب تعداد جمعه‌ها در روزهای غیرکاری)
  */
 export function calculateMonthlyDutyHours(params: {
   calendarEmploymentDays: number;
@@ -755,6 +808,12 @@ export function calculateMonthlyDutyHours(params: {
   dailyWorkHours: number;
   workingDaysPerWeek?: number;
   contractualRestDaysCount?: number;
+  year?: number;
+  month?: number;
+  workingDaysList?: string[];
+  contractStartDate?: string;
+  contractEndDate?: string;
+  hireDate?: string;
 }): number {
   const {
     calendarEmploymentDays,
@@ -763,14 +822,39 @@ export function calculateMonthlyDutyHours(params: {
     dailyWorkHours,
     workingDaysPerWeek = 6,
     contractualRestDaysCount,
+    year,
+    month,
+    workingDaysList,
+    contractStartDate,
+    contractEndDate,
+    hireDate,
   } = params;
 
+  // مسیر اصلی و دقیق: محاسبه تقویمی بر اساس سال، ماه و روزهای کاری واقعی قرارداد
+  if (year && month && month >= 1 && month <= 12 && contractualRestDaysCount === undefined) {
+    const breakdown = getJalaliMonthCalendarBreakdown({
+      year,
+      month,
+      workingDaysList,
+      workingDaysPerWeek,
+      dailyWorkHours,
+      calendarEmploymentDays,
+      weeklyPaidFridaysOverride: weeklyPaidFridays,
+      officialHolidayDays,
+      contractStartDate,
+      contractEndDate,
+      hireDate,
+    });
+    return breakdown.monthlyDutyHours;
+  }
+
+  // مسیر پشتیبان برای فراخوانی‌هایی که سال/ماه ارسال نکرده‌اند (بدون خطای ضرب تعداد جمعه‌ها در پنجشنبه‌ها)
   const extraWeeklyRestDaysPerWeek = Math.max(0, 6 - workingDaysPerWeek);
   const estimatedContractualRestDays =
     contractualRestDaysCount !== undefined
       ? Math.max(0, contractualRestDaysCount)
       : extraWeeklyRestDaysPerWeek > 0
-      ? Math.max(0, Math.round((calendarEmploymentDays / 30) * Math.max(4, weeklyPaidFridays) * extraWeeklyRestDaysPerWeek))
+      ? Math.max(0, Math.round((calendarEmploymentDays / 7) * extraWeeklyRestDaysPerWeek))
       : 0;
 
   const workingDays = Math.max(
@@ -792,16 +876,23 @@ export interface DeficitBreakdownResult {
   approvedDeficitHours: number;
   deductibleDeficitHours: number;
   unapprovedDeficitHours: number;
+  /** ساعت مازاد شناسایی‌شده (کارکرد واقعی بیشتر از برنامه کاری معتبر) — اضافه‌کاری پیشنهادی در انتظار تأیید */
+  suggestedOvertimeHours: number;
+  /** بخش تأییدنشده از ساعت مازاد (مازاد منهای اضافه‌کاری ثبت‌شده) */
+  unconfirmedSurplusHours: number;
+  /** جزئیات کامل تقویم شمسی ماه و روزهای کاری قرارداد */
+  calendarBreakdown?: JalaliMonthCalendarBreakdown;
   consistencyWarnings: string[];
 }
 
 /**
- * تفکیک دقیق ساعات کسری کار بر اساس علت:
- * ۱. کسری ناشی از کارفرما (کمبود شیفت برنامه‌ریزی‌شده نسبت به موظفی) ← غیرقابل کسر از حقوق
- * ۲. کسری ناشی از کارمند (اختلاف ساعات برنامه‌ریزی‌شده با ساعات قابل قبول حضور/مرخصی باحقوق/مأموریت)
- * ۳. کسری مجاز یا مورد تأیید
- * ۴. کسری قابل کسر از حقوق (تأییدشده)
- * ۵. کسری تأییدنشده
+ * تفکیک دقیق ساعات کسری کار و ساعت مازاد بر اساس علت:
+ * ۱. کسری ناشی از برنامه‌ریزی کارفرما (کمبود شیفت نسبت به موظفی) ← هرگز از حقوق کارمند کسر نمی‌شود
+ * ۲. کسری ناشی از اختلاف کارکرد واقعی با برنامه کاری (پس از احتساب مرخصی باحقوق، استعلاجی و مأموریت)
+ * ۳. کسری مجاز / تأییدشده
+ * ۴. کسری قابل کسر از حقوق (فقط موارد تعیین‌تکلیف‌شده مانند غیبت غیرمجاز، مرخصی بدون حقوق یا مقدار تأییدشده مدیر)
+ * ۵. کسری کار تعیین‌تکلیف‌نشده (اختلاف بدون تعیین علت؛ خودکار به غیبت غیرمجاز یا کسر حقوق تبدیل نمی‌شود)
+ * ۶. اضافه‌کاری پیشنهادی (در صورت بیشتر بودن کارکرد واقعی از برنامه کاری)
  */
 export function computeAttendanceDeficitBreakdown(params: {
   attendance: AttendanceRecord;
@@ -811,16 +902,25 @@ export function computeAttendanceDeficitBreakdown(params: {
 }): DeficitBreakdownResult {
   const { attendance, contract, law, employee } = params;
   const dailyHours = getContractDailyWorkHours(contract, law, employee);
-  const workingDaysPerWeek = getContractWorkingDaysPerWeek(contract, employee);
+  const workingDaysList = getContractWorkingDaysList(contract, employee);
+  const workingDaysPerWeek = workingDaysList.length;
   const consistencyWarnings: string[] = [];
 
-  const computedDuty = calculateMonthlyDutyHours({
+  const calendarBreakdown = calculateMonthlyDutyBreakdown({
+    year: attendance.year,
+    month: attendance.month,
     calendarEmploymentDays: attendance.actualWorkDays,
-    weeklyPaidFridays: attendance.weeklyPaidFridays || 0,
+    weeklyPaidFridays: attendance.weeklyPaidFridays,
     officialHolidayDays: attendance.officialHolidayDays || 0,
     dailyWorkHours: dailyHours,
     workingDaysPerWeek,
+    workingDaysList,
+    contractStartDate: employee?.contractStartDate || contract?.validFrom,
+    contractEndDate: employee?.contractEndDate || contract?.validTo,
+    hireDate: employee?.hireDate || employee?.startDate,
   });
+
+  const computedDuty = calendarBreakdown.monthlyDutyHours;
 
   const monthlyDutyHours =
     attendance.monthlyDutyHours !== undefined && attendance.monthlyDutyHours > 0
@@ -860,12 +960,20 @@ export function computeAttendanceDeficitBreakdown(params: {
     (attendance.actualWorkHours + paidLeaveHours + sickLeaveHours + missionCreditedHours).toFixed(2)
   );
 
-  // ۱. کسری ناشی از کمبود شیفت کارفرما (هرگز از حقوق کارمند کسر نمی‌شود)
+  // شناسایی خودکار ساعت مازاد (اضافه‌کاری پیشنهادی) در صورت بیشتر بودن حضور واقعی از برنامه کاری معتبر
+  const suggestedOvertimeHours = Number(
+    Math.max(0, attendance.actualWorkHours - scheduledWorkHours).toFixed(2)
+  );
+  const unconfirmedSurplusHours = Number(
+    Math.max(0, suggestedOvertimeHours - Math.max(0, attendance.overtimeHours || 0)).toFixed(2)
+  );
+
+  // ۱. کسری ناشی از برنامه‌ریزی کمتر کارفرما نسبت به ساعت موظفی (هرگز از حقوق کارمند کسر نمی‌شود)
   const employerCausedDeficitHours = Number(
     Math.max(0, monthlyDutyHours - scheduledWorkHours).toFixed(2)
   );
 
-  // ۲. کسری ناشی از کارمند (بر مبنای ساعات برنامه‌ریزی‌شده، نه ساعات موظفی!)
+  // ۲. کل اختلاف نسبت به ساعات برنامه‌ریزی‌شده (پس از کسر مرخصی استحقاقی، استعلاجی و مأموریت برای جلوگیری از محاسبه دوباره)
   const rawEmployeeDeficit = Number(
     Math.max(0, scheduledWorkHours - acceptableWorkedHours).toFixed(2)
   );
@@ -885,46 +993,47 @@ export function computeAttendanceDeficitBreakdown(params: {
     Math.max(0, employeeCausedDeficitHours - approvedDeficitHours).toFixed(2)
   );
 
-  // ۴. کسری قابل کسر (تأییدشده)
+  // ۴. کسری قابل کسر از حقوق (فقط موارد تعیین‌تکلیف‌شده: غیبت غیرمجاز، مرخصی بدون حقوق یا مقدار تأییدشده دستی مدیر)
+  // اختلاف تعیین‌تکلیف‌نشده هرگز به‌صورت خودکار به غیبت غیرمجاز یا کسر حقوق تبدیل نمی‌شود!
   let deductibleDeficitHours = 0;
   if (attendance.deductibleDeficitHours !== undefined && attendance.deductibleDeficitHours >= 0) {
     if (attendance.deductibleDeficitHours > maxDeductible + 0.01) {
       consistencyWarnings.push(
-        `هشدار کنترل کسری: ساعات قابل کسر واردشده (${toPersianDigits(attendance.deductibleDeficitHours)} ساعت) از سقف کسری منتسب به کارمند (${toPersianDigits(maxDeductible)} ساعت) بیشتر است؛ مبلغ به سقف مجاز محدود شد تا کسری ناشی از کارفرما از حقوق کارمند کسر نشود.`
+        `هشدار کنترل کسری: ساعات قابل کسر واردشده (${toPersianDigits(attendance.deductibleDeficitHours)} ساعت) از سقف کسری منتسب به کارمند (${toPersianDigits(maxDeductible)} ساعت) بیشتر است؛ مبلغ به سقف مجاز محدود شد تا کسری ناشی از برنامه‌ریزی کارفرما از حقوق کارمند کسر نشود.`
       );
       deductibleDeficitHours = maxDeductible;
     } else {
       deductibleDeficitHours = Number(attendance.deductibleDeficitHours.toFixed(2));
     }
-  } else if (isDetailedDeficitMode) {
-    deductibleDeficitHours = maxDeductible;
+  } else if (explicitUnpaidAndAbsenceHours > 0) {
+    deductibleDeficitHours = Number(Math.min(maxDeductible, explicitUnpaidAndAbsenceHours).toFixed(2));
   }
 
-  // ۵. کسری تأییدنشده (باقی‌مانده در انتظار بررسی)
-  const unapprovedDeficitHours = isDetailedDeficitMode
-    ? Number(Math.max(0, maxDeductible - deductibleDeficitHours).toFixed(2))
-    : 0;
+  // ۵. کسری کار تعیین‌تکلیف‌نشده (باقی‌مانده در انتظار تعیین علت توسط مسئول ثبت کارکرد)
+  const unapprovedDeficitHours = Number(
+    Math.max(0, maxDeductible - deductibleDeficitHours).toFixed(2)
+  );
 
   // کنترل‌های سازگاری اطلاعات
   if (
     isDetailedDeficitMode &&
-    attendance.actualWorkHours > scheduledWorkHours + 0.01 &&
+    unconfirmedSurplusHours > 0.01 &&
     !attendance.manualAdjustmentReason?.trim()
   ) {
     consistencyWarnings.push(
-      `هشدار سازگاری: ساعات حضور واقعی (${toPersianDigits(attendance.actualWorkHours)} ساعت) بیشتر از ساعات برنامه‌ریزی‌شده (${toPersianDigits(scheduledWorkHours)} ساعت) است؛ لطفاً ساعات مازاد را در فیلد «اضافه‌کاری» ثبت کنید یا علت اصلاح دستی را وارد نمایید.`
+      `ساعت مازاد شناسایی‌شده: کارکرد واقعی (${toPersianDigits(attendance.actualWorkHours)} ساعت) به میزان ${toPersianDigits(suggestedOvertimeHours)} ساعت بیشتر از برنامه کاری (${toPersianDigits(scheduledWorkHours)} ساعت) است؛ در صورت رعایت شرایط قانونی، ${toPersianDigits(unconfirmedSurplusHours)} ساعت باقی‌مانده را در فیلد «اضافه‌کاری» تأیید کنید.`
     );
   }
 
   if (employerCausedDeficitHours > 0 && isDetailedDeficitMode) {
     consistencyWarnings.push(
-      `اطلاعیه حمایتی: ${toPersianDigits(employerCausedDeficitHours)} ساعت کسری ناشی از کمبود شیفت برنامه‌ریزی‌شده کارفرما تشخیص داده شد و از حقوق کارمند کسر نمی‌گردد.`
+      `اطلاعیه حمایتی: ${toPersianDigits(employerCausedDeficitHours)} ساعت کسری ناشی از برنامه‌ریزی کارفرما تشخیص داده شد و از حقوق کارمند کسر نمی‌گردد.`
     );
   }
 
   if (unapprovedDeficitHours > 0) {
     consistencyWarnings.push(
-      `توجه: ${toPersianDigits(unapprovedDeficitHours)} ساعت از کسری کار کارمند در وضعیت «تأییدنشده» قرار دارد و تا پیش از تأیید در کسر حقوق لحاظ نمی‌شود.`
+      `کسری کار تعیین‌تکلیف‌نشده: ${toPersianDigits(unapprovedDeficitHours)} ساعت اختلاف نسبت به برنامه کاری در انتظار تعیین علت (مرخصی استعلاجی، استحقاقی، بدون حقوق، غیبت غیرمجاز یا کسری مجاز) است و تا پیش از تعیین‌تکلیف از حقوق کسر نمی‌شود.`
     );
   }
 
@@ -937,6 +1046,9 @@ export function computeAttendanceDeficitBreakdown(params: {
     approvedDeficitHours,
     deductibleDeficitHours,
     unapprovedDeficitHours,
+    suggestedOvertimeHours,
+    unconfirmedSurplusHours,
+    calendarBreakdown,
     consistencyWarnings,
   };
 }
@@ -2788,6 +2900,7 @@ export function runAllTwentyTestScenarios(
       weeklyWorkHours: 36,
       scheduledWorkHours: 140, // ۱۶ ساعت کمتر از ۱۵۶
       actualWorkHours: 125, // ۱۵ ساعت کمتر از ۱۴۰
+      absenceHours: 15, // ۱۵ ساعت غیبت تأییدشده کارمند
       shiftWorkPercent: 10,
       verifiedShiftRotation: true,
     }),
@@ -2797,7 +2910,7 @@ export function runAllTwentyTestScenarios(
   });
   results.push({
     id: 18,
-    title: '۱۸. تفکیک هم‌زمان کمبود شیفت کارفرما (۱۶ ساعت) و کسری کارمند (۱۵ ساعت) — کسر حداکثر ۱۵ ساعت',
+    title: '۱۸. تفکیک هم‌زمان کمبود شیفت کارفرما (۱۶ ساعت) و غیبت کارمند (۱۵ ساعت) — کسر حداکثر ۱۵ ساعت',
     passed:
       res18.monthlyDutyHours === 156 &&
       res18.employerCausedDeficitHours === 16 &&
@@ -3417,6 +3530,133 @@ export function runAllTwentyTestScenarios(
       (loanAfterEarlySettle.installments || []).every((i) => i.status === 'settled'),
     expectedSummary: 'پس از بخشودگی ۲ م: مانده ۱۵ م؛ پس از تسویه زودهنگام: مانده ۰ و همه اقساط تسویه‌شده',
     actualSummary: `مانده پس از بخشودگی: ${formatToman(loanAfterForgiveness.remainingAmount)} | وضعیت نهایی: ${loanAfterEarlySettle.status} | مانده نهایی: ${formatToman(loanAfterEarlySettle.remainingAmount)}`,
+  });
+
+  // ۳۲: محاسبه تقویمی دقیق آبان ۱۴۰۵ برای کارمند ۴ ساعته (۸۴ ساعت) و ۷ ساعته (۱۴۷ ساعت) با ۵ روز کاری (شنبه تا چهارشنبه)
+  const pt20SatWedContract: EmploymentContractTemplate = {
+    ...pt36Contract,
+    id: 'test-cnt-pt20-aban1405',
+    code: 'CNT-PT-20-ABAN',
+    title: 'قرارداد پاره‌وقت ۴ ساعت روزانه ۵ روز کاری',
+    weeklyWorkHours: 20,
+    dailyWorkHours: 4,
+    workingDaysPerWeek: 5,
+    workingDaysList: ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه'],
+    shiftPattern: 'fixed_morning',
+    shiftRotationType: 'fixed',
+  };
+  const pt35SatWedContract: EmploymentContractTemplate = {
+    ...pt20SatWedContract,
+    id: 'test-cnt-pt35-aban1405',
+    code: 'CNT-PT-35-ABAN',
+    title: 'قرارداد پاره‌وقت ۷ ساعت روزانه ۵ روز کاری',
+    weeklyWorkHours: 35,
+    dailyWorkHours: 7,
+  };
+  const bd32Emp1 = calculateMonthlyDutyBreakdown({
+    year: 1405,
+    month: 8,
+    calendarEmploymentDays: 30,
+    weeklyPaidFridays: 5,
+    officialHolidayDays: 0,
+    dailyWorkHours: 4,
+    workingDaysList: pt20SatWedContract.workingDaysList,
+  });
+  const bd32Emp2 = calculateMonthlyDutyBreakdown({
+    year: 1405,
+    month: 8,
+    calendarEmploymentDays: 30,
+    weeklyPaidFridays: 5,
+    officialHolidayDays: 0,
+    dailyWorkHours: 7,
+    workingDaysList: pt35SatWedContract.workingDaysList,
+  });
+  results.push({
+    id: 32,
+    title: '۳۲. تقویم واقعی آبان ۱۴۰۵ (۳۰ روز، ۵ جمعه، ۴ پنجشنبه، ۲۱ روز کاری): ۴ ساعته=۸۴ و ۷ ساعته=۱۴۷ ساعت',
+    passed:
+      bd32Emp1.calendarFridaysCount === 5 &&
+      bd32Emp1.nonWorkingThursdaysCount === 4 &&
+      bd32Emp1.netWorkingDays === 21 &&
+      bd32Emp1.monthlyDutyHours === 84 &&
+      bd32Emp2.monthlyDutyHours === 147,
+    expectedSummary: '۵ جمعه، ۴ پنجشنبه غیرکاری، ۲۱ روز کاری؛ پرسنل ۱=۸۴ ساعت و پرسنل ۲=۱۴۷ ساعت',
+    actualSummary: `جمعه: ${toPersianDigits(bd32Emp1.calendarFridaysCount)} | پنجشنبه غیرکاری: ${toPersianDigits(bd32Emp1.nonWorkingThursdaysCount)} | روز کاری: ${toPersianDigits(bd32Emp1.netWorkingDays)} | پرسنل ۱: ${toPersianDigits(bd32Emp1.monthlyDutyHours)} س | پرسنل ۲: ${toPersianDigits(bd32Emp2.monthlyDutyHours)} س`,
+  });
+
+  // ۳۳: عدم تبدیل خودکار کسری تعیین‌تکلیف‌نشده (۷۸ ساعت از ۸۴ ساعت) به غیبت غیرمجاز و عدم تداخل با مرخصی استعلاجی
+  const bd33Unclassified = computeAttendanceDeficitBreakdown({
+    attendance: makeAtt({
+      year: 1405,
+      month: 8,
+      actualWorkDays: 30,
+      weeklyPaidFridays: 5,
+      officialHolidayDays: 0,
+      weeklyWorkHours: 20,
+      monthlyDutyHours: 84,
+      scheduledWorkHours: 84,
+      actualWorkHours: 78,
+    }),
+    contract: pt20SatWedContract,
+    law,
+    employee: sampleEmployee,
+  });
+  const bd33Sick = computeAttendanceDeficitBreakdown({
+    attendance: makeAtt({
+      year: 1405,
+      month: 8,
+      actualWorkDays: 30,
+      weeklyPaidFridays: 5,
+      officialHolidayDays: 0,
+      weeklyWorkHours: 20,
+      monthlyDutyHours: 84,
+      scheduledWorkHours: 84,
+      actualWorkHours: 78,
+      sickLeaveHours: 6,
+    }),
+    contract: pt20SatWedContract,
+    law,
+    employee: sampleEmployee,
+  });
+  results.push({
+    id: 33,
+    title: '۳۳. کسری تعیین‌تکلیف‌نشده (۷۸ از ۸۴ س) بدون کسر خودکار + رفع کامل با ۶ ساعت استعلاجی بدون تداخل',
+    passed:
+      bd33Unclassified.unapprovedDeficitHours === 6 &&
+      bd33Unclassified.deductibleDeficitHours === 0 &&
+      bd33Sick.unapprovedDeficitHours === 0 &&
+      bd33Sick.deductibleDeficitHours === 0,
+    expectedSummary: 'بدون علت: ۶ س تعیین‌تکلیف‌نشده و ۰ قابل کسر | با ۶ س استعلاجی: ۰ تعیین‌تکلیف‌نشده و ۰ قابل کسر',
+    actualSummary: `تعیین‌تکلیف‌نشده: ${toPersianDigits(bd33Unclassified.unapprovedDeficitHours)} س (قابل کسر: ${toPersianDigits(bd33Unclassified.deductibleDeficitHours)}) | با استعلاجی: ${toPersianDigits(bd33Sick.unapprovedDeficitHours)} س`,
+  });
+
+  // ۳۴: شناسایی خودکار ساعت مازاد (کارکرد ۹۰ ساعت در برنامه ۸۴ ساعته ← ۶ ساعت اضافه‌کاری پیشنهادی)
+  const bd34Surplus = computeAttendanceDeficitBreakdown({
+    attendance: makeAtt({
+      year: 1405,
+      month: 8,
+      actualWorkDays: 30,
+      weeklyPaidFridays: 5,
+      officialHolidayDays: 0,
+      weeklyWorkHours: 20,
+      monthlyDutyHours: 84,
+      scheduledWorkHours: 84,
+      actualWorkHours: 90,
+      overtimeHours: 0,
+    }),
+    contract: pt20SatWedContract,
+    law,
+    employee: sampleEmployee,
+  });
+  results.push({
+    id: 34,
+    title: '۳۴. شناسایی خودکار ساعت مازاد (کارکرد ۹۰ س نسبت به برنامه ۸۴ س ← ۶ ساعت اضافه‌کاری پیشنهادی)',
+    passed:
+      bd34Surplus.suggestedOvertimeHours === 6 &&
+      bd34Surplus.unconfirmedSurplusHours === 6 &&
+      bd34Surplus.deductibleDeficitHours === 0,
+    expectedSummary: '۶ ساعت اضافه‌کاری پیشنهادی و ۶ ساعت در انتظار تأیید مسئول',
+    actualSummary: `اضافه‌کاری پیشنهادی: ${toPersianDigits(bd34Surplus.suggestedOvertimeHours)} س | در انتظار تأیید: ${toPersianDigits(bd34Surplus.unconfirmedSurplusHours)} س`,
   });
 
   return results;

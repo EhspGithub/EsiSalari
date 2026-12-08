@@ -52,7 +52,10 @@ import {
 } from './utils/db';
 import {
   calculateContractPartTimeCoefficient,
+  calculateMonthlyDutyBreakdown,
   calculateMonthlyPayroll,
+  getContractDailyWorkHours,
+  getContractWorkingDaysList,
   getDefaultWorkingDaysList,
   getShiftRotationPercent,
   LEGAL_WEEKLY_HOURS,
@@ -335,16 +338,31 @@ export default function App() {
       const contractShiftPercent = resolvedContract
         ? getShiftRotationPercent(resolvedContract.shiftRotationType)
         : 0;
+      const contractDailyHours = getContractDailyWorkHours(resolvedContract, currentLaw, emp);
+      const contractWorkingDays = getContractWorkingDaysList(resolvedContract, emp);
+      const fallbackCalendar = calculateMonthlyDutyBreakdown({
+        year: selectedYear,
+        month: selectedMonth,
+        dailyWorkHours: contractDailyHours,
+        workingDaysList: contractWorkingDays,
+        officialHolidayDays: 0,
+        contractStartDate: emp.contractStartDate || resolvedContract?.validFrom,
+        contractEndDate: emp.contractEndDate || resolvedContract?.validTo,
+        hireDate: emp.hireDate || emp.startDate,
+      });
 
       const fallbackAtt: AttendanceRecord = existingAtt || {
         id: `att-${emp.id}-${selectedYear}-${selectedMonth}`,
         employeeId: emp.id,
         year: selectedYear,
         month: selectedMonth,
-        standardMonthDays: 30,
+        standardMonthDays: fallbackCalendar.monthDays,
+        calculationBaseDays: fallbackCalendar.monthDays,
         weeklyWorkHours: contractWeeklyHours,
-        actualWorkDays: emp.isActive ? 30 : 0,
-        actualWorkHours: emp.isActive ? Math.round((contractWeeklyHours / 44) * 220) : 0,
+        actualWorkDays: emp.isActive ? fallbackCalendar.employedDays : 0,
+        monthlyDutyHours: emp.isActive ? fallbackCalendar.monthlyDutyHours : 0,
+        scheduledWorkHours: emp.isActive ? fallbackCalendar.monthlyDutyHours : 0,
+        actualWorkHours: emp.isActive ? fallbackCalendar.monthlyDutyHours : 0,
         overtimeHours: emp.id === 'emp-1023' ? 13.1 : 0,
         undertimeHours: 0,
         missionDays: 0,
@@ -353,8 +371,8 @@ export default function App() {
         sickLeaveDays: 0,
         unpaidLeaveDays: 0,
         absenceDays: 0,
-        officialHolidayDays: 1,
-        weeklyPaidFridays: 4,
+        officialHolidayDays: 0,
+        weeklyPaidFridays: fallbackCalendar.calendarFridaysCount,
         fridayWorkDays: 0,
         fridayWorkHours: 0,
         nightWorkHours: 0,
@@ -431,16 +449,31 @@ export default function App() {
         const contractShiftPercent = resolvedContract
           ? getShiftRotationPercent(resolvedContract.shiftRotationType)
           : 0;
+        const contractDailyHours = getContractDailyWorkHours(resolvedContract, currentLaw, emp);
+        const contractWorkingDays = getContractWorkingDaysList(resolvedContract, emp);
+        const fallbackCalendar = calculateMonthlyDutyBreakdown({
+          year: selectedYear,
+          month,
+          dailyWorkHours: contractDailyHours,
+          workingDaysList: contractWorkingDays,
+          officialHolidayDays: 0,
+          contractStartDate: emp.contractStartDate || resolvedContract?.validFrom,
+          contractEndDate: emp.contractEndDate || resolvedContract?.validTo,
+          hireDate: emp.hireDate || emp.startDate,
+        });
 
         const attForCalc: AttendanceRecord = existingAtt || {
           id: `att-${emp.id}-${selectedYear}-${month}`,
           employeeId: emp.id,
           year: selectedYear,
           month,
-          standardMonthDays: 30,
+          standardMonthDays: fallbackCalendar.monthDays,
+          calculationBaseDays: fallbackCalendar.monthDays,
           weeklyWorkHours: contractWeeklyHours,
-          actualWorkDays: emp.isActive ? 30 : 0,
-          actualWorkHours: emp.isActive ? Math.round((contractWeeklyHours / 44) * 220) : 0,
+          actualWorkDays: emp.isActive ? fallbackCalendar.employedDays : 0,
+          monthlyDutyHours: emp.isActive ? fallbackCalendar.monthlyDutyHours : 0,
+          scheduledWorkHours: emp.isActive ? fallbackCalendar.monthlyDutyHours : 0,
+          actualWorkHours: emp.isActive ? fallbackCalendar.monthlyDutyHours : 0,
           overtimeHours: 0,
           undertimeHours: 0,
           missionDays: 0,
@@ -449,8 +482,8 @@ export default function App() {
           sickLeaveDays: 0,
           unpaidLeaveDays: 0,
           absenceDays: 0,
-          officialHolidayDays: 1,
-          weeklyPaidFridays: 4,
+          officialHolidayDays: 0,
+          weeklyPaidFridays: fallbackCalendar.calendarFridaysCount,
           fridayWorkDays: 0,
           fridayWorkHours: 0,
           nightWorkHours: 0,
