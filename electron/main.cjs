@@ -1,92 +1,196 @@
-const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, shell, dialog, ipcMain } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
-function createWindow() {
+const APP_TITLE = 'نرم‌افزار جامع حقوق و دستمزد نسیم - نسخه ۱.۱۸.۰';
+const DEFAULT_BACKUP_FOLDER_NAME = 'Nasim Backups';
+
+function resolveDefaultBackupDir() {
+  // First try creating "Nasim Backups" next to the executable if writable (portable/user-dir install)
+  try {
+    const exeDir = path.dirname(app.getPath('exe'));
+    const candidate = path.join(exeDir, DEFAULT_BACKUP_FOLDER_NAME);
+    fs.mkdirSync(candidate, { recursive: true });
+    const testFile = path.join(candidate, `.nasim_write_test_${Date.now()}.tmp`);
+    fs.writeFileSync(testFile, 'ok', 'utf8');
+    fs.unlinkSync(testFile);
+    return candidate;
+  } catch {
+    // Fallback to userData/Nasim Backups if Program Files is read-only
+    const fallback = path.join(app.getPath('userData'), DEFAULT_BACKUP_FOLDER_NAME);
+    try {
+      fs.mkdirSync(fallback, { recursive: true });
+    } catch {
+      // ignore
+    }
+    return fallback;
+  }
+}
+
+function verifyDirectoryWritable(dirPath) {
+  try {
+    fs.mkdirSync(dirPath, { recursive: true });
+    const probe = path.join(dirPath, `.nasim_probe_${Date.now()}.tmp`);
+    fs.writeFileSync(probe, 'ok', 'utf8');
+    fs.unlinkSync(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function registerAutoBackupIpcHandlers() {
+  ipcMain.handle('nasim:get-default-backup-dir', async () => {
+    return resolveDefaultBackupDir();
+  });
+
+  ipcMain.handle('nasim:select-backup-dir', async (_event, currentPath) => {
+    const win = BrowserWindow.getFocusedWindow();
+    const defaultPath =
+      typeof currentPath === 'string' && fs.existsSync(currentPath)
+        ? currentPath
+        : resolveDefaultBackupDir();
+
+    const result = await dialog.showOpenDialog(win || undefined, {
+      title: 'انتخاب پوشه ذخیره فایل‌های پشتیبان خودکار نسیم',
+      defaultPath,
+      properties: ['openDirectory', 'createDirectory'],
+    });
+
+    if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+      return { canceled: true };
+    }
+
+    const chosenDir = result.filePaths[0];
+    if (!verifyDirectoryWritable(chosenDir)) {
+      return {
+        ok: false,
+        error: 'پوشه انتخاب‌شده مجوز نوشتن (Write Permission) ندارد. لطفاً پوشه دیگری انتخاب کنید.',
+      };
+    }
+
+    return {
+      ok: true,
+      path: chosenDir,
+    };
+  });
+
+  ipcMain.handle('nasim:write-auto-backup-file', async (_event, payload) => {
+    try {
+      const requestedDir =
+        payload &&
+        typeof payload.directoryPath === 'string' &&
+        payload.directoryPath.trim().length > 0 &&
+        !payload.directoryPath.includes('پوشه برنامه') &&
+        !payload.directoryPath.includes('پوشه پیش‌فرض')
+          ? payload.directoryPath.trim()
+          : resolveDefaultBackupDir();
+
+      const safeFileName = path.basename(String(payload?.fileName || `NasimPayroll-AutoBackup-${Date.now()}.json`));
+      const content = String(payload?.content || '');
+      if (!content || content.length < 10) {
+        return { ok: false, error: 'محتوای فایل پشتیبان معتبر نیست.' };
+      }
+
+      fs.mkdirSync(requestedDir, { recursive: true });
+      const finalFilePath = path.join(requestedDir, safeFileName);
+      const tempFilePath = `${finalFilePath}.tmp`;
+
+      // Atomic write: write to .tmp first, flush, then rename to final .json
+      fs.writeFileSync(tempFilePath, content, { encoding: 'utf8', flag: 'w' });
+      fs.renameSync(tempFilePath, finalFilePath);
+
+      return {
+        ok: true,
+        savedDir: requestedDir,
+        savedFilePath: finalFilePath,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err && err.message ? err.message : 'خطا در ذخیره‌سازی فایل پشتیبان روی دیسک',
+      };
+    }
+  });
+}
+
+function createMainWindow() {
+  const iconPngPath = path.join(__dirname, '..', 'build', 'icon.png');
+  const iconIcoPath = path.join(__dirname, '..', 'build', 'icon.ico');
+  const resolvedIcon = fs.existsSync(iconIcoPath) ? iconIcoPath : iconPngPath;
+
   const mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
     minWidth: 1024,
-    minHeight: 720,
-    title: 'اپلیکیشن حقوق و دستمزد نسیم',
-    icon: path.join(__dirname, process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
+    minHeight: 700,
+    title: APP_TITLE,
+    backgroundColor: '#0f172a',
+    icon: resolvedIcon,
     autoHideMenuBar: true,
+    show: false,
     webPreferences: {
-      nodeIntegration: false,
-      contextIsolation: true,
       preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      spellcheck: false,
     },
   });
 
-  const indexPath = path.join(__dirname, '..', 'dist', 'index.html');
-  mainWindow.loadFile(indexPath);
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.show();
+    mainWindow.focus();
+  });
+
+  // Load bundled offline production build from dist/index.html
+  const indexHtmlPath = path.join(__dirname, '..', 'dist', 'index.html');
+  mainWindow.loadFile(indexHtmlPath);
+
+  // Open external links in default browser
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      shell.openExternal(url);
+      return { action: 'deny' };
+    }
+    return { action: 'allow' };
+  });
+
+  // Handle print requests natively
+  mainWindow.webContents.on('did-Finish-Load', () => {
+    mainWindow.setTitle(APP_TITLE);
+  });
 }
 
-ipcMain.handle('nasim:save-payslip-file', async (event, payload) => {
-  try {
-    const win = BrowserWindow.fromWebContents(event.sender);
-    const defaultFileName = String(payload?.defaultFileName || 'payslip.pdf');
-    const format = String(payload?.format || 'pdf');
-    const base64Data = String(payload?.base64Data || '');
+// Ensure single instance lock for desktop reliability
+const gotTheLock = app.requestSingleInstanceLock();
 
-    const filters =
-      format === 'pdf'
-        ? [{ name: 'فایل PDF (*.pdf)', extensions: ['pdf'] }]
-        : format === 'html'
-        ? [{ name: 'فایل HTML (*.html)', extensions: ['html', 'htm'] }]
-        : format === 'csv'
-        ? [{ name: 'فایل اکسل / CSV (*.csv)', extensions: ['csv'] }]
-        : format === 'json'
-        ? [{ name: 'فایل پشتیبان JSON (*.json)', extensions: ['json'] }]
-        : [{ name: 'تصویر PNG (*.png)', extensions: ['png'] }];
-
-    const result = await dialog.showSaveDialog(win || undefined, {
-      title: 'انتخاب محل ذخیره فایل فیش حقوقی',
-      defaultPath: defaultFileName,
-      filters,
-    });
-
-    if (result.canceled || !result.filePath) {
-      return { status: 'cancelled' };
+if (!gotTheLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    const allWindows = BrowserWindow.getAllWindows();
+    if (allWindows.length > 0) {
+      const win = allWindows[0];
+      if (win.isMinimized()) win.restore();
+      win.focus();
     }
-
-    const buffer = Buffer.from(base64Data, 'base64');
-    await fs.promises.writeFile(result.filePath, buffer);
-    return {
-      status: 'saved',
-      savedPath: result.filePath,
-      fileName: path.basename(result.filePath),
-    };
-  } catch (err) {
-    return {
-      status: 'error',
-      error: err && err.message ? err.message : 'خطا در ذخیره فایل در مسیر انتخاب‌شده.',
-    };
-  }
-});
-
-ipcMain.handle('nasim:get-app-info', () => {
-  const versionName = app.getVersion();
-  const parts = String(versionName || '1.17.0')
-    .split('.')
-    .map((n) => parseInt(n, 10) || 0);
-  const versionCode = (parts[0] || 1) * 10000 + (parts[1] || 0) * 100 + (parts[2] || 0);
-  return {
-    packageName: 'ir.nasim.payroll.desktop',
-    versionName,
-    versionCode,
-    platform: 'electron-windows',
-    source: 'electron_app_getversion',
-  };
-});
-
-app.whenReady().then(() => {
-  createWindow();
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
-});
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
-});
+  app.whenReady().then(() => {
+    registerAutoBackupIpcHandlers();
+    createMainWindow();
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createMainWindow();
+      }
+    });
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+      app.quit();
+    }
+  });
+}

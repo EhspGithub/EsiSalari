@@ -21,6 +21,8 @@ import {
   Building2,
   LayoutGrid,
   Info,
+  BookOpen,
+  Database,
 } from 'lucide-react';
 import {
   AnnualLaw,
@@ -72,6 +74,14 @@ import {
   resolveNativeAppRuntimeInfo,
   UpgradeHistoryEntry,
 } from './utils/appVersion';
+import {
+  AutoBackupSettings,
+  loadAutoBackupSettings,
+  resolveInitialNativeBackupPath,
+  runAutoBackupCycle,
+  saveAutoBackupSettings,
+  selectAutoBackupFolder,
+} from './utils/autoBackup';
 
 type NavTabId =
   | 'dashboard'
@@ -85,6 +95,8 @@ type NavTabId =
   | 'laws_insurance_tax'
   | 'severance'
   | 'reports'
+  | 'settings'
+  | 'guide'
   | 'settings_guide';
 
 const EMPTY_WORKSHOP_FALLBACK: Workshop = {
@@ -130,46 +142,88 @@ export default function App() {
   );
   const [upgradeHistory, setUpgradeHistory] = useState<UpgradeHistoryEntry[]>([]);
 
+  // ناوبری مستقیم از قراردادها به پرونده پرسنلی کارمند
+  const [externalOpenEmployeeId, setExternalOpenEmployeeId] = useState<{
+    employeeId: string;
+    signal: number;
+  } | null>(null);
+
+  // تنظیمات پشتیبان‌گیری خودکار و اعلان بازشدن برنامه
+  const [autoBackupSettings, setAutoBackupSettings] = useState<AutoBackupSettings>(() =>
+    loadAutoBackupSettings()
+  );
+  const [showStartupBackupToast, setShowStartupBackupToast] = useState<boolean>(true);
+
   // استعلام نسخه واقعی نصب‌شده از پل بومی (PackageManager اندروید / Tauri 2 / Electron) و بارگذاری دیتابیس
   useEffect(() => {
     let active = true;
-    Promise.all([loadDatabaseFromIndexedDB(), resolveNativeAppRuntimeInfo()]).then(
-      ([loaded, runtimeInfo]) => {
-        if (!active) return;
-        setAppVersionInfo(runtimeInfo);
-        const { history } = recordAndVerifyAppUpgrade({
-          currentVersion: runtimeInfo.versionName,
-          currentVersionCode: runtimeInfo.versionCode,
-          previousDbVersion: loaded.version,
-          counts: {
-            workshops: loaded.workshops.length,
-            employees: loaded.employees.length,
-            contracts: loaded.contracts.length,
-            attendance: loaded.attendanceRecords.length,
-            payslips: loaded.finalizedPayslips.length,
-          },
-        });
-        setUpgradeHistory(history);
-        setDb(loaded);
-        const defaultFy = loaded.fiscalYears.find((fy) => fy.isDefault && fy.isActive);
-        if (defaultFy) {
-          setSelectedYear(defaultFy.year);
-        }
-        if (loaded.workshops.length > 0) {
-          setSelectedWorkshopId(loaded.workshops[0].id);
-        }
-        if (loaded.employees.length > 0) {
-          setSelectedEmployeeId(loaded.employees[0].id);
-        } else {
-          setSelectedEmployeeId('');
-        }
-        setIsLoaded(true);
+    Promise.all([
+      loadDatabaseFromIndexedDB(),
+      resolveNativeAppRuntimeInfo(),
+      resolveInitialNativeBackupPath(loadAutoBackupSettings()),
+    ]).then(([loaded, runtimeInfo, resolvedBackupCfg]) => {
+      if (!active) return;
+      setAppVersionInfo(runtimeInfo);
+      setAutoBackupSettings(resolvedBackupCfg);
+      const { history } = recordAndVerifyAppUpgrade({
+        currentVersion: runtimeInfo.versionName,
+        currentVersionCode: runtimeInfo.versionCode,
+        previousDbVersion: loaded.version,
+        counts: {
+          workshops: loaded.workshops.length,
+          employees: loaded.employees.length,
+          contracts: loaded.contracts.length,
+          attendance: loaded.attendanceRecords.length,
+          payslips: loaded.finalizedPayslips.length,
+        },
+      });
+      setUpgradeHistory(history);
+      setDb(loaded);
+      const defaultFy = loaded.fiscalYears.find((fy) => fy.isDefault && fy.isActive);
+      if (defaultFy) {
+        setSelectedYear(defaultFy.year);
       }
-    );
+      if (loaded.workshops.length > 0) {
+        setSelectedWorkshopId(loaded.workshops[0].id);
+      }
+      if (loaded.employees.length > 0) {
+        setSelectedEmployeeId(loaded.employees[0].id);
+      } else {
+        setSelectedEmployeeId('');
+      }
+      setIsLoaded(true);
+    });
     return () => {
       active = false;
     };
   }, []);
+
+  // زمان‌بندی اجرای پشتیبان‌گیری خودکار در پس‌زمینه هنگام باز بودن برنامه
+  useEffect(() => {
+    if (!isLoaded || !autoBackupSettings.enabled) return;
+    const intervalMs = Math.max(1, autoBackupSettings.intervalMinutes) * 60 * 1000;
+    const timer = window.setInterval(() => {
+      void runAutoBackupCycle(db, autoBackupSettings).then((res) => {
+        setAutoBackupSettings(res.updatedSettings);
+      });
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [isLoaded, autoBackupSettings, db]);
+
+  const handleUpdateAutoBackupSettings = (next: AutoBackupSettings) => {
+    const saved = saveAutoBackupSettings(next);
+    setAutoBackupSettings(saved);
+  };
+
+  const handleSelectAutoBackupFolder = async () => {
+    const res = await selectAutoBackupFolder(autoBackupSettings);
+    setAutoBackupSettings(res.updatedSettings);
+  };
+
+  const handleRunAutoBackupNow = async () => {
+    const res = await runAutoBackupCycle(db, autoBackupSettings);
+    setAutoBackupSettings(res.updatedSettings);
+  };
 
   // ذخیره خودکار تغییرات در IndexedDB
   useEffect(() => {
@@ -1168,7 +1222,7 @@ export default function App() {
     }));
   };
 
-  // ۱۱ گزینه دقیق منوی اصلی سامانه با آیکون‌های هماهنگ و تخصصی
+  // ۱۲ گزینه دقیق منوی اصلی سامانه طبق مرحله چهارم اصلاحات
   const navItems: Array<{
     id: NavTabId;
     order: number;
@@ -1177,16 +1231,17 @@ export default function App() {
     icon: React.FC<{ className?: string }>;
   }> = [
     { id: 'personnel', order: 1, label: 'پرسنل', shortTitle: 'پرسنل', icon: Users },
-    { id: 'workshops', order: 2, label: 'کارگاه', shortTitle: 'کارگاه', icon: Building2 },
-    { id: 'contracts', order: 3, label: 'قراردادها', shortTitle: 'قراردادها', icon: FileSignature },
-    { id: 'attendance', order: 4, label: 'کارکرد', shortTitle: 'کارکرد', icon: Clock },
+    { id: 'workshops', order: 2, label: 'تعریف کارگاه', shortTitle: 'تعریف کارگاه', icon: Building2 },
+    { id: 'contracts', order: 3, label: 'تعریف قراردادها', shortTitle: 'تعریف قراردادها', icon: FileSignature },
+    { id: 'attendance', order: 4, label: 'ثبت کارکرد', shortTitle: 'ثبت کارکرد', icon: Clock },
     { id: 'loans', order: 5, label: 'مساعده - وام', shortTitle: 'مساعده - وام', icon: Wallet },
     { id: 'payslip', order: 6, label: 'فیش حقوقی', shortTitle: 'فیش حقوقی', icon: Printer },
     { id: 'salary_items', order: 7, label: 'تنظیم حقوق و ساعت کار', shortTitle: 'تنظیم حقوق و ساعت کار', icon: Sliders },
     { id: 'laws_insurance_tax', order: 8, label: 'بیمه، مالیات و قوانین', shortTitle: 'بیمه، مالیات و قوانین', icon: ShieldCheck },
     { id: 'severance', order: 9, label: 'سنوات و تسویه حساب', shortTitle: 'سنوات و تسویه حساب', icon: Award },
     { id: 'reports', order: 10, label: 'گزارش و آمار', shortTitle: 'گزارش و آمار', icon: FileBarChart2 },
-    { id: 'settings_guide', order: 11, label: 'تنظیمات و راهنما', shortTitle: 'تنظیمات و راهنما', icon: Settings },
+    { id: 'settings', order: 11, label: 'تنظیمات', shortTitle: 'تنظیمات', icon: Settings },
+    { id: 'guide', order: 12, label: 'راهنما', shortTitle: 'راهنما', icon: BookOpen },
   ];
 
   const handleSelectNavTab = (tabId: NavTabId) => {
@@ -1245,7 +1300,9 @@ export default function App() {
         <nav className="flex-1 p-2.5 space-y-1 overflow-y-auto">
           {navItems.map((item) => {
             const Icon = item.icon;
-            const isActive = activeTab === item.id;
+            const isActive =
+              activeTab === item.id ||
+              (item.id === 'settings' && activeTab === 'settings_guide');
             return (
               <button
                 key={item.id}
@@ -1269,15 +1326,15 @@ export default function App() {
         </nav>
 
         {!sidebarCollapsed && (
-          <div className="px-4 py-3 border-t border-white/10 text-[11px] text-slate-300 space-y-1">
-            <div className="font-bold text-slate-100">اپلیکیشن حقوق و دستمزد نسیم</div>
+          <div className="px-3 py-3 border-t border-white/10 text-[11px] text-slate-300 space-y-1.5">
+            <div className="font-bold text-slate-100 text-center">اپلیکیشن حقوق و دستمزد نسیم</div>
             <button
               type="button"
               onClick={() => {
                 setRequestedSettingsTab('about');
-                setActiveTab('settings_guide');
+                setActiveTab('settings');
               }}
-              className="w-full text-right inline-flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-[11px] text-sky-300 font-bold transition-colors cursor-pointer"
+              className="w-full text-right inline-flex items-center justify-between gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-[11px] text-sky-300 font-bold transition-colors cursor-pointer"
               title="مشاهده نسخه نصب‌شده و درباره برنامه"
             >
               <span>نسخه v{appVersionInfo.versionName}</span>
@@ -1286,8 +1343,11 @@ export default function App() {
                 <span>درباره برنامه</span>
               </span>
             </button>
-            <div className="text-[10px] text-slate-400/90 pt-0.5">
-              طراحی توسط دکتر مهندس حسن‌پور
+            <div
+              className="text-[9.5px] font-bold text-slate-300/95 pt-0.5 text-center whitespace-nowrap overflow-hidden text-ellipsis"
+              title="طراحی و توسعه نرم‌افزار: دکتر حسن پور (پزشک و مهندس نرم‌افزار)"
+            >
+              طراحی و توسعه نرم‌افزار: دکتر حسن پور (پزشک و مهندس نرم‌افزار)
             </div>
           </div>
         )}
@@ -1460,6 +1520,7 @@ export default function App() {
               onChangeEmployeeContract={handleChangeEmployeeContract}
               onToggleEmployeeActive={handleToggleEmployeeActive}
               onDeleteEmployeeWithoutHistory={handleDeleteEmployeeWithoutHistory}
+              externalOpenEmployeeId={externalOpenEmployeeId}
             />
           )}
 
@@ -1488,6 +1549,7 @@ export default function App() {
             <ContractsView
               contracts={db.contracts}
               employees={db.employees}
+              workshops={db.workshops}
               annualLaws={db.annualLaws}
               fiscalYears={db.fiscalYears}
               selectedYear={selectedYear}
@@ -1495,6 +1557,10 @@ export default function App() {
               onSaveContract={handleSaveContract}
               onToggleContractActive={handleToggleContractActive}
               onDeleteContract={handleDeleteContract}
+              onOpenEmployeeDossier={(empId) => {
+                setExternalOpenEmployeeId({ employeeId: empId, signal: Date.now() });
+                setActiveTab('personnel');
+              }}
             />
           )}
 
@@ -1624,9 +1690,18 @@ export default function App() {
             />
           )}
 
-          {(activeTab === 'reports' || activeTab === 'settings_guide') && (
+          {(activeTab === 'reports' ||
+            activeTab === 'settings' ||
+            activeTab === 'guide' ||
+            activeTab === 'settings_guide') && (
             <ReportsAndTestsView
-              mode={activeTab === 'reports' ? 'reports' : 'settings_guide'}
+              mode={
+                activeTab === 'reports'
+                  ? 'reports'
+                  : activeTab === 'guide'
+                  ? 'guide'
+                  : 'settings'
+              }
               allPayrolls={allPayrolls}
               workshops={db.workshops}
               selectedYear={selectedYear}
@@ -1647,10 +1722,73 @@ export default function App() {
               onSettingsTabChange={setRequestedSettingsTab}
               appVersionInfo={appVersionInfo}
               upgradeHistory={upgradeHistory}
+              autoBackupSettings={autoBackupSettings}
+              onUpdateAutoBackupSettings={handleUpdateAutoBackupSettings}
+              onSelectAutoBackupFolder={handleSelectAutoBackupFolder}
+              onRunAutoBackupNow={handleRunAutoBackupNow}
             />
           )}
           </div>
         </main>
+
+        {/* اعلان وضعیت پشتیبان‌گیری خودکار هنگام بازشدن برنامه در پایین سمت چپ (یک‌بار در هر شروع برنامه) */}
+        {isLoaded && showStartupBackupToast && (
+          <div
+            className="fixed bottom-16 md:bottom-4 left-4 z-40 max-w-xs sm:max-w-sm bg-[#0E233E] text-white rounded-2xl border border-sky-400/30 shadow-xl p-3.5 text-xs space-y-2 no-print"
+            dir="rtl"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-lg bg-sky-500/20 border border-sky-400/30 flex items-center justify-center shrink-0">
+                  <Database className="w-3.5 h-3.5 text-sky-300" />
+                </div>
+                <div>
+                  <div className="font-extrabold text-white flex items-center gap-1.5">
+                    <span>پشتیبان‌گیری خودکار</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                        autoBackupSettings.enabled
+                          ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/30'
+                          : 'bg-amber-500/25 text-amber-300 border border-amber-400/30'
+                      }`}
+                    >
+                      {autoBackupSettings.enabled ? 'فعال' : 'غیرفعال'}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-sky-100/90 mt-0.5">
+                    {autoBackupSettings.enabled
+                      ? `فاصله زمانی: هر ${toPersianDigits(autoBackupSettings.intervalMinutes)} دقیقه یک‌بار`
+                      : 'پشتیبان‌گیری خودکار در حال حاضر غیرفعال است'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="بستن اعلان پشتیبان‌گیری"
+                onClick={() => setShowStartupBackupToast(false)}
+                className="w-6 h-6 rounded-full bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="text-[10.5px] text-slate-300 bg-white/5 rounded-lg px-2.5 py-1.5 truncate">
+              مسیر ذخیره: <span dir="ltr">{autoBackupSettings.storagePath}</span>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setRequestedSettingsTab('backup');
+                  setActiveTab('settings');
+                  setShowStartupBackupToast(false);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-sky-500 hover:bg-sky-600 text-white text-[11px] font-bold cursor-pointer"
+              >
+                تنظیمات پشتیبان‌گیری
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* شیت منوی «سایر» در موبایل جهت دسترسی سریع به سایر بخش‌ها */}
         {mobileMoreOpen && (
@@ -1703,7 +1841,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setRequestedSettingsTab('about');
-                  setActiveTab('settings_guide');
+                  setActiveTab('settings');
                   setMobileMoreOpen(false);
                 }}
                 className="w-full p-2.5 rounded-xl bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 flex items-center justify-between text-xs font-extrabold text-[#163B6D] dark:text-sky-300 cursor-pointer"
@@ -1716,6 +1854,9 @@ export default function App() {
                   v{appVersionInfo.versionName}
                 </span>
               </button>
+              <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 text-center whitespace-nowrap overflow-hidden text-ellipsis pt-1">
+                طراحی و توسعه نرم‌افزار: دکتر حسن پور (پزشک و مهندس نرم‌افزار)
+              </div>
             </div>
           </div>
         )}
