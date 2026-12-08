@@ -161,6 +161,7 @@ export interface AggregatedReportRow {
   finalizedMonthsCount: number;
   draftMonthsCount: number;
   totalEffectivePaidDays: number;
+  totalActualWorkHours: number;
   weeklyWorkHours: number;
   averageFinalCoefficient: number;
   grossSalary: number;
@@ -195,8 +196,9 @@ export interface PeriodReportSummary {
 }
 
 /**
- * محاسبه دقیق و مستقل گزارش حقوق، بیمه و مالیات برای یک ماه یا بازه چندماهه در سال مالی و کارگاه دلخواه
- * کاملاً مستقل از سال/ماه انتخاب‌شده در هدر اصلی سامانه و بدون تغییر در منطق موتور محاسبه حقوق
+ * محاسبه دقیق و مستقل گزارش حقوق، بیمه و مالیات صرفاً بر اساس سوابق واقعی و معتبر ثبت‌شده
+ * (کارکرد ثبت موقت، کارکرد ثبت نهایی، فیش حقوقی ثبت موقت یا فیش حقوقی ثبت نهایی)
+ * بدون تولید هیچ‌گونه ردیف یا عدد فرضی برای ماه‌های فاقد سابقه و بدون محاسبه تکراری.
  */
 export function computePeriodReportRows(params: {
   dbSnapshot: PayrollDatabaseSnapshot;
@@ -222,6 +224,12 @@ export function computePeriodReportRows(params: {
     dbSnapshot.annualLaws[reportYear] ||
     fallbackLaw;
 
+  const yearItemConfigs =
+    dbSnapshot.salaryItemConfigsByYear?.[reportYear] &&
+    dbSnapshot.salaryItemConfigsByYear[reportYear].length > 0
+      ? dbSnapshot.salaryItemConfigsByYear[reportYear]
+      : dbSnapshot.salaryItemConfigs;
+
   const fallbackWorkshop: Workshop = dbSnapshot.workshops[0] || {
     id: 'ws-fallback',
     name: 'کارگاه ثبت‌نشده',
@@ -241,79 +249,103 @@ export function computePeriodReportRows(params: {
       ? dbSnapshot.employees
       : dbSnapshot.employees.filter((e) => e.workshopId === workshopFilter);
 
-  const rows: AggregatedReportRow[] = targetEmployees.map((emp) => {
+  const rows: AggregatedReportRow[] = [];
+
+  for (const emp of targetEmployees) {
     const empWorkshop =
       dbSnapshot.workshops.find((w) => w.id === emp.workshopId) || fallbackWorkshop;
 
-    const monthlyDetails: CalculatedPayrollResult[] = months.map((m) => {
+    const monthlyDetails: CalculatedPayrollResult[] = [];
+    const seenMonths = new Set<number>();
+
+    for (const m of months) {
+      if (seenMonths.has(m)) continue;
+
       const finalizedId = `${emp.id}-${reportYear}-${m}`;
-      const finalizedRecord = dbSnapshot.finalizedPayslips.find((fp) => fp.id === finalizedId);
-      const resolvedContract = resolveContractForPeriod(emp, dbSnapshot.contracts, reportYear, m);
+      const finalizedRecord = dbSnapshot.finalizedPayslips.find(
+        (fp) =>
+          fp.id === finalizedId ||
+          (fp.employeeId === emp.id && fp.year === reportYear && fp.month === m)
+      );
       const existingAtt = dbSnapshot.attendanceRecords.find(
         (a) => a.employeeId === emp.id && a.year === reportYear && a.month === m
       );
 
+      // قانون اساسی بخش ۶: ماه‌هایی که هیچ سابقه واقعی (کارکرد موقت/نهایی یا فیش موقت/نهایی) ندارند،
+      // اصلاً نباید در گزارش وارد شوند یا با مقادیر فرضی محاسبه گردند.
+      if (!existingAtt && !finalizedRecord) {
+        continue;
+      }
+
+      seenMonths.add(m);
+      const resolvedContract = resolveContractForPeriod(emp, dbSnapshot.contracts, reportYear, m);
       const contractWeeklyHours = resolvedContract?.weeklyWorkHours ?? LEGAL_WEEKLY_HOURS;
       const contractShiftPercent = resolvedContract
         ? getShiftRotationPercent(resolvedContract.shiftRotationType)
         : 0;
-
       const standardDays = m <= 6 ? 31 : m === 12 ? 29 : 30;
-      const fallbackAtt: AttendanceRecord = existingAtt || {
-        id: `att-${emp.id}-${reportYear}-${m}`,
-        employeeId: emp.id,
-        year: reportYear,
-        month: m,
-        standardMonthDays: standardDays,
-        weeklyWorkHours: contractWeeklyHours,
-        actualWorkDays: emp.isActive ? standardDays : 0,
-        actualWorkHours: emp.isActive ? Math.round((contractWeeklyHours / 44) * 220) : 0,
-        overtimeHours: emp.id === 'emp-1023' && reportYear === 1404 && m === 8 ? 13.1 : 0,
-        undertimeHours: 0,
-        missionDays: 0,
-        missionHours: 0,
-        paidLeaveDays: 0,
-        sickLeaveDays: 0,
-        unpaidLeaveDays: 0,
-        absenceDays: 0,
-        officialHolidayDays: 1,
-        weeklyPaidFridays: 4,
-        fridayWorkDays: 0,
-        fridayWorkHours: 0,
-        nightWorkHours: 0,
-        shiftWorkPercent: contractShiftPercent,
-        agreedBonus: 0,
-        otherBenefits: 0,
-        advancePayment: emp.id === 'emp-1023' && reportYear === 1404 && m === 8 ? 1000000 : 0,
-        otherDeductions: 0,
-        description: `پرداخت حقوق ماه ${getMonthName(m)} ${toPersianDigits(reportYear)} طبق قرارداد و قوانین جاری کشور`,
-      };
 
-      return calculateMonthlyPayroll({
-        employee: emp,
-        workshop: empWorkshop,
-        contract: resolvedContract,
-        attendance: fallbackAtt,
-        law: reportLaw,
-        itemConfigs: dbSnapshot.salaryItemConfigs,
-        salaryItemOverrides: dbSnapshot.salaryItemOverrides,
-        loans: dbSnapshot.loans,
-        finalizedRecord,
-      });
-    });
+      // اگر فیش نهایی وجود دارد ولی رکورد کارکرد مجزا در جدول کارکرد نیست، از کارکرد اسنپ‌شات فیش نهایی استفاده می‌شود
+      const attForCalc: AttendanceRecord =
+        existingAtt ||
+        finalizedRecord?.snapshot?.attendance || {
+          id: `att-${emp.id}-${reportYear}-${m}`,
+          employeeId: emp.id,
+          year: reportYear,
+          month: m,
+          standardMonthDays: standardDays,
+          weeklyWorkHours: contractWeeklyHours,
+          actualWorkDays: standardDays,
+          actualWorkHours: Math.round((contractWeeklyHours / 44) * 220),
+          overtimeHours: 0,
+          undertimeHours: 0,
+          missionDays: 0,
+          missionHours: 0,
+          paidLeaveDays: 0,
+          sickLeaveDays: 0,
+          unpaidLeaveDays: 0,
+          absenceDays: 0,
+          officialHolidayDays: 1,
+          weeklyPaidFridays: 4,
+          fridayWorkDays: 0,
+          fridayWorkHours: 0,
+          nightWorkHours: 0,
+          shiftWorkPercent: contractShiftPercent,
+          agreedBonus: 0,
+          otherBenefits: 0,
+          advancePayment: 0,
+          otherDeductions: 0,
+          description: `پرداخت حقوق ماه ${getMonthName(m)} ${toPersianDigits(reportYear)}`,
+        };
+
+      monthlyDetails.push(
+        calculateMonthlyPayroll({
+          employee: emp,
+          workshop: empWorkshop,
+          contract: resolvedContract,
+          attendance: attForCalc,
+          law: reportLaw,
+          itemConfigs: yearItemConfigs,
+          salaryItemOverrides: dbSnapshot.salaryItemOverrides,
+          loans: dbSnapshot.loans,
+          finalizedRecord,
+        })
+      );
+    }
+
+    // فقط پرسنلی که در بازه انتخاب‌شده حداقل یک سابقه واقعی دارند در گزارش کلی لحاظ می‌شوند
+    if (monthlyDetails.length === 0) {
+      continue;
+    }
 
     const latestDetail = monthlyDetails[monthlyDetails.length - 1];
-    const finalizedMonthsCount = monthlyDetails.filter((d) => d.isFinalized).length;
-    const draftMonthsCount = monthlyDetails.filter(
-      (d) => !d.isFinalized && d.attendance.status === 'draft'
-    ).length;
+    const finalizedMonthsCount = monthlyDetails.filter((d) => Boolean(d.isFinalized)).length;
+    const draftMonthsCount = monthlyDetails.length - finalizedMonthsCount;
 
     const avgCoeff =
-      monthlyDetails.length > 0
-        ? monthlyDetails.reduce((s, d) => s + d.finalCoefficient, 0) / monthlyDetails.length
-        : 1;
+      monthlyDetails.reduce((s, d) => s + d.finalCoefficient, 0) / monthlyDetails.length;
 
-    return {
+    rows.push({
       employee: emp,
       workshop: empWorkshop,
       contractCode: latestDetail?.contract?.code || '—',
@@ -323,6 +355,11 @@ export function computePeriodReportRows(params: {
       draftMonthsCount,
       totalEffectivePaidDays: Number(
         monthlyDetails.reduce((s, d) => s + d.effectivePaidDays, 0).toFixed(1)
+      ),
+      totalActualWorkHours: Number(
+        monthlyDetails
+          .reduce((s, d) => s + (d.attendance.actualWorkHours || 0), 0)
+          .toFixed(1)
       ),
       weeklyWorkHours: latestDetail?.weeklyWorkHours ?? LEGAL_WEEKLY_HOURS,
       averageFinalCoefficient: avgCoeff,
@@ -337,8 +374,8 @@ export function computePeriodReportRows(params: {
       totalDeductions: monthlyDetails.reduce((s, d) => s + d.totalDeductions, 0),
       netPayable: monthlyDetails.reduce((s, d) => s + d.netPayable, 0),
       monthlyDetails,
-    };
-  });
+    });
+  }
 
   const totals = {
     grossSalary: rows.reduce((s, r) => s + r.grossSalary, 0),
@@ -354,9 +391,11 @@ export function computePeriodReportRows(params: {
   };
 
   const periodLabel =
-    startMonth === endMonth
+    startMonth === 1 && endMonth === 12
+      ? `همه ماه‌ها — سال ${toPersianDigits(reportYear)}`
+      : startMonth === endMonth
       ? `${getMonthName(startMonth)} ${toPersianDigits(reportYear)}`
-      : `${getMonthName(startMonth)} تا ${getMonthName(endMonth)} ${toPersianDigits(reportYear)} (${toPersianDigits(months.length)} ماه)`;
+      : `${getMonthName(startMonth)} تا ${getMonthName(endMonth)} ${toPersianDigits(reportYear)}`;
 
   return {
     year: reportYear,

@@ -5,6 +5,7 @@ coverage/
 .DS_Store
 *.log
 .env*
+.env.local
 !.env.example
 release-builds/
 public/assets/aistudio/

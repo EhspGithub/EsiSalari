@@ -599,8 +599,11 @@ export async function runAutoBackupCycle(
     };
     await saveEntryToAutoBackupVault(vaultEntry);
 
+    const latestPersisted = loadAutoBackupSettings();
     const updatedSettings = saveAutoBackupSettings({
       ...currentSettings,
+      enabled: latestPersisted.enabled,
+      intervalMinutes: latestPersisted.intervalMinutes,
       storagePath: finalStorageLocation,
       lastSuccessAt: persianTimestamp,
       lastAttemptAt: persianTimestamp,
@@ -617,8 +620,11 @@ export async function runAutoBackupCycle(
   } catch (err: any) {
     const errorMsg =
       err?.message || 'خطا در ذخیره‌سازی فایل پشتیبان خودکار. لطفاً مسیر و دسترسی پوشه را بررسی کنید.';
+    const latestPersisted = loadAutoBackupSettings();
     const updatedSettings = saveAutoBackupSettings({
       ...currentSettings,
+      enabled: latestPersisted.enabled,
+      intervalMinutes: latestPersisted.intervalMinutes,
       lastAttemptAt: persianTimestamp,
       lastStatus: 'error',
       lastError: errorMsg,
