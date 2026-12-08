@@ -26,6 +26,13 @@ import {
   RefreshCw,
   Layers,
   UserCheck,
+  User,
+  FolderOpen,
+  Clock,
+  Eye,
+  FileText,
+  Building2,
+  Briefcase,
 } from 'lucide-react';
 import {
   AnnualLaw,
@@ -54,8 +61,18 @@ import {
 import { computePeriodReportRows } from '../utils/payslipHelpers';
 import {
   downloadDataFileCrossPlatform,
+  downloadIndividualPersonnelReportPdf,
+  IndividualMonthlyRowData,
+  IndividualPersonnelReportPrintData,
+  printIndividualPersonnelReport,
   printPayrollPeriodReport,
+  printPayslipDesktopLayout,
 } from '../utils/payslipExport';
+import {
+  AutoBackupSettings,
+  AutoBackupVaultEntry,
+  listAutoBackupVaultEntries,
+} from '../utils/autoBackup';
 import { validateAndReadImageFile } from '../utils/imageUpload';
 import { GuideAndEducationView } from './GuideAndEducationView';
 
@@ -67,7 +84,7 @@ export type SettingsTabId =
   | 'about';
 
 interface ReportsAndTestsViewProps {
-  mode: 'reports' | 'settings_guide';
+  mode: 'reports' | 'settings' | 'guide' | 'settings_guide';
   allPayrolls: CalculatedPayrollResult[];
   workshops: Workshop[];
   selectedYear: number;
@@ -88,6 +105,10 @@ interface ReportsAndTestsViewProps {
   onSettingsTabChange?: (tab: SettingsTabId) => void;
   appVersionInfo?: AppRuntimeVersionInfo;
   upgradeHistory?: UpgradeHistoryEntry[];
+  autoBackupSettings?: AutoBackupSettings;
+  onUpdateAutoBackupSettings?: (next: AutoBackupSettings) => void;
+  onSelectAutoBackupFolder?: () => Promise<void>;
+  onRunAutoBackupNow?: () => Promise<void>;
 }
 
 const DEFAULT_STAMP_APPEARANCE: WorkshopPayslipAppearance = {
@@ -121,6 +142,10 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
   onSettingsTabChange,
   appVersionInfo,
   upgradeHistory = [],
+  autoBackupSettings,
+  onUpdateAutoBackupSettings,
+  onSelectAutoBackupFolder,
+  onRunAutoBackupNow,
 }) => {
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>(
     initialSettingsTab || 'backup'
@@ -140,13 +165,47 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
     setSettingsTab(tab);
     onSettingsTabChange?.(tab);
   };
+
+  // وضعیت تب‌های منوی «گزارش و آمار» (تب ۱: گزارش کلی | تب ۲: گزارش فردی پرسنل)
+  const [reportSubTab, setReportSubTab] = useState<'general' | 'individual'>('general');
+
+  // فیلترهای تب اول (گزارش کلی)
   const [workshopFilter, setWorkshopFilter] = useState<string>('all');
   const [reportYear, setReportYear] = useState<number>(selectedYear);
-  const [reportPeriodMode, setReportPeriodMode] = useState<'single' | 'range'>('single');
+  const [reportPeriodMode, setReportPeriodMode] = useState<'all' | 'single' | 'range'>('single');
   const [reportMonth, setReportMonth] = useState<number>(selectedMonth);
   const [reportFromMonth, setReportFromMonth] = useState<number>(1);
   const [reportToMonth, setReportToMonth] = useState<number>(Math.max(1, selectedMonth));
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  // فیلترهای تب دوم (گزارش فردی پرسنل)
+  const [indivEmployeeId, setIndivEmployeeId] = useState<string>(
+    dbSnapshot.employees[0]?.id || ''
+  );
+  const [indivYear, setIndivYear] = useState<number>(selectedYear);
+  const [indivPeriodMode, setIndivPeriodMode] = useState<'all' | 'single' | 'range'>('all');
+  const [indivMonth, setIndivMonth] = useState<number>(selectedMonth);
+  const [indivFromMonth, setIndivFromMonth] = useState<number>(1);
+  const [indivToMonth, setIndivToMonth] = useState<number>(12);
+  const [selectedMonthlyPayslipDetail, setSelectedMonthlyPayslipDetail] =
+    useState<IndividualMonthlyRowData | null>(null);
+
+  useEffect(() => {
+    if (
+      dbSnapshot.employees.length > 0 &&
+      !dbSnapshot.employees.some((e) => e.id === indivEmployeeId)
+    ) {
+      setIndivEmployeeId(dbSnapshot.employees[0].id);
+    }
+  }, [dbSnapshot.employees, indivEmployeeId]);
+
+  // فهرست آخرین فایل‌های پشتیبان خودکار ذخیره شده در مخزن داخلی برنامه
+  const [vaultBackups, setVaultBackups] = useState<AutoBackupVaultEntry[]>([]);
+  useEffect(() => {
+    if (mode === 'settings' || mode === 'settings_guide') {
+      listAutoBackupVaultEntries().then(setVaultBackups).catch(() => {});
+    }
+  }, [mode, settingsTab, autoBackupSettings?.lastSuccessAt, autoBackupSettings?.lastAttemptAt]);
 
   // انتخاب کارگاه در تب «تنظیمات ظاهر فیش حقوقی»
   const [appearanceWorkshopId, setAppearanceWorkshopId] = useState<string>(
@@ -196,12 +255,15 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
       ...availableLawYears,
       selectedYear,
       reportYear,
+      indivYear,
     ]);
     return Array.from(years).sort((a, b) => a - b);
-  }, [sortedFiscalYears, availableLawYears, selectedYear, reportYear]);
+  }, [sortedFiscalYears, availableLawYears, selectedYear, reportYear, indivYear]);
 
-  const effectiveFromMonth = reportPeriodMode === 'single' ? reportMonth : reportFromMonth;
-  const effectiveToMonth = reportPeriodMode === 'single' ? reportMonth : reportToMonth;
+  const effectiveFromMonth =
+    reportPeriodMode === 'all' ? 1 : reportPeriodMode === 'single' ? reportMonth : reportFromMonth;
+  const effectiveToMonth =
+    reportPeriodMode === 'all' ? 12 : reportPeriodMode === 'single' ? reportMonth : reportToMonth;
 
   const periodReport = useMemo(
     () =>
@@ -215,6 +277,121 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
       }),
     [dbSnapshot, reportYear, effectiveFromMonth, effectiveToMonth, workshopFilter, currentLaw]
   );
+
+  // محاسبه دقیق داده‌های تب دوم: «گزارش فردی پرسنل»
+  const indivEffectiveFromMonth =
+    indivPeriodMode === 'all' ? 1 : indivPeriodMode === 'single' ? indivMonth : indivFromMonth;
+  const indivEffectiveToMonth =
+    indivPeriodMode === 'all' ? 12 : indivPeriodMode === 'single' ? indivMonth : indivToMonth;
+
+  const individualReportData = useMemo<IndividualPersonnelReportPrintData | null>(() => {
+    const targetEmp =
+      dbSnapshot.employees.find((e) => e.id === indivEmployeeId) || dbSnapshot.employees[0];
+    if (!targetEmp) return null;
+
+    const fullYearSummary = computePeriodReportRows({
+      dbSnapshot,
+      reportYear: indivYear,
+      fromMonth: indivEffectiveFromMonth,
+      toMonth: indivEffectiveToMonth,
+      workshopFilter: 'all',
+      fallbackLaw: currentLaw,
+    });
+
+    const empRow = fullYearSummary.rows.find((r) => r.employee.id === targetEmp.id);
+    if (!empRow) return null;
+
+    const monthlyRows: IndividualMonthlyRowData[] = empRow.monthlyDetails.map((detail) => {
+      const m = detail.attendance.month;
+      const basePay =
+        detail.earnings.find((e) => e.code === 'BASE_WAGE')?.amount ??
+        detail.payableBaseSalary ??
+        0;
+      const allowances = detail.earnings
+        .filter((e) =>
+          ['SENIORITY', 'GROCERY', 'HOUSING', 'CHILDREN', 'MARRIAGE'].includes(e.code)
+        )
+        .reduce((s, e) => s + e.amount, 0);
+      const overtimeAndOther = detail.earnings
+        .filter(
+          (e) =>
+            !['BASE_WAGE', 'SENIORITY', 'GROCERY', 'HOUSING', 'CHILDREN', 'MARRIAGE'].includes(
+              e.code
+            )
+        )
+        .reduce((s, e) => s + e.amount, 0);
+
+      const isFinalized = Boolean(detail.isFinalized);
+      const hasExplicitAtt = dbSnapshot.attendanceRecords.some(
+        (a) => a.employeeId === targetEmp.id && a.year === indivYear && a.month === m
+      );
+      const statusLabel = isFinalized
+        ? 'نهایی‌شده و ثبت قطعی'
+        : hasExplicitAtt
+        ? 'ثبت کارکرد موقت'
+        : 'محاسبه پیش‌نویس';
+
+      return {
+        month: m,
+        monthName: getMonthName(m),
+        effectivePaidDays: detail.effectivePaidDays,
+        basePay,
+        allowances,
+        overtimeAndOther,
+        grossSalary: detail.grossSalary,
+        workerInsurance: detail.workerInsurance,
+        incomeTax: detail.incomeTax,
+        loanAndAdvance: detail.loanDeduction + detail.advanceDeduction,
+        totalDeductions: detail.totalDeductions,
+        netPayable: detail.netPayable,
+        isFinalized,
+        hasDraftAttendance: hasExplicitAtt && !isFinalized,
+        statusLabel,
+        payrollResult: detail,
+      };
+    });
+
+    const totals = {
+      basePay: monthlyRows.reduce((s, r) => s + r.basePay, 0),
+      allowances: monthlyRows.reduce((s, r) => s + r.allowances, 0),
+      overtimeAndOther: monthlyRows.reduce((s, r) => s + r.overtimeAndOther, 0),
+      grossSalary: monthlyRows.reduce((s, r) => s + r.grossSalary, 0),
+      totalDeductions: monthlyRows.reduce((s, r) => s + r.totalDeductions, 0),
+      loanAndAdvance: monthlyRows.reduce((s, r) => s + r.loanAndAdvance, 0),
+      netPayable: monthlyRows.reduce((s, r) => s + r.netPayable, 0),
+      // مبلغ واقعاً پرداخت‌شده فقط از فیش‌های واقعاً نهایی‌شده (isFinalized === true) استخراج می‌شود
+      actualPaidAmount: monthlyRows
+        .filter((r) => r.isFinalized)
+        .reduce((s, r) => s + r.netPayable, 0),
+      finalizedMonthsCount: monthlyRows.filter((r) => r.isFinalized).length,
+    };
+
+    const periodLabel =
+      indivPeriodMode === 'all'
+        ? `همه ماه‌ها — کل سال مالی ${toPersianDigits(indivYear)} (۱۲ ماه)`
+        : fullYearSummary.periodLabel;
+
+    return {
+      employeeCode: targetEmp.personnelCode,
+      employeeName: targetEmp.fullName,
+      jobTitle: targetEmp.jobTitle,
+      nationalCode: targetEmp.nationalCode,
+      workshopName: empRow.workshop.name,
+      contractTitle: empRow.contractTitle,
+      year: indivYear,
+      periodLabel,
+      totals,
+      monthlyRows,
+    };
+  }, [
+    dbSnapshot,
+    indivEmployeeId,
+    indivYear,
+    indivPeriodMode,
+    indivEffectiveFromMonth,
+    indivEffectiveToMonth,
+    currentLaw,
+  ]);
 
   const filteredPayrolls = useMemo(() => {
     if (workshopFilter === 'all') return allPayrolls;
@@ -516,13 +693,98 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
     });
   };
 
-  // حالت ۱: منوی مستقل «گزارش و آمار» (با فیلتر مستقل کارگاه، سال مالی و ماه / بازه چندماهه)
+  const handleExportIndividualExcelCsv = () => {
+    if (!individualReportData) return;
+    const headers = [
+      'کد پرسنلی',
+      'نام و نام خانوادگی',
+      'کارگاه',
+      'سمت شغلی',
+      'سال مالی',
+      'بازه انتخابی',
+      'ماه',
+      'کارکرد مؤثر (روز)',
+      'حقوق پایه (تومان)',
+      'مزایا (تومان)',
+      'اضافه‌کاری و سایر پرداختی‌ها (تومان)',
+      'حقوق و مزایا ناخالص (تومان)',
+      'بیمه سهم کارگر (تومان)',
+      'مالیات حقوق (تومان)',
+      'مساعده و وام (تومان)',
+      'جمع کسورات (تومان)',
+      'خالص پرداختی (تومان)',
+      'وضعیت ثبت فیش',
+    ];
+
+    const rows = individualReportData.monthlyRows.map((r) => [
+      individualReportData.employeeCode,
+      individualReportData.employeeName,
+      individualReportData.workshopName,
+      individualReportData.jobTitle,
+      individualReportData.year,
+      individualReportData.periodLabel,
+      r.monthName,
+      r.effectivePaidDays,
+      r.basePay,
+      r.allowances,
+      r.overtimeAndOther,
+      r.grossSalary,
+      r.workerInsurance,
+      r.incomeTax,
+      r.loanAndAdvance,
+      r.totalDeductions,
+      r.netPayable,
+      r.statusLabel,
+    ]);
+
+    const csvContent =
+      '\uFEFF' +
+      [headers.join(','), ...rows.map((r) => r.map((c) => `"${c}"`).join(','))].join('\n');
+
+    const safeName = individualReportData.employeeName.replace(/\s+/g, '-');
+    const defaultFileName = `Individual-Report-${individualReportData.employeeCode}-${safeName}-${individualReportData.year}.csv`;
+    downloadDataFileCrossPlatform({
+      content: csvContent,
+      defaultFileName,
+      format: 'csv',
+      mimeType: 'text/csv;charset=utf-8;',
+    })
+      .then((res) => {
+        if (res.status === 'saved') {
+          notify(`فایل اکسل گزارش فردی «${individualReportData.employeeName}» با موفقیت ذخیره شد.`);
+        }
+      })
+      .catch(() => {
+        notify('خطا در ذخیره فایل اکسل گزارش فردی.');
+      });
+  };
+
+  const handleExportIndividualPdf = () => {
+    if (!individualReportData) return;
+    downloadIndividualPersonnelReportPdf(individualReportData)
+      .then((res) => {
+        if (res.status === 'saved') {
+          notify(`فایل PDF گزارش فردی «${individualReportData.employeeName}» با موفقیت ذخیره شد.`);
+        }
+      })
+      .catch(() => {
+        notify('خطا در تولید فایل PDF گزارش فردی.');
+      });
+  };
+
+  const handlePrintIndividualReport = () => {
+    if (!individualReportData) return;
+    void printIndividualPersonnelReport(individualReportData);
+  };
+
+  // حالت ۱: منوی مستقل «گزارش و آمار» (با دو تب: ۱. گزارش کلی | ۲. گزارش فردی پرسنل)
   if (mode === 'reports') {
     const isMultiMonth = periodReport.months.length > 1;
 
     return (
       <div id="printable-report-area" className="space-y-4">
         <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 space-y-3">
+          {/* سطر اول: عنوان منوی گزارش و آمار + انتخاب تب (گزارش کلی / گزارش فردی پرسنل) + دکمه‌های خروجی */}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
@@ -530,368 +792,991 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
               </div>
               <div className="min-w-0">
                 <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
-                  گزارش لیست حقوق، بیمه و مالیات ({periodReport.periodLabel})
+                  {reportSubTab === 'general'
+                    ? `گزارش کلی حقوق، بیمه و مالیات (${periodReport.periodLabel})`
+                    : individualReportData
+                    ? `گزارش فردی پرسنل: ${individualReportData.employeeName} — سال مالی ${toPersianDigits(individualReportData.year)} (${individualReportData.periodLabel})`
+                    : 'گزارش فردی پرسنل'}
                 </h2>
                 <p className="text-[11px] text-sky-100/85">
-                  فیلتر مستقل سال مالی، کارگاه و بازه ماهانه ({toPersianDigits(periodReport.rows.length)} نفر)
+                  {reportSubTab === 'general'
+                    ? `فیلتر مستقل سال مالی، کارگاه و بازه ماهانه یا کل سال (${toPersianDigits(periodReport.rows.length)} نفر)`
+                    : 'تحلیل عملکرد، حقوق، مزایا، کسورات و خالص پرداختی ماه‌به‌ماه به تفکیک هر پرسنل'}
                 </p>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto no-print">
-              <button
-                type="button"
-                onClick={handleExportExcelCsv}
-                disabled={periodReport.rows.length === 0}
-                className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white border border-emerald-400/30 text-xs font-bold cursor-pointer whitespace-nowrap"
-              >
-                <FileSpreadsheet className="w-4 h-4 shrink-0" />
-                <span>خروجی Excel (CSV)</span>
-              </button>
-              <button
-                type="button"
-                onClick={handlePrintReport}
-                disabled={periodReport.rows.length === 0}
-                className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-50 text-white border border-white/25 text-xs font-bold cursor-pointer whitespace-nowrap"
-              >
-                <Printer className="w-4 h-4 shrink-0" />
-                <span>چاپ گزارش</span>
-              </button>
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-between sm:justify-end no-print">
+              {/* سوئیچر تب اول و دوم گزارش و آمار */}
+              <div className="grid grid-cols-2 p-1 bg-white/10 rounded-xl border border-white/15 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => setReportSubTab('general')}
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+                    reportSubTab === 'general'
+                      ? 'bg-white text-[#12335D] shadow-xs'
+                      : 'text-white/90 hover:bg-white/15'
+                  }`}
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                  <span>گزارش کلی</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReportSubTab('individual')}
+                  className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors cursor-pointer whitespace-nowrap ${
+                    reportSubTab === 'individual'
+                      ? 'bg-white text-[#12335D] shadow-xs'
+                      : 'text-white/90 hover:bg-white/15'
+                  }`}
+                >
+                  <User className="w-3.5 h-3.5 shrink-0" />
+                  <span>گزارش فردی پرسنل</span>
+                </button>
+              </div>
+
+              {reportSubTab === 'general' ? (
+                <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={handleExportExcelCsv}
+                    disabled={periodReport.rows.length === 0}
+                    className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white border border-emerald-400/30 text-xs font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                    <span>خروجی Excel (CSV)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePrintReport}
+                    disabled={periodReport.rows.length === 0}
+                    className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-50 text-white border border-white/25 text-xs font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    <Printer className="w-4 h-4 shrink-0" />
+                    <span>چاپ گزارش</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 sm:flex items-center gap-1.5 w-full sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={handleExportIndividualExcelCsv}
+                    disabled={!individualReportData}
+                    className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white border border-emerald-400/30 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                    <span>خروجی Excel</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleExportIndividualPdf}
+                    disabled={!individualReportData}
+                    className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl bg-sky-500 hover:bg-sky-600 disabled:opacity-50 text-white border border-sky-400/30 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    <FileText className="w-3.5 h-3.5 shrink-0" />
+                    <span>خروجی PDF</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handlePrintIndividualReport}
+                    disabled={!individualReportData}
+                    className="inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-xl bg-white/15 hover:bg-white/25 disabled:opacity-50 text-white border border-white/25 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    <Printer className="w-3.5 h-3.5 shrink-0" />
+                    <span>چاپ گزارش</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
-          {/* نوار فیلترهای مستقل گزارش‌گیری (کارگاه، سال مالی، نوع دوره و ماه / بازه ماه) */}
-          <div className="grid grid-cols-2 lg:flex lg:flex-wrap items-end gap-2 sm:gap-2.5 pt-2.5 border-t border-white/15">
-            <div className="min-w-0 lg:min-w-[180px]">
-              <label className="block text-[10px] font-bold text-sky-100 mb-1">
-                کارگاه
-              </label>
-              <select
-                value={workshopFilter}
-                onChange={(e) => setWorkshopFilter(e.target.value)}
-                className="w-full px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
-              >
-                <option value="all">همه کارگاه‌ها ({toPersianDigits(workshops.length)})</option>
-                {workshops.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    {w.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="min-w-0 lg:min-w-[115px]">
-              <label className="block text-[10px] font-bold text-sky-100 mb-1">
-                سال مالی گزارش
-              </label>
-              <select
-                value={reportYear}
-                onChange={(e) => setReportYear(Number(e.target.value))}
-                className="w-full px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
-              >
-                {reportYearOptions.map((yr) => (
-                  <option key={yr} value={yr}>
-                    سال {toPersianDigits(yr)}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="col-span-2 sm:col-span-1 lg:w-auto">
-              <label className="block text-[10px] font-bold text-sky-100 mb-1">
-                نوع بازه زمانی
-              </label>
-              <div className="grid grid-cols-2 p-0.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900">
-                <button
-                  type="button"
-                  onClick={() => setReportPeriodMode('single')}
-                  className={`px-2.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                    reportPeriodMode === 'single'
-                      ? 'bg-[#163B6D] text-white'
-                      : 'text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  ماه مشخص
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setReportPeriodMode('range')}
-                  className={`px-2.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                    reportPeriodMode === 'range'
-                      ? 'bg-[#163B6D] text-white'
-                      : 'text-slate-600 dark:text-slate-300'
-                  }`}
-                >
-                  بازه چندماهه
-                </button>
-              </div>
-            </div>
-
-            {reportPeriodMode === 'single' ? (
-              <div className="col-span-2 sm:col-span-1 lg:min-w-[140px]">
-                <label className="block text-[10px] font-bold text-sky-100 mb-1">
-                  ماه گزارش
-                </label>
+          {/* نوار فیلترهای تب اول: گزارش کلی */}
+          {reportSubTab === 'general' && (
+            <div className="grid grid-cols-2 lg:flex lg:flex-wrap items-end gap-2 sm:gap-2.5 pt-2.5 border-t border-white/15">
+              <div className="min-w-0 lg:min-w-[180px]">
+                <label className="block text-[10px] font-bold text-sky-100 mb-1">کارگاه</label>
                 <select
-                  value={reportMonth}
-                  onChange={(e) => setReportMonth(Number(e.target.value))}
+                  value={workshopFilter}
+                  onChange={(e) => setWorkshopFilter(e.target.value)}
                   className="w-full px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
                 >
-                  {PERSIAN_MONTHS.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name}
+                  <option value="all">همه کارگاه‌ها ({toPersianDigits(workshops.length)})</option>
+                  {workshops.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name}
                     </option>
                   ))}
                 </select>
               </div>
-            ) : (
-              <>
-                <div className="min-w-0 lg:min-w-[130px]">
-                  <label className="block text-[10px] font-bold text-sky-100 mb-1">
-                    از ماه
-                  </label>
-                  <select
-                    value={reportFromMonth}
-                    onChange={(e) => {
-                      const nextFrom = Number(e.target.value);
-                      setReportFromMonth(nextFrom);
-                      if (nextFrom > reportToMonth) {
-                        setReportToMonth(nextFrom);
-                      }
-                    }}
-                    className="w-full px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
-                  >
-                    {PERSIAN_MONTHS.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
 
-                <div className="min-w-0 lg:min-w-[130px]">
-                  <label className="block text-[10px] font-bold text-sky-100 mb-1">
-                    تا ماه
-                  </label>
-                  <select
-                    value={reportToMonth}
-                    onChange={(e) => {
-                      const nextTo = Number(e.target.value);
-                      setReportToMonth(nextTo);
-                      if (nextTo < reportFromMonth) {
-                        setReportFromMonth(nextTo);
-                      }
-                    }}
-                    className="w-full px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
-                  >
-                    {PERSIAN_MONTHS.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </>
-            )}
-
-            <div className="col-span-2 lg:mr-auto flex items-center justify-between lg:justify-end gap-2">
-              <span className="inline-flex items-center gap-1.5 px-2.5 h-9 rounded-xl bg-white/15 border border-white/20 text-[11px] font-bold text-white">
-                <CalendarRange className="w-3.5 h-3.5 text-sky-200 shrink-0" />
-                <span>دوره فعال: {periodReport.periodLabel}</span>
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* کارت‌های خلاصه آماری دوره انتخاب‌شده */}
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3 text-xs">
-          <div className="p-3 sm:p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-            <div className="text-[11px] text-slate-500">جمع ناخالص حقوق</div>
-            <div className="text-sm sm:text-base font-extrabold tabular-nums text-slate-900 dark:text-white mt-1">
-              {formatToman(totalGross)} ت
-            </div>
-          </div>
-          <div className="p-3 sm:p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-            <div className="text-[11px] text-slate-500">بیمه سهم کارگر (۷٪)</div>
-            <div className="text-sm sm:text-base font-extrabold tabular-nums text-rose-600 mt-1">
-              {formatToman(totalWorkerIns)} ت
-            </div>
-          </div>
-          <div className="p-3 sm:p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-            <div className="text-[11px] text-slate-500">بیمه کارفرما + بیکاری</div>
-            <div className="text-sm sm:text-base font-extrabold tabular-nums text-[#163B6D] dark:text-sky-300 mt-1">
-              {formatToman(totalEmployerIns)} ت
-            </div>
-          </div>
-          <div className="p-3 sm:p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-            <div className="text-[11px] text-slate-500">جمع مالیات حقوق</div>
-            <div className="text-sm sm:text-base font-extrabold tabular-nums text-rose-600 mt-1">
-              {formatToman(totalTax)} ت
-            </div>
-          </div>
-          <div className="p-3 sm:p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 col-span-2 lg:col-span-1">
-            <div className="text-[11px] text-emerald-800 dark:text-emerald-300">جمع خالص پرداختی</div>
-            <div className="text-sm sm:text-base font-extrabold tabular-nums text-emerald-700 dark:text-emerald-300 mt-1">
-              {formatToman(totalNet)} ت
-            </div>
-          </div>
-        </div>
-
-        {/* جدول تجمیعی گزارش دوره انتخاب‌شده */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
-          {periodReport.rows.length === 0 ? (
-            <div className="py-12 text-center text-xs text-slate-500 space-y-2">
-              <div className="font-bold text-slate-700 dark:text-slate-300">
-                هیچ پرسنلی برای گزارش‌گیری در این فیلتر ثبت نشده است.
+              <div className="min-w-0 lg:min-w-[115px]">
+                <label className="block text-[10px] font-bold text-sky-100 mb-1">
+                  سال مالی گزارش
+                </label>
+                <select
+                  value={reportYear}
+                  onChange={(e) => setReportYear(Number(e.target.value))}
+                  className="w-full px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
+                >
+                  {reportYearOptions.map((yr) => (
+                    <option key={yr} value={yr}>
+                      سال {toPersianDigits(yr)}
+                    </option>
+                  ))}
+                </select>
               </div>
-              <p>
-                در بخش «پرسنل و کارگاه» کارمند جدید تعریف کنید یا فیلتر کارگاه را تغییر دهید.
-              </p>
+
+              <div className="col-span-2 sm:col-span-2 lg:w-auto">
+                <label className="block text-[10px] font-bold text-sky-100 mb-1">
+                  نوع بازه زمانی
+                </label>
+                <div className="grid grid-cols-3 p-0.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900">
+                  <button
+                    type="button"
+                    onClick={() => setReportPeriodMode('all')}
+                    className={`px-2.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      reportPeriodMode === 'all'
+                        ? 'bg-[#163B6D] text-white'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    همه ماه‌ها (کل سال)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReportPeriodMode('single')}
+                    className={`px-2.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      reportPeriodMode === 'single'
+                        ? 'bg-[#163B6D] text-white'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    ماه مشخص
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReportPeriodMode('range')}
+                    className={`px-2.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      reportPeriodMode === 'range'
+                        ? 'bg-[#163B6D] text-white'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    بازه چندماهه
+                  </button>
+                </div>
+              </div>
+
+              {reportPeriodMode === 'single' && (
+                <div className="col-span-2 sm:col-span-1 lg:min-w-[140px]">
+                  <label className="block text-[10px] font-bold text-sky-100 mb-1">ماه گزارش</label>
+                  <select
+                    value={reportMonth}
+                    onChange={(e) => setReportMonth(Number(e.target.value))}
+                    className="w-full px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
+                  >
+                    {PERSIAN_MONTHS.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {reportPeriodMode === 'range' && (
+                <>
+                  <div className="min-w-0 lg:min-w-[130px]">
+                    <label className="block text-[10px] font-bold text-sky-100 mb-1">از ماه</label>
+                    <select
+                      value={reportFromMonth}
+                      onChange={(e) => {
+                        const nextFrom = Number(e.target.value);
+                        setReportFromMonth(nextFrom);
+                        if (nextFrom > reportToMonth) {
+                          setReportToMonth(nextFrom);
+                        }
+                      }}
+                      className="w-full px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
+                    >
+                      {PERSIAN_MONTHS.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="min-w-0 lg:min-w-[130px]">
+                    <label className="block text-[10px] font-bold text-sky-100 mb-1">تا ماه</label>
+                    <select
+                      value={reportToMonth}
+                      onChange={(e) => {
+                        const nextTo = Number(e.target.value);
+                        setReportToMonth(nextTo);
+                        if (nextTo < reportFromMonth) {
+                          setReportFromMonth(nextTo);
+                        }
+                      }}
+                      className="w-full px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
+                    >
+                      {PERSIAN_MONTHS.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </>
+              )}
+
+              <div className="col-span-2 lg:mr-auto flex items-center justify-between lg:justify-end gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2.5 h-9 rounded-xl bg-white/15 border border-white/20 text-[11px] font-bold text-white">
+                  <CalendarRange className="w-3.5 h-3.5 text-sky-200 shrink-0" />
+                  <span>
+                    دوره فعال:{' '}
+                    {reportPeriodMode === 'all'
+                      ? `همه ماه‌ها — کل سال مالی ${toPersianDigits(reportYear)}`
+                      : periodReport.periodLabel}
+                  </span>
+                </span>
+              </div>
             </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[820px] text-xs border-collapse">
-                <thead>
-                  <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
-                    <th className="py-3 px-3 text-right">نام پرسنل و کارگاه</th>
-                    <th className="py-3 px-3 text-center">
-                      {isMultiMonth ? 'جمع کارکرد دوره' : 'ضرایب (پاره‌وقت / ماهانه)'}
-                    </th>
-                    <th className="py-3 px-3 text-center">حقوق ناخالص</th>
-                    <th className="py-3 px-3 text-center">بیمه کارگر (۷٪)</th>
-                    <th className="py-3 px-3 text-center">بیمه کارفرما + بیکاری</th>
-                    <th className="py-3 px-3 text-center">مالیات</th>
-                    <th className="py-3 px-3 text-center">وام و مساعده</th>
-                    <th className="py-3 px-3 text-center">جمع کسورات</th>
-                    <th className="py-3 px-3 text-center">خالص پرداختی</th>
-                    <th className="py-3 px-3 text-center">وضعیت</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {periodReport.rows.map((r) => {
-                    const facilityTotal = r.loanDeduction + r.advanceDeduction;
+          )}
+
+          {/* نوار فیلترهای تب دوم: گزارش فردی پرسنل */}
+          {reportSubTab === 'individual' && (
+            <div className="grid grid-cols-2 lg:flex lg:flex-wrap items-end gap-2 sm:gap-2.5 pt-2.5 border-t border-white/15">
+              <div className="col-span-2 sm:col-span-1 lg:min-w-[240px]">
+                <label className="block text-[10px] font-bold text-sky-100 mb-1">
+                  انتخاب پرسنل
+                </label>
+                <select
+                  value={indivEmployeeId}
+                  onChange={(e) => {
+                    setIndivEmployeeId(e.target.value);
+                    setSelectedMonthlyPayslipDetail(null);
+                  }}
+                  className="w-full px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
+                >
+                  {dbSnapshot.employees.map((emp) => {
+                    const ws = workshops.find((w) => w.id === emp.workshopId);
                     return (
-                      <tr key={r.employee.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                        <td className="py-3 px-3">
-                          <div className="font-bold text-slate-900 dark:text-white">
-                            {r.employee.fullName}
-                          </div>
-                          <div className="text-[10px] text-slate-500">
-                            {r.workshop.name} · {r.contractCode}
-                          </div>
-                        </td>
-                        <td className="py-3 px-3 text-center tabular-nums">
-                          <div className="font-semibold">
-                            {toPersianDigits(r.totalEffectivePaidDays)} روز
-                            {isMultiMonth
-                              ? ` (${toPersianDigits(r.monthsCount)} ماه)`
-                              : ` (${toPersianDigits(r.weeklyWorkHours)} ساعت)`}
-                          </div>
-                          <div className="text-[10px] text-slate-500">
-                            {isMultiMonth ? 'میانگین ضریب:' : 'نهایی:'}{' '}
-                            {toPersianDigits((r.averageFinalCoefficient * 100).toFixed(1))}٪
-                          </div>
-                        </td>
-                        <td className="py-3 px-3 text-center tabular-nums font-bold">
-                          {formatToman(r.grossSalary)}
-                        </td>
-                        <td className="py-3 px-3 text-center tabular-nums text-rose-600 font-semibold">
-                          {formatToman(r.workerInsurance)}
-                        </td>
-                        <td className="py-3 px-3 text-center tabular-nums text-slate-600 dark:text-slate-400">
-                          {formatToman(r.employerInsurance + r.unemploymentInsurance)}
-                        </td>
-                        <td className="py-3 px-3 text-center tabular-nums text-rose-600 font-semibold">
-                          {formatToman(r.incomeTax)}
-                        </td>
-                        <td className="py-3 px-3 text-center tabular-nums text-rose-600 font-semibold">
-                          <div>{facilityTotal > 0 ? formatToman(facilityTotal) : '۰'}</div>
-                          {r.loanDeduction > 0 && r.advanceDeduction > 0 && (
-                            <div className="text-[10px] text-slate-500 font-normal">
-                              وام: {formatToman(r.loanDeduction)} · مساعده: {formatToman(r.advanceDeduction)}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3 px-3 text-center tabular-nums text-rose-700 font-bold">
-                          {formatToman(r.totalDeductions)}
-                        </td>
-                        <td className="py-3 px-3 text-center tabular-nums font-extrabold text-emerald-700 dark:text-emerald-400">
-                          {formatToman(r.netPayable)}
-                        </td>
-                        <td className="py-3 px-3 text-center whitespace-nowrap">
-                          {isMultiMonth ? (
-                            <span
-                              className={`inline-flex items-center gap-1 text-[11px] font-bold ${
-                                r.finalizedMonthsCount === r.monthsCount
-                                  ? 'text-emerald-700 dark:text-emerald-400'
-                                  : r.finalizedMonthsCount > 0
-                                  ? 'text-sky-700 dark:text-sky-400'
-                                  : 'text-slate-500'
-                              }`}
-                            >
-                              {r.finalizedMonthsCount === r.monthsCount && <Lock className="w-3 h-3" />}
-                              {toPersianDigits(r.finalizedMonthsCount)} از {toPersianDigits(r.monthsCount)} نهایی
-                            </span>
-                          ) : r.finalizedMonthsCount === 1 ? (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                              <Lock className="w-3 h-3" /> نهایی
-                            </span>
-                          ) : r.draftMonthsCount === 1 ? (
-                            <span className="text-[11px] font-bold text-sky-700 dark:text-sky-400">
-                              ثبت موقت
-                            </span>
-                          ) : (
-                            <span className="text-[11px] text-slate-500">پیش‌نویس</span>
-                          )}
-                        </td>
-                      </tr>
+                      <option key={emp.id} value={emp.id}>
+                        کد {toPersianDigits(emp.personnelCode)} — {emp.fullName} (
+                        {ws?.name || 'بدون کارگاه'})
+                      </option>
                     );
                   })}
-                  <tr className="bg-slate-100 dark:bg-slate-800 font-extrabold text-slate-900 dark:text-white border-t-2 border-slate-300">
-                    <td className="py-3 px-3">جمع کل ({periodReport.periodLabel})</td>
-                    <td className="py-3 px-3 text-center tabular-nums">
-                      {toPersianDigits(periodReport.rows.length)} نفر
-                    </td>
-                    <td className="py-3 px-3 text-center tabular-nums">{formatToman(totalGross)}</td>
-                    <td className="py-3 px-3 text-center tabular-nums text-rose-600">
-                      {formatToman(totalWorkerIns)}
-                    </td>
-                    <td className="py-3 px-3 text-center tabular-nums">
-                      {formatToman(totalEmployerIns)}
-                    </td>
-                    <td className="py-3 px-3 text-center tabular-nums text-rose-600">
-                      {formatToman(totalTax)}
-                    </td>
-                    <td className="py-3 px-3 text-center tabular-nums text-rose-600">
-                      {formatToman(totalLoansAndAdvances)}
-                    </td>
-                    <td className="py-3 px-3 text-center tabular-nums">
-                      {formatToman(totalDeductionsSum)}
-                    </td>
-                    <td className="py-3 px-3 text-center tabular-nums text-emerald-700 dark:text-emerald-400">
-                      {formatToman(totalNet)}
-                    </td>
-                    <td className="py-3 px-3 text-center">—</td>
-                  </tr>
-                </tbody>
-              </table>
+                </select>
+              </div>
+
+              <div className="min-w-0 lg:min-w-[115px]">
+                <label className="block text-[10px] font-bold text-sky-100 mb-1">
+                  انتخاب سال مالی
+                </label>
+                <select
+                  value={indivYear}
+                  onChange={(e) => {
+                    setIndivYear(Number(e.target.value));
+                    setSelectedMonthlyPayslipDetail(null);
+                  }}
+                  className="w-full px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
+                >
+                  {reportYearOptions.map((yr) => (
+                    <option key={yr} value={yr}>
+                      سال {toPersianDigits(yr)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="col-span-2 sm:col-span-2 lg:w-auto">
+                <label className="block text-[10px] font-bold text-sky-100 mb-1">
+                  انتخاب دوره زمانی
+                </label>
+                <div className="grid grid-cols-3 p-0.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIndivPeriodMode('all');
+                      setSelectedMonthlyPayslipDetail(null);
+                    }}
+                    className={`px-2.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      indivPeriodMode === 'all'
+                        ? 'bg-[#163B6D] text-white'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    همه ماه‌ها (کل سال)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIndivPeriodMode('single');
+                      setSelectedMonthlyPayslipDetail(null);
+                    }}
+                    className={`px-2.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      indivPeriodMode === 'single'
+                        ? 'bg-[#163B6D] text-white'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    ماه مشخص
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIndivPeriodMode('range');
+                      setSelectedMonthlyPayslipDetail(null);
+                    }}
+                    className={`px-2.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      indivPeriodMode === 'range'
+                        ? 'bg-[#163B6D] text-white'
+                        : 'text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    بازه از ماه تا ماه
+                  </button>
+                </div>
+              </div>
+
+              {indivPeriodMode === 'single' && (
+                <div className="col-span-2 sm:col-span-1 lg:min-w-[140px]">
+                  <label className="block text-[10px] font-bold text-sky-100 mb-1">ماه مشخص</label>
+                  <select
+                    value={indivMonth}
+                    onChange={(e) => setIndivMonth(Number(e.target.value))}
+                    className="w-full px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
+                  >
+                    {PERSIAN_MONTHS.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {indivPeriodMode === 'range' && (
+                <>
+                  <div className="min-w-0 lg:min-w-[130px]">
+                    <label className="block text-[10px] font-bold text-sky-100 mb-1">از ماه</label>
+                    <select
+                      value={indivFromMonth}
+                      onChange={(e) => {
+                        const nextFrom = Number(e.target.value);
+                        setIndivFromMonth(nextFrom);
+                        if (nextFrom > indivToMonth) {
+                          setIndivToMonth(nextFrom);
+                        }
+                      }}
+                      className="w-full px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
+                    >
+                      {PERSIAN_MONTHS.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="min-w-0 lg:min-w-[130px]">
+                    <label className="block text-[10px] font-bold text-sky-100 mb-1">تا ماه</label>
+                    <select
+                      value={indivToMonth}
+                      onChange={(e) => {
+                        const nextTo = Number(e.target.value);
+                        setIndivToMonth(nextTo);
+                        if (nextTo < indivFromMonth) {
+                          setIndivFromMonth(nextTo);
+                        }
+                      }}
+                      className="w-full px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-xs font-bold"
+                    >
+                      {PERSIAN_MONTHS.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>
+
+        {statusMsg && (
+          <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs font-bold flex items-center gap-2 no-print">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{statusMsg}</span>
+          </div>
+        )}
+
+        {/* محتوای تب اول: گزارش کلی */}
+        {reportSubTab === 'general' && (
+          <>
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3 text-xs">
+              <div className="p-3 sm:p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                <div className="text-[11px] text-slate-500">جمع ناخالص حقوق</div>
+                <div className="text-sm sm:text-base font-extrabold tabular-nums text-slate-900 dark:text-white mt-1">
+                  {formatToman(totalGross)} ت
+                </div>
+              </div>
+              <div className="p-3 sm:p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                <div className="text-[11px] text-slate-500">بیمه سهم کارگر (۷٪)</div>
+                <div className="text-sm sm:text-base font-extrabold tabular-nums text-rose-600 mt-1">
+                  {formatToman(totalWorkerIns)} ت
+                </div>
+              </div>
+              <div className="p-3 sm:p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                <div className="text-[11px] text-slate-500">بیمه کارفرما + بیکاری</div>
+                <div className="text-sm sm:text-base font-extrabold tabular-nums text-[#163B6D] dark:text-sky-300 mt-1">
+                  {formatToman(totalEmployerIns)} ت
+                </div>
+              </div>
+              <div className="p-3 sm:p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                <div className="text-[11px] text-slate-500">جمع مالیات حقوق</div>
+                <div className="text-sm sm:text-base font-extrabold tabular-nums text-rose-600 mt-1">
+                  {formatToman(totalTax)} ت
+                </div>
+              </div>
+              <div className="p-3 sm:p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 col-span-2 lg:col-span-1">
+                <div className="text-[11px] text-emerald-800 dark:text-emerald-300">
+                  جمع خالص پرداختی
+                </div>
+                <div className="text-sm sm:text-base font-extrabold tabular-nums text-emerald-700 dark:text-emerald-300 mt-1">
+                  {formatToman(totalNet)} ت
+                </div>
+              </div>
+            </div>
+
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
+              {periodReport.rows.length === 0 ? (
+                <div className="py-12 text-center text-xs text-slate-500 space-y-2">
+                  <div className="font-bold text-slate-700 dark:text-slate-300">
+                    هیچ پرسنلی برای گزارش‌گیری در این فیلتر ثبت نشده است.
+                  </div>
+                  <p>
+                    در بخش «پرسنل» کارمند جدید تعریف کنید یا فیلتر کارگاه را تغییر دهید.
+                  </p>
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[820px] text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
+                        <th className="py-3 px-3 text-right">نام پرسنل و کارگاه</th>
+                        <th className="py-3 px-3 text-center">
+                          {isMultiMonth ? 'جمع کارکرد دوره' : 'ضرایب (پاره‌وقت / ماهانه)'}
+                        </th>
+                        <th className="py-3 px-3 text-center">حقوق ناخالص</th>
+                        <th className="py-3 px-3 text-center">بیمه کارگر (۷٪)</th>
+                        <th className="py-3 px-3 text-center">بیمه کارفرما + بیکاری</th>
+                        <th className="py-3 px-3 text-center">مالیات</th>
+                        <th className="py-3 px-3 text-center">وام و مساعده</th>
+                        <th className="py-3 px-3 text-center">جمع کسورات</th>
+                        <th className="py-3 px-3 text-center">خالص پرداختی</th>
+                        <th className="py-3 px-3 text-center">وضعیت</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                      {periodReport.rows.map((r) => {
+                        const facilityTotal = r.loanDeduction + r.advanceDeduction;
+                        return (
+                          <tr
+                            key={r.employee.id}
+                            className="hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                          >
+                            <td className="py-3 px-3">
+                              <div className="font-bold text-slate-900 dark:text-white">
+                                {r.employee.fullName}
+                              </div>
+                              <div className="text-[10px] text-slate-500">
+                                {r.workshop.name} · {r.contractCode}
+                              </div>
+                            </td>
+                            <td className="py-3 px-3 text-center tabular-nums">
+                              <div className="font-semibold">
+                                {toPersianDigits(r.totalEffectivePaidDays)} روز
+                                {isMultiMonth
+                                  ? ` (${toPersianDigits(r.monthsCount)} ماه)`
+                                  : ` (${toPersianDigits(r.weeklyWorkHours)} ساعت)`}
+                              </div>
+                              <div className="text-[10px] text-slate-500">
+                                {isMultiMonth ? 'میانگین ضریب:' : 'نهایی:'}{' '}
+                                {toPersianDigits((r.averageFinalCoefficient * 100).toFixed(1))}٪
+                              </div>
+                            </td>
+                            <td className="py-3 px-3 text-center tabular-nums font-bold">
+                              {formatToman(r.grossSalary)}
+                            </td>
+                            <td className="py-3 px-3 text-center tabular-nums text-rose-600 font-semibold">
+                              {formatToman(r.workerInsurance)}
+                            </td>
+                            <td className="py-3 px-3 text-center tabular-nums text-slate-600 dark:text-slate-400">
+                              {formatToman(r.employerInsurance + r.unemploymentInsurance)}
+                            </td>
+                            <td className="py-3 px-3 text-center tabular-nums text-rose-600 font-semibold">
+                              {formatToman(r.incomeTax)}
+                            </td>
+                            <td className="py-3 px-3 text-center tabular-nums text-rose-600 font-semibold">
+                              <div>{facilityTotal > 0 ? formatToman(facilityTotal) : '۰'}</div>
+                              {r.loanDeduction > 0 && r.advanceDeduction > 0 && (
+                                <div className="text-[10px] text-slate-500 font-normal">
+                                  وام: {formatToman(r.loanDeduction)} · مساعده:{' '}
+                                  {formatToman(r.advanceDeduction)}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-3 text-center tabular-nums text-rose-700 font-bold">
+                              {formatToman(r.totalDeductions)}
+                            </td>
+                            <td className="py-3 px-3 text-center tabular-nums font-extrabold text-emerald-700 dark:text-emerald-400">
+                              {formatToman(r.netPayable)}
+                            </td>
+                            <td className="py-3 px-3 text-center whitespace-nowrap">
+                              {isMultiMonth ? (
+                                <span
+                                  className={`inline-flex items-center gap-1 text-[11px] font-bold ${
+                                    r.finalizedMonthsCount === r.monthsCount
+                                      ? 'text-emerald-700 dark:text-emerald-400'
+                                      : r.finalizedMonthsCount > 0
+                                      ? 'text-sky-700 dark:text-sky-400'
+                                      : 'text-slate-500'
+                                  }`}
+                                >
+                                  {r.finalizedMonthsCount === r.monthsCount && (
+                                    <Lock className="w-3 h-3" />
+                                  )}
+                                  {toPersianDigits(r.finalizedMonthsCount)} از{' '}
+                                  {toPersianDigits(r.monthsCount)} نهایی
+                                </span>
+                              ) : r.finalizedMonthsCount === 1 ? (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                                  <Lock className="w-3 h-3" /> نهایی
+                                </span>
+                              ) : r.draftMonthsCount === 1 ? (
+                                <span className="text-[11px] font-bold text-sky-700 dark:text-sky-400">
+                                  ثبت موقت
+                                </span>
+                              ) : (
+                                <span className="text-[11px] text-slate-500">پیش‌نویس</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      <tr className="bg-slate-100 dark:bg-slate-800 font-extrabold text-slate-900 dark:text-white border-t-2 border-slate-300">
+                        <td className="py-3 px-3">جمع کل ({periodReport.periodLabel})</td>
+                        <td className="py-3 px-3 text-center tabular-nums">
+                          {toPersianDigits(periodReport.rows.length)} نفر
+                        </td>
+                        <td className="py-3 px-3 text-center tabular-nums">
+                          {formatToman(totalGross)}
+                        </td>
+                        <td className="py-3 px-3 text-center tabular-nums text-rose-600">
+                          {formatToman(totalWorkerIns)}
+                        </td>
+                        <td className="py-3 px-3 text-center tabular-nums">
+                          {formatToman(totalEmployerIns)}
+                        </td>
+                        <td className="py-3 px-3 text-center tabular-nums text-rose-600">
+                          {formatToman(totalTax)}
+                        </td>
+                        <td className="py-3 px-3 text-center tabular-nums text-rose-600">
+                          {formatToman(totalLoansAndAdvances)}
+                        </td>
+                        <td className="py-3 px-3 text-center tabular-nums">
+                          {formatToman(totalDeductionsSum)}
+                        </td>
+                        <td className="py-3 px-3 text-center tabular-nums text-emerald-700 dark:text-emerald-400">
+                          {formatToman(totalNet)}
+                        </td>
+                        <td className="py-3 px-3 text-center">—</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
+        {/* محتوای تب دوم: گزارش فردی پرسنل */}
+        {reportSubTab === 'individual' && (
+          <div className="space-y-4">
+            {!individualReportData ? (
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center text-xs text-slate-500">
+                هیچ کارمندی در پایگاه داده یافت نشد. ابتدا در بخش «پرسنل» کارمند تعریف نمایید.
+              </div>
+            ) : (
+              <>
+                {/* کادر مشخصات فردی در بالای گزارش فردی */}
+                <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-3 sm:gap-5">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 font-extrabold tabular-nums">
+                        کد پرسنلی: {toPersianDigits(individualReportData.employeeCode)}
+                      </span>
+                      <span className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                        {individualReportData.employeeName}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 font-semibold">
+                      <Building2 className="w-4 h-4 text-slate-400 shrink-0" />
+                      <span>کارگاه:</span>
+                      <strong className="text-slate-900 dark:text-white">
+                        {individualReportData.workshopName}
+                      </strong>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300 font-semibold">
+                      <Briefcase className="w-4 h-4 text-slate-400 shrink-0" />
+                      <span>سمت شغلی:</span>
+                      <strong className="text-slate-900 dark:text-white">
+                        {individualReportData.jobTitle}
+                      </strong>
+                    </div>
+                  </div>
+                  <div className="text-[11px] font-bold text-[#163B6D] dark:text-sky-300 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 rounded-xl">
+                    بازه گزارش: {individualReportData.periodLabel}
+                  </div>
+                </div>
+
+                {/* کارت‌های خلاصه مالی برای پرسنل انتخاب‌شده در بازه انتخابی */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 text-xs">
+                  <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <div className="text-[11px] text-slate-500">حقوق پایه</div>
+                    <div className="text-sm font-extrabold tabular-nums text-slate-900 dark:text-white mt-1">
+                      {formatToman(individualReportData.totals.basePay)} ت
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <div className="text-[11px] text-slate-500">مزایا</div>
+                    <div className="text-sm font-extrabold tabular-nums text-slate-900 dark:text-white mt-1">
+                      {formatToman(individualReportData.totals.allowances)} ت
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <div className="text-[11px] text-slate-500">اضافه‌کاری و سایر پرداختی‌ها</div>
+                    <div className="text-sm font-extrabold tabular-nums text-slate-900 dark:text-white mt-1">
+                      {formatToman(individualReportData.totals.overtimeAndOther)} ت
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <div className="text-[11px] text-slate-500">جمع کسورات</div>
+                    <div className="text-sm font-extrabold tabular-nums text-rose-600 mt-1">
+                      {formatToman(individualReportData.totals.totalDeductions)} ت
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                    <div className="text-[11px] text-slate-500">مساعده و وام</div>
+                    <div className="text-sm font-extrabold tabular-nums text-rose-600 mt-1">
+                      {formatToman(individualReportData.totals.loanAndAdvance)} ت
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900">
+                    <div className="text-[11px] text-emerald-800 dark:text-emerald-300 font-bold">
+                      خالص قابل پرداخت
+                    </div>
+                    <div className="text-sm font-extrabold tabular-nums text-emerald-700 dark:text-emerald-300 mt-1">
+                      {formatToman(individualReportData.totals.netPayable)} ت
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 col-span-2 sm:col-span-2 lg:col-span-1">
+                    <div className="text-[11px] text-[#163B6D] dark:text-sky-300 font-bold">
+                      مبلغ واقعاً پرداخت‌شده
+                    </div>
+                    {individualReportData.totals.finalizedMonthsCount > 0 ? (
+                      <>
+                        <div className="text-sm font-extrabold tabular-nums text-[#163B6D] dark:text-sky-200 mt-1">
+                          {formatToman(individualReportData.totals.actualPaidAmount)} ت
+                        </div>
+                        <div className="text-[10px] text-slate-500 mt-0.5">
+                          از {toPersianDigits(individualReportData.totals.finalizedMonthsCount)} فیش ثبت نهایی‌شده
+                        </div>
+                      </>
+                    ) : (
+                      <div className="text-[11px] font-extrabold text-amber-700 dark:text-amber-300 mt-1">
+                        ثبت نشده (فاقد فیش نهایی)
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* جدول ماهانه گزارش فردی پرسنل */}
+                <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white">
+                        جدول عملکرد و حقوق ماه‌به‌ماه — {individualReportData.employeeName} (
+                        {individualReportData.periodLabel})
+                      </h3>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        با کلیک روی هر ماه یا دکمه «جزئیات فیش»، خلاصه فیش حقوقی ۹بخشی همان ماه نمایش داده می‌شود.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[760px] text-xs border-collapse">
+                      <thead>
+                        <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
+                          <th className="py-3 px-3 text-right">ماه</th>
+                          <th className="py-3 px-3 text-center">کارکرد مؤثر</th>
+                          <th className="py-3 px-3 text-center">حقوق پایه</th>
+                          <th className="py-3 px-3 text-center">مزایا و اضافه‌کاری</th>
+                          <th className="py-3 px-3 text-center">حقوق و مزایا (ناخالص)</th>
+                          <th className="py-3 px-3 text-center">کسورات</th>
+                          <th className="py-3 px-3 text-center">خالص پرداختی</th>
+                          <th className="py-3 px-3 text-center">وضعیت</th>
+                          <th className="py-3 px-3 text-center">جزئیات فیش</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                        {individualReportData.monthlyRows.map((row) => {
+                          const isSelected = selectedMonthlyPayslipDetail?.month === row.month;
+                          return (
+                            <tr
+                              key={row.month}
+                              onClick={() => setSelectedMonthlyPayslipDetail(row)}
+                              className={`cursor-pointer transition-colors ${
+                                isSelected
+                                  ? 'bg-blue-50/70 dark:bg-blue-950/40'
+                                  : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                              }`}
+                            >
+                              <td className="py-3 px-3 font-extrabold text-slate-900 dark:text-white">
+                                {row.monthName} {toPersianDigits(individualReportData.year)}
+                              </td>
+                              <td className="py-3 px-3 text-center tabular-nums font-semibold">
+                                {toPersianDigits(row.effectivePaidDays)} روز
+                              </td>
+                              <td className="py-3 px-3 text-center tabular-nums">
+                                {formatToman(row.basePay)}
+                              </td>
+                              <td className="py-3 px-3 text-center tabular-nums">
+                                {formatToman(row.allowances + row.overtimeAndOther)}
+                              </td>
+                              <td className="py-3 px-3 text-center tabular-nums font-bold text-slate-900 dark:text-white">
+                                {formatToman(row.grossSalary)}
+                              </td>
+                              <td className="py-3 px-3 text-center tabular-nums text-rose-600 font-semibold">
+                                {formatToman(row.totalDeductions)}
+                              </td>
+                              <td className="py-3 px-3 text-center tabular-nums font-extrabold text-emerald-700 dark:text-emerald-400">
+                                {formatToman(row.netPayable)}
+                              </td>
+                              <td className="py-3 px-3 text-center whitespace-nowrap">
+                                {row.isFinalized ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold">
+                                    <Lock className="w-3 h-3" /> نهایی و پرداخت‌شده
+                                  </span>
+                                ) : row.hasDraftAttendance ? (
+                                  <span className="px-2 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 text-[11px] font-bold">
+                                    ثبت کارکرد موقت
+                                  </span>
+                                ) : (
+                                  <span className="text-[11px] text-slate-500">محاسبه پیش‌نویس</span>
+                                )}
+                              </td>
+                              <td className="py-3 px-3 text-center">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedMonthlyPayslipDetail(row);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-bold text-[11px] cursor-pointer"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>جزئیات فیش</span>
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {/* سطر جمع کل مبالغ در بازه انتخاب‌شده */}
+                        <tr className="bg-slate-100 dark:bg-slate-800 font-extrabold text-slate-900 dark:text-white border-t-2 border-slate-300">
+                          <td className="py-3 px-3">
+                            جمع کل در بازه انتخاب‌شده ({individualReportData.periodLabel})
+                          </td>
+                          <td className="py-3 px-3 text-center tabular-nums">
+                            {toPersianDigits(individualReportData.monthlyRows.length)} ماه
+                          </td>
+                          <td className="py-3 px-3 text-center tabular-nums">
+                            {formatToman(individualReportData.totals.basePay)}
+                          </td>
+                          <td className="py-3 px-3 text-center tabular-nums">
+                            {formatToman(
+                              individualReportData.totals.allowances +
+                                individualReportData.totals.overtimeAndOther
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-center tabular-nums">
+                            {formatToman(individualReportData.totals.grossSalary)}
+                          </td>
+                          <td className="py-3 px-3 text-center tabular-nums text-rose-600">
+                            {formatToman(individualReportData.totals.totalDeductions)}
+                          </td>
+                          <td className="py-3 px-3 text-center tabular-nums text-emerald-700 dark:text-emerald-400">
+                            {formatToman(individualReportData.totals.netPayable)}
+                          </td>
+                          <td className="py-3 px-3 text-center tabular-nums">
+                            {toPersianDigits(individualReportData.totals.finalizedMonthsCount)} ماه نهایی
+                          </td>
+                          <td className="py-3 px-3 text-center">—</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* نمایش جزئیات یا خلاصه فیش حقوقی ماه انتخاب‌شده */}
+                {selectedMonthlyPayslipDetail && (
+                  <div className="bg-white dark:bg-slate-900 rounded-2xl border-2 border-[#163B6D]/30 dark:border-sky-500/40 p-4 sm:p-5 space-y-4 shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+                      <div>
+                        <h4 className="text-xs sm:text-sm font-extrabold text-[#163B6D] dark:text-sky-300">
+                          جزئیات فیش حقوقی ماه {selectedMonthlyPayslipDetail.monthName}{' '}
+                          {toPersianDigits(individualReportData.year)} —{' '}
+                          {individualReportData.employeeName}
+                        </h4>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          شماره فیش:{' '}
+                          <span className="font-mono font-bold">
+                            {toPersianDigits(selectedMonthlyPayslipDetail.payrollResult.payslipNumber)}
+                          </span>{' '}
+                          · وضعیت: {selectedMonthlyPayslipDetail.statusLabel}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void printPayslipDesktopLayout(
+                              selectedMonthlyPayslipDetail.payrollResult,
+                              selectedMonthlyPayslipDetail.hasDraftAttendance ||
+                                selectedMonthlyPayslipDetail.isFinalized,
+                              'portrait'
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold cursor-pointer"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>چاپ فیش این ماه</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedMonthlyPayslipDetail(null)}
+                          className="w-7 h-7 rounded-full bg-rose-100 hover:bg-rose-200 dark:bg-rose-950/70 text-rose-600 flex items-center justify-center cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+                        <div className="font-extrabold text-emerald-800 dark:text-emerald-300 pb-1.5 border-b border-slate-200 dark:border-slate-700">
+                          اقلام حقوق و مزایا (پرداختی‌ها)
+                        </div>
+                        {selectedMonthlyPayslipDetail.payrollResult.earnings.map((item) => (
+                          <div key={item.code} className="flex items-center justify-between py-1">
+                            <span className="text-slate-700 dark:text-slate-300">{item.title}</span>
+                            <span className="font-bold tabular-nums text-slate-900 dark:text-white">
+                              {formatToman(item.amount)} ت
+                            </span>
+                          </div>
+                        ))}
+                        <div className="flex items-center justify-between pt-2 border-t border-slate-300 dark:border-slate-700 font-extrabold text-slate-900 dark:text-white">
+                          <span>جمع ناخالص حقوق و مزایا:</span>
+                          <span className="tabular-nums">
+                            {formatToman(selectedMonthlyPayslipDetail.grossSalary)} ت
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2 flex flex-col justify-between">
+                        <div className="space-y-2">
+                          <div className="font-extrabold text-rose-700 dark:text-rose-300 pb-1.5 border-b border-slate-200 dark:border-slate-700">
+                            کسورات قانونی، وام و مساعده
+                          </div>
+                          {selectedMonthlyPayslipDetail.payrollResult.deductions.map((ded) => (
+                            <div key={ded.code} className="flex items-center justify-between py-1">
+                              <span className="text-slate-700 dark:text-slate-300">{ded.title}</span>
+                              <span className="font-bold tabular-nums text-rose-600">
+                                {formatToman(ded.amount)} ت
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="space-y-2 pt-2 border-t border-slate-300 dark:border-slate-700">
+                          <div className="flex items-center justify-between font-bold text-rose-700 dark:text-rose-400">
+                            <span>جمع کل کسورات:</span>
+                            <span className="tabular-nums">
+                              {formatToman(selectedMonthlyPayslipDetail.totalDeductions)} ت
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between p-2.5 rounded-lg bg-emerald-100/80 dark:bg-emerald-950/60 font-extrabold text-emerald-900 dark:text-emerald-200">
+                            <span>خالص قابل پرداخت این ماه:</span>
+                            <span className="tabular-nums">
+                              {formatToman(selectedMonthlyPayslipDetail.netPayable)} تومان
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
       </div>
     );
   }
 
-  // حالت ۲: منوی یکپارچه «تنظیمات و راهنما» (۴ تب منظم: پشتیبانی و پاکسازی، سال مالی، تنظیمات ظاهر فیش حقوقی، راهنما و آموزش)
+  // حالت ۲: منوی مستقل شماره ۱۲ «راهنما»
+  if (mode === 'guide') {
+    return (
+      <div className="space-y-4">
+        <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
+              <BookOpen className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
+                راهنما و آموزش سامانه حقوق و دستمزد نسیم
+              </h2>
+              <p className="text-[11px] text-sky-100/85">
+                مستندات جامع گام‌به‌گام کار با منوها، فرمول‌های قانونی محاسبه حقوق، بیمه، مالیات و سنوات
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <GuideAndEducationView
+          currentLaw={currentLaw}
+          workshops={workshops}
+          globalItemConfigs={salaryItemConfigs}
+        />
+      </div>
+    );
+  }
+
+  // حالت ۳: منوی شماره ۱۱ «تنظیمات» (پشتیبانی، سال مالی، تنظیمات ظاهر فیش حقوقی، درباره برنامه)
   return (
     <div className="space-y-4">
       <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
-            <BookOpen className="w-4 h-4" />
+            <Database className="w-4 h-4" />
           </div>
           <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
-            تنظیمات و راهنما
+            تنظیمات سامانه
           </h2>
         </div>
 
@@ -937,21 +1822,8 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
 
           <button
             type="button"
-            onClick={() => handleSelectSettingsTab('guide')}
-            className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-              settingsTab === 'guide'
-                ? 'bg-white text-[#12335D] shadow-xs'
-                : 'text-white/90 hover:bg-white/15'
-            }`}
-          >
-            <BookOpen className="w-4 h-4 shrink-0" />
-            <span>راهنما و آموزش</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => handleSelectSettingsTab('about')}
-            className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer col-span-2 sm:col-span-1 ${
+            className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
               settingsTab === 'about'
                 ? 'bg-white text-[#12335D] shadow-xs'
                 : 'text-white/90 hover:bg-white/15'
@@ -970,14 +1842,240 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
         </div>
       )}
 
-      {/* تب ۱: پشتیبانی، بازیابی و پاکسازی داده‌های نمونه */}
+      {/* تب ۱: پشتیبانی، بازیابی، پشتیبان‌گیری خودکار و پاکسازی داده‌های نمونه */}
       {settingsTab === 'backup' && (
         <div className="space-y-5">
+          {/* بخش جدید: پشتیبان‌گیری خودکار و مدیریت محل ذخیره بکاپ */}
+          {autoBackupSettings && onUpdateAutoBackupSettings && (
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border-2 border-[#163B6D]/25 dark:border-sky-500/30 p-5 space-y-4 shadow-xs">
+              <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-[#163B6D] dark:text-sky-300 flex items-center justify-center shrink-0">
+                    <Clock className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                      <span>پشتیبان‌گیری خودکار</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                          autoBackupSettings.enabled
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+                            : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
+                        }`}
+                      >
+                        {autoBackupSettings.enabled ? 'فعال' : 'غیرفعال'}
+                      </span>
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5 max-w-2xl leading-relaxed">
+                      در زمان باز بودن برنامه، مطابق فاصله زمانی تعیین‌شده بدون مسدود کردن رابط کاربری و با نام‌گذاری تاریخ و زمان، از کل پایگاه داده نسخه پشتیبان امن تهیه می‌شود.
+                    </p>
+                  </div>
+                </div>
+
+                {onRunAutoBackupNow && (
+                  <button
+                    type="button"
+                    onClick={() => void onRunAutoBackupNow()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>اجرای فوری پشتیبان‌گیری خودکار</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 text-xs">
+                {/* ستون ۱: فعال‌سازی و فاصله زمانی */}
+                <div className="lg:col-span-5 p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3.5">
+                  <label className="flex items-center gap-2.5 font-extrabold text-slate-900 dark:text-white cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoBackupSettings.enabled}
+                      onChange={(e) => {
+                        onUpdateAutoBackupSettings({
+                          ...autoBackupSettings,
+                          enabled: e.target.checked,
+                        });
+                        notify(
+                          e.target.checked
+                            ? `پشتیبان‌گیری خودکار (هر ${toPersianDigits(autoBackupSettings.intervalMinutes)} دقیقه) فعال شد.`
+                            : 'پشتیبان‌گیری خودکار غیرفعال شد (پشتیبان‌گیری دستی همچنان فعال است).'
+                        );
+                      }}
+                      className="w-4 h-4 accent-[#163B6D] cursor-pointer"
+                    />
+                    <span>فعال‌سازی پشتیبان‌گیری خودکار</span>
+                  </label>
+
+                  <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-700">
+                    <label className="block font-bold text-slate-700 dark:text-slate-200">
+                      فاصله زمانی پشتیبان‌گیری (بر حسب دقیقه):
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={1}
+                        max={1440}
+                        value={autoBackupSettings.intervalMinutes}
+                        onChange={(e) => {
+                          const val = Math.max(1, Math.min(1440, Number(e.target.value) || 15));
+                          onUpdateAutoBackupSettings({
+                            ...autoBackupSettings,
+                            intervalMinutes: val,
+                          });
+                        }}
+                        className="w-24 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-extrabold text-center tabular-nums"
+                      />
+                      <span className="text-slate-500 font-semibold">دقیقه</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      {[5, 10, 15, 30, 60].map((minVal) => (
+                        <button
+                          key={minVal}
+                          type="button"
+                          onClick={() => {
+                            onUpdateAutoBackupSettings({
+                              ...autoBackupSettings,
+                              intervalMinutes: minVal,
+                            });
+                            notify(
+                              `فاصله زمانی پشتیبان‌گیری خودکار روی هر ${toPersianDigits(minVal)} دقیقه تنظیم شد.`
+                            );
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                            autoBackupSettings.intervalMinutes === minVal
+                              ? 'bg-[#163B6D] text-white'
+                              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
+                          }`}
+                        >
+                          هر {toPersianDigits(minVal)} دقیقه
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* ستون ۲: تعیین محل ذخیره فایل‌های پشتیبان و وضعیت آخرین اجرا */}
+                <div className="lg:col-span-7 p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3.5 flex flex-col justify-between">
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-extrabold text-slate-900 dark:text-white">
+                        مسیر فعلی ذخیره‌سازی بکاپ‌ها (پوشه پیش‌فرض: Nasim Backups):
+                      </span>
+                      {onSelectAutoBackupFolder && (
+                        <button
+                          type="button"
+                          onClick={() => void onSelectAutoBackupFolder()}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold cursor-pointer"
+                        >
+                          <FolderOpen className="w-3.5 h-3.5" />
+                          <span>انتخاب پوشه ذخیره‌سازی</span>
+                        </button>
+                      )}
+                    </div>
+                    <div
+                      dir="ltr"
+                      className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-mono text-[11px] text-slate-700 dark:text-slate-200 break-all"
+                    >
+                      {autoBackupSettings.storagePath}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-200 dark:border-slate-700">
+                    <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                      <div className="text-[10px] text-slate-500">وضعیت آخرین پشتیبان‌گیری خودکار:</div>
+                      <div className="mt-1 font-extrabold">
+                        {autoBackupSettings.lastStatus === 'success' ? (
+                          <span className="text-emerald-700 dark:text-emerald-400">
+                            موفق ({autoBackupSettings.lastFileName || 'فایل کامل JSON'})
+                          </span>
+                        ) : autoBackupSettings.lastStatus === 'error' ? (
+                          <span className="text-rose-600 dark:text-rose-400">
+                            ناموفق: {autoBackupSettings.lastError || 'خطا در مسیر ذخیره‌سازی'}
+                          </span>
+                        ) : (
+                          <span className="text-slate-500">در انتظار اولین چرخه زمان‌بندی</span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                      <div className="text-[10px] text-slate-500">تاریخ و ساعت آخرین پشتیبان‌گیری موفق:</div>
+                      <div className="mt-1 font-extrabold text-slate-900 dark:text-white tabular-nums">
+                        {autoBackupSettings.lastSuccessAt
+                          ? toPersianDigits(autoBackupSettings.lastSuccessAt)
+                          : 'هنوز ثبت نشده'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* فهرست آخرین فایل‌های پشتیبان خودکار تهیه‌شده با امکان دانلود یا بازیابی فوری */}
+              {vaultBackups.length > 0 && (
+                <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                  <div className="text-xs font-extrabold text-slate-800 dark:text-slate-200">
+                    آخرین نسخه‌های پشتیبان خودکار ثبت‌شده (با نام‌گذاری زمانی بدون بازنویسی نسخه‌های قبلی):
+                  </div>
+                  <div className="max-h-44 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl bg-slate-50/50 dark:bg-slate-800/40 text-xs">
+                    {vaultBackups.slice(0, 5).map((item) => (
+                      <div
+                        key={item.id}
+                        className="p-2.5 flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-mono font-bold text-[11px] text-slate-900 dark:text-white truncate">
+                            {item.fileName}
+                          </div>
+                          <div className="text-[10px] text-slate-500 tabular-nums">
+                            زمان: {toPersianDigits(item.persianTimestamp)} · حجم:{' '}
+                            {toPersianDigits(Math.max(1, Math.round(item.sizeBytes / 1024)))} کیلوبایت ·{' '}
+                            {toPersianDigits(item.employeeCount)} پرسنل
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void downloadDataFileCrossPlatform({
+                                content: item.jsonContent,
+                                defaultFileName: item.fileName,
+                                format: 'json',
+                                mimeType: 'application/json;charset=utf-8',
+                              });
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-bold text-[11px] cursor-pointer"
+                          >
+                            دانلود فایل
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              try {
+                                const parsed = JSON.parse(item.jsonContent);
+                                onRestoreSnapshot(parsed as PayrollDatabaseSnapshot);
+                                notify(`اطلاعات از نسخه پشتیبان خودکار «${item.fileName}» با موفقیت بازیابی شد.`);
+                              } catch {
+                                notify('خطا در بازیابی این نسخه پشتیبان.');
+                              }
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold text-[11px] cursor-pointer"
+                          >
+                            بازیابی این نسخه
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-3.5">
               <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
                 <Download className="w-5 h-5 text-blue-600" />
-                <span>تهیه نسخه پشتیبان کامل از پایگاه داده</span>
+                <span>تهیه نسخه پشتیبان دستی از پایگاه داده</span>
               </h3>
               <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                 کلیه اطلاعات کارگاه‌ها (شامل لوگو و مهر و امضا)، سال‌های مالی، قراردادها، پرونده پرسنل، کارکردها، تنظیمات حقوق، قوانین سالانه، فیش‌های نهایی‌شده، وام‌ها و تسویه‌حساب‌ها در فایل JSON امن ذخیره می‌شوند.

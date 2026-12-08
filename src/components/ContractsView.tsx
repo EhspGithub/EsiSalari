@@ -15,6 +15,9 @@ import {
   X,
   RefreshCw,
   ArrowRight,
+  Users,
+  ExternalLink,
+  Building2,
 } from 'lucide-react';
 import {
   AnnualLaw,
@@ -28,6 +31,7 @@ import {
   SalaryItemConfig,
   ShiftPatternType,
   ShiftRotationType,
+  Workshop,
 } from '../types/payroll';
 import { generateOfficialContractBodyText } from '../utils/db';
 import {
@@ -43,6 +47,7 @@ import { PersianDatePicker } from './PersianDatePicker';
 interface ContractsViewProps {
   contracts: EmploymentContractTemplate[];
   employees: Employee[];
+  workshops?: Workshop[];
   annualLaws: Record<number, AnnualLaw>;
   fiscalYears?: FiscalYearRecord[];
   selectedYear: number;
@@ -50,11 +55,13 @@ interface ContractsViewProps {
   onSaveContract: (contract: EmploymentContractTemplate) => void;
   onToggleContractActive: (contractId: string) => void;
   onDeleteContract: (contractId: string) => void;
+  onOpenEmployeeDossier?: (employeeId: string) => void;
 }
 
 export const ContractsView: React.FC<ContractsViewProps> = ({
   contracts,
   employees,
+  workshops = [],
   annualLaws,
   fiscalYears = [],
   selectedYear,
@@ -62,6 +69,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
   onSaveContract,
   onToggleContractActive,
   onDeleteContract,
+  onOpenEmployeeDossier,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -69,6 +77,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
   const [showFormModal, setShowFormModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [previewContract, setPreviewContract] = useState<EmploymentContractTemplate | null>(null);
+  const [connectedContract, setConnectedContract] = useState<EmploymentContractTemplate | null>(null);
   const [useCustomItemRules, setUseCustomItemRules] = useState(false);
 
   const defaultLaw = annualLaws[selectedYear] || annualLaws[1404];
@@ -323,7 +332,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
           </div>
         </div>
 
-        {!showFormModal && !previewContract ? (
+        {!showFormModal && !previewContract && !connectedContract ? (
           <div className="grid grid-cols-2 gap-2 w-full md:w-auto md:flex md:items-center md:gap-2.5 shrink-0">
             <button
               onClick={() => openCreateModal('labor_law')}
@@ -347,6 +356,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
               onClick={() => {
                 setShowFormModal(false);
                 setPreviewContract(null);
+                setConnectedContract(null);
               }}
               className="inline-flex items-center justify-center gap-1.5 px-4 h-9 rounded-xl bg-rose-600 hover:bg-rose-700 text-white border border-rose-500 text-xs font-extrabold shadow-sm transition-colors cursor-pointer whitespace-nowrap w-full md:w-auto"
             >
@@ -375,7 +385,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
       )}
 
       {/* جستجو و جدول مدیریت قراردادها (نمایش در حالت لیست) */}
-      {!showFormModal && !previewContract && (
+      {!showFormModal && !previewContract && !connectedContract && (
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-5 no-print">
         <div className="relative w-full max-w-md">
           <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
@@ -468,7 +478,15 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                       <div className="text-slate-500">تا {toPersianDigits(cnt.validTo)}</div>
                     </td>
                     <td className="py-3 px-3 text-center font-bold tabular-nums">
-                      {toPersianDigits(linkedCount)} نفر
+                      <button
+                        type="button"
+                        onClick={() => setConnectedContract(cnt)}
+                        title="مشاهده فهرست پرسنل متصل به این قرارداد و ورود به پرونده پرسنلی"
+                        className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900/70 border border-blue-200 dark:border-blue-800/70 text-blue-700 dark:text-blue-300 font-extrabold text-[11px] cursor-pointer transition-colors"
+                      >
+                        <Users className="w-3.5 h-3.5 shrink-0" />
+                        <span>{toPersianDigits(linkedCount)} نفر</span>
+                      </button>
                     </td>
                     <td className="py-3 px-3 text-center">
                       {cnt.isActive ? (
@@ -535,6 +553,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
               cnt.weeklyWorkHours >= LEGAL_WEEKLY_HOURS
                 ? 100
                 : Number(((cnt.weeklyWorkHours / LEGAL_WEEKLY_HOURS) * 100).toFixed(2));
+            const linkedCount = employees.filter((e) => e.currentContractId === cnt.id).length;
             return (
               <div
                 key={cnt.id}
@@ -566,9 +585,19 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                       {toPersianDigits(cnt.weeklyWorkHours)} ساعت ({toPersianDigits(ptPercent)}٪)
                     </strong>
                   </div>
-                  <div className="col-span-2">
+                  <div>
                     <span className="text-slate-400">حق مبنا:</span>{' '}
                     <strong>{formatToman(effectiveBase)} تومان</strong>
+                  </div>
+                  <div className="flex items-center justify-end">
+                    <button
+                      type="button"
+                      onClick={() => setConnectedContract(cnt)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 font-extrabold text-[11px] cursor-pointer"
+                    >
+                      <Users className="w-3.5 h-3.5" />
+                      <span>پرسنل متصل: {toPersianDigits(linkedCount)} نفر</span>
+                    </button>
                   </div>
                 </div>
                 <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-slate-200 dark:border-slate-700">
@@ -604,6 +633,118 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
           })}
         </div>
       </div>
+      )}
+
+      {/* نمای فهرست پرسنل متصل به قرارداد انتخاب‌شده */}
+      {connectedContract && (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-6 space-y-4 shadow-sm no-print">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-3 border-b border-slate-200 dark:border-slate-800 gap-3">
+            <div className="flex items-start gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 flex items-center justify-center shrink-0">
+                <Users className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                  فهرست پرسنل متصل به قرارداد: {connectedContract.title}
+                </h3>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  کد قرارداد: <span className="font-mono font-bold">{connectedContract.code}</span> · اطلاعات از پایگاه داده واقعی سامانه استخراج شده است
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setConnectedContract(null)}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold shadow-xs transition-colors cursor-pointer shrink-0"
+            >
+              <ArrowRight className="w-4 h-4 shrink-0" />
+              <span>بازگشت به لیست قراردادها</span>
+            </button>
+          </div>
+
+          {(() => {
+            const connectedList = employees.filter(
+              (e) => e.currentContractId === connectedContract.id
+            );
+            if (connectedList.length === 0) {
+              return (
+                <div className="py-10 text-center rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/30 text-xs text-slate-500 font-semibold">
+                  در حال حاضر هیچ پرسنلی با قرارداد فعال به «{connectedContract.title}» متصل نیست.
+                </div>
+              );
+            }
+            return (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
+                      <th className="py-3 px-3 text-right w-28">کد پرسنلی</th>
+                      <th className="py-3 px-3 text-right">نام و نام خانوادگی</th>
+                      <th className="py-3 px-3 text-right">کارگاه</th>
+                      <th className="py-3 px-3 text-right">سمت شغلی</th>
+                      <th className="py-3 px-3 text-center">وضعیت</th>
+                      <th className="py-3 px-3 text-center">عملیات</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {connectedList.map((emp) => {
+                      const ws = workshops.find((w) => w.id === emp.workshopId);
+                      return (
+                        <tr key={emp.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                          <td className="py-3 px-3">
+                            <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 border border-blue-200/70 dark:border-blue-800/60 font-extrabold text-blue-700 dark:text-blue-300 tabular-nums">
+                              {toPersianDigits(emp.personnelCode)}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3">
+                            <div className="font-extrabold text-slate-900 dark:text-white">
+                              {emp.fullName}
+                            </div>
+                            <div className="text-[11px] text-slate-500 tabular-nums mt-0.5">
+                              کد ملی: {toPersianDigits(emp.nationalCode)}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 font-semibold text-slate-800 dark:text-slate-200">
+                            <div className="flex items-center gap-1.5">
+                              <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              <span>{ws?.name || 'تعیین نشده'}</span>
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-slate-700 dark:text-slate-300 font-semibold">
+                            {emp.jobTitle}
+                          </td>
+                          <td className="py-3 px-3 text-center">
+                            {emp.isActive ? (
+                              <span className="px-2 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 font-bold">
+                                فعال
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-600 dark:text-amber-400 font-bold">
+                                غیرفعال
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-3 text-center">
+                            {onOpenEmployeeDossier && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenEmployeeDossier(emp.id)}
+                                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#163B6D] hover:bg-[#1E4F8A] text-white font-bold text-[11px] shadow-xs cursor-pointer transition-colors"
+                              >
+                                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                                <span>ورود به پرونده پرسنلی</span>
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            );
+          })()}
+        </div>
       )}
 
       {/* صفحه مستقل داخلی تعریف / ویرایش قرارداد */}

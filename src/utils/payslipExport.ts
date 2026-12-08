@@ -2061,3 +2061,474 @@ export function printPayrollPeriodReport(params: {
   });
 }
 
+export interface IndividualMonthlyRowData {
+  month: number;
+  monthName: string;
+  effectivePaidDays: number;
+  basePay: number;
+  allowances: number;
+  overtimeAndOther: number;
+  grossSalary: number;
+  workerInsurance: number;
+  incomeTax: number;
+  loanAndAdvance: number;
+  totalDeductions: number;
+  netPayable: number;
+  isFinalized: boolean;
+  hasDraftAttendance: boolean;
+  statusLabel: string;
+  payrollResult: CalculatedPayrollResult;
+}
+
+export interface IndividualPersonnelReportPrintData {
+  employeeCode: string;
+  employeeName: string;
+  jobTitle: string;
+  nationalCode: string;
+  workshopName: string;
+  contractTitle: string;
+  year: number;
+  periodLabel: string;
+  totals: {
+    basePay: number;
+    allowances: number;
+    overtimeAndOther: number;
+    grossSalary: number;
+    totalDeductions: number;
+    loanAndAdvance: number;
+    netPayable: number;
+    actualPaidAmount: number;
+    finalizedMonthsCount: number;
+  };
+  monthlyRows: IndividualMonthlyRowData[];
+}
+
+export function buildIndividualPersonnelReportHtml(
+  data: IndividualPersonnelReportPrintData
+): string {
+  let prepDate = '';
+  try {
+    prepDate = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  } catch {
+    prepDate = toPersianDigits(`${data.year}/01/01`);
+  }
+
+  const reportHeaderTitle = `گزارش فردی حقوق و دستمزد — ${data.employeeName} (${data.periodLabel})`;
+  const actualPaidDisplay =
+    data.totals.finalizedMonthsCount > 0
+      ? `${formatToman(data.totals.actualPaidAmount)} ت (${toPersianDigits(data.totals.finalizedMonthsCount)} ماه نهایی‌شده)`
+      : 'ثبت نشده (فاقد فیش نهایی)';
+
+  const rowsHtml = data.monthlyRows
+    .map((row) => {
+      const badgeClass = row.isFinalized
+        ? 'st-final'
+        : row.hasDraftAttendance
+        ? 'st-draft'
+        : 'st-calc';
+      return `
+        <tr>
+          <td class="c-right c-bold">${escapeHtml(row.monthName)} (${escapeHtml(toPersianDigits(data.year))})</td>
+          <td class="c-center c-num">${escapeHtml(toPersianDigits(row.effectivePaidDays))} روز</td>
+          <td class="c-center c-num">${escapeHtml(formatToman(row.basePay))}</td>
+          <td class="c-center c-num">${escapeHtml(formatToman(row.allowances))}</td>
+          <td class="c-center c-num">${escapeHtml(formatToman(row.overtimeAndOther))}</td>
+          <td class="c-center c-num c-bold">${escapeHtml(formatToman(row.grossSalary))}</td>
+          <td class="c-center c-num c-rose">${escapeHtml(formatToman(row.totalDeductions))}</td>
+          <td class="c-center c-num c-green c-bold">${escapeHtml(formatToman(row.netPayable))}</td>
+          <td class="c-center"><span class="st-badge ${badgeClass}">${escapeHtml(row.statusLabel)}</span></td>
+        </tr>`;
+    })
+    .join('');
+
+  return `<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <title>${escapeHtml(reportHeaderTitle)}</title>
+  <style>
+    * { box-sizing: border-box; }
+    @page {
+      size: A4 landscape;
+      margin: 8mm;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #ffffff;
+      color: #0f172a;
+      font-family: 'Vazirmatn', 'Tahoma', 'Arial', sans-serif;
+      direction: rtl;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .report-sheet {
+      width: 100%;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 12px 14px;
+      background: #ffffff;
+    }
+    .report-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border: 1.5px solid #163B6D;
+      border-radius: 10px;
+      padding: 10px 14px;
+      background: #f8fafc;
+      margin-bottom: 10px;
+    }
+    .hdr-right, .hdr-left {
+      font-size: 11px;
+      line-height: 1.75;
+      color: #334155;
+    }
+    .hdr-center {
+      text-align: center;
+    }
+    .hdr-kicker {
+      font-size: 10px;
+      font-weight: 700;
+      color: #1D4E89;
+    }
+    .hdr-title {
+      font-size: 15px;
+      font-weight: 900;
+      color: #0F294A;
+      margin: 2px 0;
+    }
+    .hdr-sub {
+      font-size: 11px;
+      font-weight: 700;
+      color: #475569;
+    }
+    .summary-cards {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 7px;
+      margin-bottom: 10px;
+    }
+    .sum-card {
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 7px 8px;
+      background: #ffffff;
+    }
+    .sum-card-net {
+      border-color: #86efac;
+      background: #f0fdf4;
+    }
+    .sum-card-paid {
+      border-color: #93c5fd;
+      background: #eff6ff;
+    }
+    .sum-lbl {
+      font-size: 9.5px;
+      color: #64748b;
+      font-weight: 700;
+    }
+    .sum-val {
+      font-size: 11.5px;
+      font-weight: 900;
+      color: #0f172a;
+      margin-top: 3px;
+      font-variant-numeric: tabular-nums;
+    }
+    .report-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 10.5px;
+    }
+    .report-table th, .report-table td {
+      border: 1px solid #cbd5e1;
+      padding: 6px 6px;
+      vertical-align: middle;
+    }
+    .report-table thead th {
+      background: #163B6D;
+      color: #ffffff;
+      font-weight: 800;
+      text-align: center;
+    }
+    .c-right { text-align: right; }
+    .c-center { text-align: center; }
+    .c-num { font-variant-numeric: tabular-nums; }
+    .c-bold { font-weight: 800; }
+    .c-rose { color: #e11d48; font-weight: 700; }
+    .c-green { color: #047857; font-weight: 800; }
+    .st-badge {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 9.5px;
+      font-weight: 800;
+    }
+    .st-final { background: #dcfce7; color: #166534; }
+    .st-draft { background: #e0f2fe; color: #075985; }
+    .st-calc { background: #f1f5f9; color: #475569; }
+    .totals-row td {
+      background: #f1f5f9;
+      font-weight: 900;
+      border-top: 2px solid #64748b;
+    }
+    .report-footer {
+      margin-top: 10px;
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      color: #475569;
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <div class="report-sheet" id="individual-report-render-root">
+    <div class="report-header">
+      <div class="hdr-right">
+        <div><strong>کد پرسنلی و نام:</strong> <span class="c-num">${escapeHtml(toPersianDigits(data.employeeCode))}</span> — ${escapeHtml(data.employeeName)}</div>
+        <div><strong>کارگاه و سمت:</strong> ${escapeHtml(data.workshopName)} · ${escapeHtml(data.jobTitle)}</div>
+      </div>
+      <div class="hdr-center">
+        <div class="hdr-kicker">سامانه جامع حقوق و دستمزد نسیم</div>
+        <h1 class="hdr-title">گزارش فردی پرسنل — ${escapeHtml(data.employeeName)}</h1>
+        <div class="hdr-sub">سال مالی ${escapeHtml(toPersianDigits(data.year))} · بازه انتخابی: ${escapeHtml(data.periodLabel)}</div>
+      </div>
+      <div class="hdr-left">
+        <div><strong>کد ملی:</strong> <span class="c-num">${escapeHtml(toPersianDigits(data.nationalCode))}</span></div>
+        <div><strong>تاریخ تهیه گزارش:</strong> <span class="c-num">${escapeHtml(toPersianDigits(prepDate))}</span></div>
+      </div>
+    </div>
+
+    <div class="summary-cards">
+      <div class="sum-card">
+        <div class="sum-lbl">حقوق پایه</div>
+        <div class="sum-val">${escapeHtml(formatToman(data.totals.basePay))} ت</div>
+      </div>
+      <div class="sum-card">
+        <div class="sum-lbl">مزایا</div>
+        <div class="sum-val">${escapeHtml(formatToman(data.totals.allowances))} ت</div>
+      </div>
+      <div class="sum-card">
+        <div class="sum-lbl">اضافه‌کاری و سایر</div>
+        <div class="sum-val">${escapeHtml(formatToman(data.totals.overtimeAndOther))} ت</div>
+      </div>
+      <div class="sum-card">
+        <div class="sum-lbl">جمع کسورات</div>
+        <div class="sum-val c-rose">${escapeHtml(formatToman(data.totals.totalDeductions))} ت</div>
+      </div>
+      <div class="sum-card">
+        <div class="sum-lbl">مساعده و وام</div>
+        <div class="sum-val c-rose">${escapeHtml(formatToman(data.totals.loanAndAdvance))} ت</div>
+      </div>
+      <div class="sum-card sum-card-net">
+        <div class="sum-lbl">خالص قابل پرداخت</div>
+        <div class="sum-val c-green">${escapeHtml(formatToman(data.totals.netPayable))} ت</div>
+      </div>
+      <div class="sum-card sum-card-paid">
+        <div class="sum-lbl">مبلغ واقعاً پرداخت‌شده</div>
+        <div class="sum-val" style="color:#163B6D;">${escapeHtml(actualPaidDisplay)}</div>
+      </div>
+    </div>
+
+    <table class="report-table">
+      <thead>
+        <tr>
+          <th class="c-right">ماه</th>
+          <th>کارکرد مؤثر</th>
+          <th>حقوق پایه</th>
+          <th>مزایا</th>
+          <th>اضافه‌کاری و سایر</th>
+          <th>حقوق و مزایا (ناخالص)</th>
+          <th>کسورات</th>
+          <th>خالص پرداختی</th>
+          <th>وضعیت</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rowsHtml}
+        <tr class="totals-row">
+          <td class="c-right">جمع کل بازه (${escapeHtml(data.periodLabel)})</td>
+          <td class="c-center c-num">${escapeHtml(toPersianDigits(data.monthlyRows.length))} ماه</td>
+          <td class="c-center c-num">${escapeHtml(formatToman(data.totals.basePay))}</td>
+          <td class="c-center c-num">${escapeHtml(formatToman(data.totals.allowances))}</td>
+          <td class="c-center c-num">${escapeHtml(formatToman(data.totals.overtimeAndOther))}</td>
+          <td class="c-center c-num">${escapeHtml(formatToman(data.totals.grossSalary))}</td>
+          <td class="c-center c-num c-rose">${escapeHtml(formatToman(data.totals.totalDeductions))}</td>
+          <td class="c-center c-num c-green">${escapeHtml(formatToman(data.totals.netPayable))}</td>
+          <td class="c-center">${escapeHtml(toPersianDigits(data.totals.finalizedMonthsCount))} ماه نهایی</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="report-footer">
+      <span>کلیه مبالغ به تومان می‌باشد · مبلغ واقعاً پرداخت‌شده صرفاً از فیش‌های ثبت نهایی‌شده واقعی استخراج شده است.</span>
+      <span>امضا و تأیید امور مالی / پرسنل</span>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+export function printIndividualPersonnelReport(
+  data: IndividualPersonnelReportPrintData
+): Promise<void> {
+  return new Promise((resolve) => {
+    const html = buildIndividualPersonnelReportHtml(data);
+    const win = (typeof window !== 'undefined' ? window : {}) as Window & {
+      NasimAndroidBridge?: NasimAndroidBridgeInterface;
+    };
+    if (
+      win.NasimAndroidBridge &&
+      typeof win.NasimAndroidBridge.printHtmlDocument === 'function'
+    ) {
+      const printed = win.NasimAndroidBridge.printHtmlDocument(
+        html,
+        `گزارش-فردی-${data.employeeName}-${data.year}`
+      );
+      if (printed) {
+        setTimeout(resolve, 400);
+        return;
+      }
+    }
+
+    const prevIframe = document.getElementById('nasim-indiv-report-print-iframe');
+    if (prevIframe && prevIframe.parentNode) {
+      prevIframe.parentNode.removeChild(prevIframe);
+    }
+
+    const iframe = document.createElement('iframe');
+    iframe.id = 'nasim-indiv-report-print-iframe';
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '1160px';
+    iframe.style.height = '820px';
+    iframe.style.opacity = '0';
+    iframe.style.pointerEvents = 'none';
+    iframe.style.border = '0';
+    iframe.style.zIndex = '-9999';
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentDocument || iframe.contentWindow?.document;
+    if (!doc || !iframe.contentWindow) {
+      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      window.print();
+      resolve();
+      return;
+    }
+
+    doc.open();
+    doc.write(html);
+    doc.close();
+
+    setTimeout(() => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } catch {
+        window.print();
+      } finally {
+        setTimeout(() => {
+          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        }, 45000);
+        resolve();
+      }
+    }, 300);
+  });
+}
+
+export async function downloadIndividualPersonnelReportPdf(
+  data: IndividualPersonnelReportPrintData
+): Promise<{ status: PayslipSaveStatus; savedPath?: string; fileName: string }> {
+  const html = buildIndividualPersonnelReportHtml(data);
+  const host = document.createElement('div');
+  host.style.position = 'fixed';
+  host.style.top = '0';
+  host.style.left = '0';
+  host.style.width = '1120px';
+  host.style.background = '#ffffff';
+  host.style.opacity = '0';
+  host.style.pointerEvents = 'none';
+  host.style.zIndex = '-9999';
+  host.setAttribute('dir', 'rtl');
+  host.innerHTML = html;
+  document.body.appendChild(host);
+
+  try {
+    await new Promise((r) => setTimeout(r, 150));
+    const targetNode =
+      (host.querySelector('#individual-report-render-root') as HTMLElement) ||
+      (host.firstElementChild as HTMLElement) ||
+      host;
+    const width = 1120;
+    const height = Math.max(540, Math.ceil(targetNode.offsetHeight || targetNode.scrollHeight));
+
+    let dataUrl: string;
+    try {
+      dataUrl = await toPng(targetNode, {
+        width,
+        height,
+        canvasWidth: width * 2,
+        canvasHeight: height * 2,
+        pixelRatio: 2,
+        backgroundColor: '#ffffff',
+      });
+    } catch {
+      dataUrl = await toPng(targetNode, {
+        width,
+        height,
+        canvasWidth: width * 2,
+        canvasHeight: height * 2,
+        pixelRatio: 2,
+        backgroundColor: '#ffffff',
+        skipFonts: true,
+      });
+    }
+
+    const pdf = new jsPDF({
+      orientation: 'landscape',
+      unit: 'mm',
+      format: 'a4',
+      compress: true,
+    });
+    const pageW = pdf.internal.pageSize.getWidth();
+    const pageH = pdf.internal.pageSize.getHeight();
+    const margin = 8;
+    const maxW = pageW - margin * 2;
+    const maxH = pageH - margin * 2;
+    const aspect = width / height;
+    let renderW = maxW;
+    let renderH = renderW / aspect;
+    if (renderH > maxH) {
+      renderH = maxH;
+      renderW = renderH * aspect;
+    }
+    pdf.addImage(dataUrl, 'PNG', (pageW - renderW) / 2, margin, renderW, renderH, undefined, 'FAST');
+
+    const safeName = data.employeeName.replace(/\s+/g, '-');
+    const defaultFileName = `Individual-Report-${data.employeeCode}-${safeName}-${data.year}.pdf`;
+    const arrayBuffer = pdf.output('arraybuffer');
+    const blob = new Blob([arrayBuffer], { type: 'application/pdf' });
+    const blobUrl = URL.createObjectURL(blob);
+
+    return await saveExportedFileCrossPlatform({
+      blob,
+      blobUrl,
+      defaultFileName,
+      format: 'pdf',
+      mimeType: 'application/pdf',
+    });
+  } finally {
+    if (host.parentNode) {
+      host.parentNode.removeChild(host);
+    }
+  }
+}
+
+

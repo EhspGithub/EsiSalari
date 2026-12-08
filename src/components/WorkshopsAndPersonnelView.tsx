@@ -65,6 +65,7 @@ interface WorkshopsAndPersonnelViewProps {
   onToggleEmployeeActive: (empId: string) => void;
   onDeleteEmployeeWithoutHistory: (empId: string) => void;
   onViewPayslipForEmployee?: (empId: string) => void;
+  externalOpenEmployeeId?: { employeeId: string; signal: number } | null;
 }
 
 export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps> = ({
@@ -84,6 +85,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   onChangeEmployeeContract,
   onToggleEmployeeActive,
   onDeleteEmployeeWithoutHistory,
+  externalOpenEmployeeId,
 }) => {
   const activeSubTab = mode;
 
@@ -275,6 +277,14 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   const openEmployeeDetails = (emp: Employee) => {
     openEditEmployeeForm(emp, 'contracts');
   };
+
+  useEffect(() => {
+    if (!externalOpenEmployeeId?.employeeId) return;
+    const foundEmp = employees.find((e) => e.id === externalOpenEmployeeId.employeeId);
+    if (foundEmp) {
+      openEditEmployeeForm(foundEmp, 'info');
+    }
+  }, [externalOpenEmployeeId?.signal, externalOpenEmployeeId?.employeeId]);
 
   const handleEmployeeFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1655,13 +1665,13 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
             </div>
           </div>
 
-          {/* جدول دسکتاپ پرسنل با ستون‌های تفکیک‌شده نام، نام خانوادگی، کارگاه، قرارداد فعال، تأهل، تعداد فرزندان، وضعیت و ۴ عملیات مجاز */}
+          {/* جدول دسکتاپ پرسنل با ستون اول کد پرسنلی و ستون دوم نام و نام خانوادگی یکپارچه (همراه با سمت و کد ملی در زیر نام) */}
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
-                  <th className="py-3 px-3 text-right">نام</th>
-                  <th className="py-3 px-3 text-right">نام خانوادگی</th>
+                  <th className="py-3 px-3 text-right w-28">کد پرسنلی</th>
+                  <th className="py-3 px-3 text-right">نام و نام خانوادگی</th>
                   <th className="py-3 px-3 text-right">کارگاه محل اشتغال</th>
                   <th className="py-3 px-3 text-right">قرارداد کاری فعال</th>
                   <th className="py-3 px-3 text-center">تأهل</th>
@@ -1675,17 +1685,20 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                   const ws = workshops.find((w) => w.id === emp.workshopId);
                   const cnt = contracts.find((c) => c.id === emp.currentContractId);
                   const split = splitPersianFullName(emp);
+                  const unifiedFullName =
+                    emp.fullName?.trim() || `${split.firstName} ${split.lastName}`.trim();
                   return (
                     <tr key={emp.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                      <td className="py-3 px-3 font-bold text-slate-900 dark:text-white">
-                        <div>{split.firstName}</div>
-                        <div className="text-[11px] font-normal text-blue-700 dark:text-blue-400 tabular-nums">
-                          کد: {toPersianDigits(emp.personnelCode)}
-                        </div>
+                      <td className="py-3 px-3 align-middle">
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-blue-50 dark:bg-blue-950/50 border border-blue-200/70 dark:border-blue-800/60 font-extrabold text-blue-700 dark:text-blue-300 tabular-nums">
+                          {toPersianDigits(emp.personnelCode)}
+                        </span>
                       </td>
-                      <td className="py-3 px-3">
-                        <div className="font-bold text-slate-900 dark:text-white">{split.lastName}</div>
-                        <div className="text-[11px] text-slate-500">
+                      <td className="py-3 px-3 align-middle">
+                        <div className="font-extrabold text-slate-900 dark:text-white text-[13px]">
+                          {unifiedFullName}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
                           {emp.jobTitle} · کد ملی: {toPersianDigits(emp.nationalCode)}
                         </div>
                       </td>
@@ -1776,6 +1789,8 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
               const ws = workshops.find((w) => w.id === emp.workshopId);
               const cnt = contracts.find((c) => c.id === emp.currentContractId);
               const split = splitPersianFullName(emp);
+              const unifiedFullName =
+                emp.fullName?.trim() || `${split.firstName} ${split.lastName}`.trim();
               return (
                 <div
                   key={emp.id}
@@ -1783,11 +1798,16 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="font-extrabold text-slate-900 dark:text-white text-sm">
-                        {split.firstName} {split.lastName}
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/50 border border-blue-200/70 dark:border-blue-800/60 font-extrabold text-blue-700 dark:text-blue-300 text-[11px] tabular-nums">
+                          کد: {toPersianDigits(emp.personnelCode)}
+                        </span>
+                        <span className="font-extrabold text-slate-900 dark:text-white text-sm">
+                          {unifiedFullName}
+                        </span>
                       </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5">
-                        کد پرسنلی: {toPersianDigits(emp.personnelCode)} · {emp.jobTitle}
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
+                        {emp.jobTitle} · کد ملی: {toPersianDigits(emp.nationalCode)}
                       </div>
                     </div>
                     <span
@@ -1801,13 +1821,6 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                     </span>
                   </div>
                   <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-600 dark:text-slate-300 pt-2 border-t border-slate-200 dark:border-slate-700">
-                    <div>
-                      <span className="text-slate-400">نام:</span> <strong>{split.firstName}</strong>
-                    </div>
-                    <div>
-                      <span className="text-slate-400">نام خانوادگی:</span>{' '}
-                      <strong>{split.lastName}</strong>
-                    </div>
                     <div className="col-span-2">
                       <span className="text-slate-400">کارگاه:</span>{' '}
                       <strong>{ws?.name || 'تعیین نشده'}</strong>
