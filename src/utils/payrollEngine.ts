@@ -14,6 +14,7 @@ import {
   SalaryItemConfig,
   ShiftPatternType,
   ShiftRotationType,
+  WeeklyFridayRestBreakdown,
   Workshop,
 } from '../types/payroll';
 import {
@@ -410,6 +411,129 @@ export interface ComputedEmployeeWorkHoursSummary {
   contractualRestDays: string[];
   weeklyRestDay: string;
   scheduleSummaryLabel: string;
+  weeklyFridayRest: WeeklyFridayRestBreakdown;
+}
+
+/**
+ * استخراج نرخ پایه یک ساعت کار عادی بر اساس قانون کار ایران:
+ * - برای قراردادهای ساعتی با نرخ ساعتی صریح: همان نرخ ساعتی قرارداد.
+ * - برای قراردادهای ماهانه (تمام‌وقت و پاره‌وقت با مزد مبنای یکسان):
+ *   تقسیم حداقل مزد روزانه (یا مزد روزانه مبنای تمام‌وقت = حقوق پایه تمام‌وقت ÷ ۳۰) بر ۷٫۳۳۳۳ ساعت (۷ ساعت و ۲۰ دقیقه).
+ * - ضریب پاره‌وقت صرفاً در محاسبه حقوق ماهانه و مزایای مشمول اعمال می‌شود، نه در کاهش نرخ پایه هر ساعت کار.
+ */
+export function resolveBaseNormalHourlyRate(params: {
+  baseMonthlyRef: number;
+  contract?: EmploymentContractTemplate;
+  law: AnnualLaw;
+}): number {
+  const { baseMonthlyRef, contract, law } = params;
+  const isHourlyContract = contract?.payBasis === 'hourly' || contract?.contractType === 'hourly';
+  if (isHourlyContract && contract?.hourlyRate && contract.hourlyRate > 0) {
+    return Math.round(contract.hourlyRate);
+  }
+  const standardDailyHours =
+    law.standardDailyHours && law.standardDailyHours > 0
+      ? law.standardDailyHours
+      : LEGAL_WEEKLY_HOURS / 6;
+
+  if (contract?.method === 'labor_law') {
+    const statutoryFromDaily =
+      law.minDailyWage > 0
+        ? Math.round(law.minDailyWage / standardDailyHours)
+        : Math.round(law.minMonthlyWage / 30 / standardDailyHours);
+    if (law.hourlyWage > 0 && Math.abs(Math.round(law.hourlyWage) - statutoryFromDaily) > 1) {
+      return Math.round(law.hourlyWage);
+    }
+    return statutoryFromDaily;
+  }
+
+  const fullTimeDailyWage = baseMonthlyRef / 30;
+  return Math.round(fullTimeDailyWage / standardDailyHours);
+}
+
+/**
+ * محاسبه مزد تعطیل هفتگی جمعه طبق تبصره ۲ ماده ۶۲ قانون کار جمهوری اسلامی ایران:
+ * برای کارگری که کمتر از ۶ روز در هفته کار می‌کند، مزد تعطیل هفتگی معادل یک‌ششم (۱/۶) مجموع مزد روزهای کاری همان هفته است.
+ * - روز غیرکاری قراردادی (مانند پنج‌شنبه در قرارداد ۵ روزه) مزد روز کاری مستقل ندارد اما موجب حذف مزد جمعه نمی‌شود.
+ * - در قرارداد ماهانه با حقوق پایه متناسب (حقوق تمام‌وقت × ساعات هفتگی ÷ ۴۴)، مزد تعطیل هفتگی جمعه از قبل در حقوق ماهانه لحاظ شده است
+ *   (مثلاً برای ۲۰ ساعت هفتگی: ۸۵٫۷۱۴ ساعت کار واقعی + ۱۴٫۲۸۶ ساعت معادل جمعه = ۱۰۰ ساعت معادل پرداختی) و نباید دوبار اضافه شود.
+ */
+export function calculateWeeklyFridayRestPay(params: {
+  normalHourlyRate: number;
+  weeklyWorkHours: number;
+  workingDaysPerWeek: number;
+  dailyWorkHours?: number;
+  baseMonthlyRef: number;
+  monthlyDaysBasis?: number;
+  isHourlyContract?: boolean;
+  applyPartTimeToBase?: boolean;
+}): WeeklyFridayRestBreakdown {
+  const {
+    normalHourlyRate,
+    weeklyWorkHours,
+    workingDaysPerWeek,
+    baseMonthlyRef,
+    monthlyDaysBasis = 30,
+    isHourlyContract = false,
+    applyPartTimeToBase = true,
+  } = params;
+
+  const safeWeeklyHours = Math.max(0, weeklyWorkHours);
+  const safeWorkingDays = Math.min(6, Math.max(1, Math.round(workingDaysPerWeek)));
+  const dailyWorkHours =
+    params.dailyWorkHours && params.dailyWorkHours > 0
+      ? Number(params.dailyWorkHours.toFixed(4))
+      : Number((safeWeeklyHours / safeWorkingDays).toFixed(4));
+
+  const weeklyWorkingDaysWage = Math.round(safeWeeklyHours * normalHourlyRate);
+  const weeklyFridayRestHours = Number((safeWeeklyHours / 6).toFixed(4));
+  const weeklyFridayRestPay = Math.round(weeklyWorkingDaysWage / 6);
+  const weeklyTotalWithFriday = weeklyWorkingDaysWage + weeklyFridayRestPay;
+  const contractualNonWorkingDaysPerWeek = Math.max(0, 6 - safeWorkingDays);
+
+  const monthlyAverageActualWorkHours = Number(((safeWeeklyHours * monthlyDaysBasis) / 7).toFixed(3));
+  const monthlyAverageFridayRestHours = Number(
+    (((safeWeeklyHours / 6) * monthlyDaysBasis) / 7).toFixed(3)
+  );
+  const monthlyPaidEquivalentHours = Number(
+    (((safeWeeklyHours * (7 / 6)) * monthlyDaysBasis) / 7).toFixed(3)
+  );
+
+  const partTimeCoeff =
+    safeWeeklyHours >= LEGAL_WEEKLY_HOURS ? 1 : safeWeeklyHours / LEGAL_WEEKLY_HOURS;
+  const partTimeMonthlyBase = Math.round(
+    baseMonthlyRef * (applyPartTimeToBase ? partTimeCoeff : 1)
+  );
+  const impliedMonthlyFromHourly = Math.round(monthlyPaidEquivalentHours * normalHourlyRate);
+  const roundingDifferenceToman = impliedMonthlyFromHourly - partTimeMonthlyBase;
+  const includedInMonthlyBase = !isHourlyContract;
+
+  const legalBasisNote = isHourlyContract
+    ? `قرارداد ساعتی: مزد تعطیل هفتگی جمعه طبق تبصره ۲ ماده ۶۲ معادل یک‌ششم مزد کارکرد هفتگی (${formatToman(weeklyFridayRestPay)} تومان در هفته) است و پرداخت آن تابع شروط قرارداد ساعتی است.`
+    : safeWorkingDays < 6
+    ? `طبق تبصره ۲ ماده ۶۲ قانون کار، مزد تعطیل هفتگی جمعه معادل یک‌ششم مزد ${toPersianDigits(safeWorkingDays)} روز کاری هفته (${formatToman(weeklyFridayRestPay)} تومان در هفته) است؛ این مبلغ در حقوق پایه ماهانه پاره‌وقت (${formatToman(partTimeMonthlyBase)} تومان برای ${toPersianDigits(monthlyPaidEquivalentHours)} ساعت معادل پرداختی) لحاظ شده و مجدداً اضافه نمی‌شود.`
+    : `تعطیل هفتگی جمعه با مزد کامل (یک‌ششم مزد ۶ روز کاری هفته، معادل ${formatToman(weeklyFridayRestPay)} تومان در هفته) در حقوق پایه ماهانه تمام‌وقت لحاظ شده است.`;
+
+  return {
+    normalHourlyRate,
+    workingDaysPerWeek: safeWorkingDays,
+    dailyWorkHours,
+    weeklyWorkHours: safeWeeklyHours,
+    weeklyWorkingDaysWage,
+    weeklyFridayRestHours,
+    weeklyFridayRestPay,
+    weeklyTotalWithFriday,
+    contractualNonWorkingDaysPerWeek,
+    monthlyDaysBasis,
+    monthlyAverageActualWorkHours,
+    monthlyAverageFridayRestHours,
+    monthlyPaidEquivalentHours,
+    partTimeMonthlyBase,
+    impliedMonthlyFromHourly,
+    roundingDifferenceToman,
+    includedInMonthlyBase,
+    legalBasisNote,
+  };
 }
 
 /**
@@ -473,17 +597,14 @@ export function computeEmployeeWorkHourRates(params: {
   const isHourlyContract = contract?.payBasis === 'hourly' || contract?.contractType === 'hourly';
   const effectiveMonthlyForHourly =
     baseMonthlyRef * (applyPartTimeToBase ? partTimeCoeff : 1);
-  const dailyWageRef = effectiveMonthlyForHourly / 30;
 
-  // در قرارداد مطابق قانون کار با حقوق پایه قانونی، نرخ ساعت عادی از مزد ساعتی بخشنامه یا فرمول دقیق روزانه/ساعات روزانه استخراج می‌شود
-  const lawDerivedNormalHourly =
-    isHourlyContract && contract?.hourlyRate && contract.hourlyRate > 0
-      ? Math.round(contract.hourlyRate)
-      : contract?.method === 'labor_law' && weeklyWorkHours >= LEGAL_WEEKLY_HOURS
-      ? law.hourlyWage
-      : dailyWorkHours > 0
-      ? Math.round(dailyWageRef / dailyWorkHours)
-      : law.hourlyWage;
+  // نرخ پایه ساعت عادی برای تمام‌وقت و پاره‌وقت با مزد مبنای یکسان برابر است (حداقل مزد روزانه ÷ ۷٫۳۳۳۳ ساعت)
+  // ضریب پاره‌وقت صرفاً در محاسبه حقوق ماهانه و مزایای مشمول اعمال می‌شود، نه در کاهش نرخ پایه هر ساعت کار
+  const lawDerivedNormalHourly = resolveBaseNormalHourlyRate({
+    baseMonthlyRef,
+    contract,
+    law,
+  });
 
   const normalHourlyRate =
     isManual && cfg?.normalHourlyRate != null && cfg.normalHourlyRate > 0
@@ -637,6 +758,17 @@ export function computeEmployeeWorkHourRates(params: {
       ? `شنبه تا چهارشنبه (${toPersianDigits(5)} روز کاری × ${toPersianDigits(Number(dailyWorkHours.toFixed(2)))} ساعت = ${toPersianDigits(weeklyWorkHours)} ساعت/هفته) · پنجشنبه استراحت قراردادی · جمعه تعطیل هفتگی`
       : `${toPersianDigits(workingDaysPerWeek)} روز کاری در هفته (روزانه ${toPersianDigits(Number(dailyWorkHours.toFixed(2)))} ساعت = ${toPersianDigits(weeklyWorkHours)} ساعت/هفته) · جمعه تعطیل هفتگی`;
 
+  const weeklyFridayRest = calculateWeeklyFridayRestPay({
+    normalHourlyRate,
+    weeklyWorkHours,
+    workingDaysPerWeek,
+    dailyWorkHours,
+    baseMonthlyRef,
+    monthlyDaysBasis: 30,
+    isHourlyContract,
+    applyPartTimeToBase,
+  });
+
   return {
     mode: isManual ? 'manual' : 'labor_law',
     modeLabel: isManual ? 'تنظیم دستی (توافقی)' : 'محاسبه طبق قانون کار',
@@ -663,6 +795,7 @@ export function computeEmployeeWorkHourRates(params: {
     contractualRestDays,
     weeklyRestDay,
     scheduleSummaryLabel,
+    weeklyFridayRest,
   };
 }
 
@@ -1438,17 +1571,16 @@ export function calculateMonthlyPayroll(params: {
       ? contract.marriageOverride
       : law.marriageAllowance;
 
-  // نرخ ساعت عادی مستخرج از قرارداد و تنظیمات ساعت کار کارمند (تب ۲)
+  // نرخ پایه ساعت عادی یکپارچه طبق قانون کار (مزد روزانه مبنای تمام‌وقت ÷ ۷٫۳۳۳۳؛ یکسان برای تمام‌وقت و پاره‌وقت)
   const isHourlyContract = contract?.payBasis === 'hourly' || contract?.contractType === 'hourly';
   const partTimeAdjustedMonthlyBase =
     baseMonthlyRef * (baseRule?.applyPartTimeCoefficient ? partTimeCoefficient : 1);
   const contractDailyWage = partTimeAdjustedMonthlyBase / standardDays;
-  const computedNormalHourlyRate =
-    isHourlyContract && contract?.hourlyRate && contract.hourlyRate > 0
-      ? Math.round(contract.hourlyRate)
-      : contractDailyWorkHours > 0
-      ? Math.round(contractDailyWage / contractDailyWorkHours)
-      : Math.round(baseMonthlyRef / (standardDays * law.standardDailyHours));
+  const computedNormalHourlyRate = resolveBaseNormalHourlyRate({
+    baseMonthlyRef,
+    contract,
+    law,
+  });
   const normalHourlyRate =
     isManualWh && empWhCfg?.normalHourlyRate != null && empWhCfg.normalHourlyRate > 0
       ? Math.round(empWhCfg.normalHourlyRate)
@@ -1458,6 +1590,18 @@ export function calculateMonthlyPayroll(params: {
     isManualWh && empWhCfg?.undertimeHourlyRate != null && empWhCfg.undertimeHourlyRate > 0
       ? Math.round(empWhCfg.undertimeHourlyRate)
       : normalHourlyRate;
+
+  // محاسبه و کنترل مزد تعطیل هفتگی جمعه طبق تبصره ۲ ماده ۶۲ (جلوگیری از محاسبه مضاعف در قراردادهای ماهانه)
+  const weeklyFridayRest = calculateWeeklyFridayRestPay({
+    normalHourlyRate,
+    weeklyWorkHours,
+    workingDaysPerWeek,
+    dailyWorkHours: contractDailyWorkHours,
+    baseMonthlyRef,
+    monthlyDaysBasis: standardDays,
+    isHourlyContract,
+    applyPartTimeToBase: Boolean(baseRule?.applyPartTimeCoefficient ?? true),
+  });
 
   const earnings: PayslipLineItem[] = [];
   let rowCounter = 1;
@@ -2027,8 +2171,11 @@ export function calculateMonthlyPayroll(params: {
   }
 
   if (weeklyWorkHours < LEGAL_WEEKLY_HOURS) {
+    const fridayRestSuffix = weeklyFridayRest.includedInMonthlyBase
+      ? ` مزد تعطیل هفتگی جمعه (تبصره ۲ ماده ۶۲، معادل یک‌ششم مزد روزهای کاری هفته = ${formatToman(weeklyFridayRest.weeklyFridayRestPay)} تومان در هفته) از قبل در حقوق پایه ماهانه لحاظ شده و مجدداً اضافه نمی‌شود.`
+      : '';
     dynamicExplanations.push(
-      `وضعیت قرارداد پاره‌وقت: بر اساس الگوی ${toPersianDigits(weeklyWorkHours)} ساعت کار هفتگی (از ۴۴ ساعت قانونی)، ضریب پاره‌وقت ${toPersianDigits((partTimeCoefficient * 100).toFixed(2))}٪ و ضریب نهایی ${toPersianDigits((finalCoefficient * 100).toFixed(2))}٪ بر اقلام مشمول اعمال گردیده است.`
+      `وضعیت قرارداد پاره‌وقت: بر اساس الگوی ${toPersianDigits(weeklyWorkHours)} ساعت کار هفتگی (از ۴۴ ساعت قانونی)، ضریب پاره‌وقت ${toPersianDigits((partTimeCoefficient * 100).toFixed(2))}٪ و ضریب نهایی ${toPersianDigits((finalCoefficient * 100).toFixed(2))}٪ بر اقلام مشمول اعمال گردیده است.${fridayRestSuffix}`
     );
   }
 
@@ -2149,6 +2296,7 @@ export function calculateMonthlyPayroll(params: {
     contractDailyWorkHours,
     workingDaysPerWeek,
     normalHourlyRate,
+    weeklyFridayRest,
     monthlyDutyHours: deficitBreakdown.monthlyDutyHours,
     scheduledWorkHours: deficitBreakdown.scheduledWorkHours,
     employerCausedDeficitHours: deficitBreakdown.employerCausedDeficitHours,
@@ -3809,6 +3957,156 @@ export function runAllTwentyTestScenarios(
       ot35Direct === 1450000,
     expectedSummary: '۳۰٪ ← ۱۳۰٬۰۰۰ ت (۱۰ س=۱٬۳۰۰٬۰۰۰ ت) | سایرین: ۴۰٪ | مستقیم: ۱۴۵٬۰۰۰ ت (۱۰ س=۱٬۴۵۰٬۰۰۰ ت)',
     actualSummary: `اختصاصی ۳۰٪: ${formatToman(rates35Custom.overtimeHourlyRate)} ت (۱۰س=${formatToman(ot35Custom)}) | فرد دیگر: ${toPersianDigits(rates35Default.overtimeRatePercent)}٪ | مستقیم: ${formatToman(ot35Direct)} ت`,
+  });
+
+  // ۳۶: یکسانی نرخ پایه مزد ساعتی برای تمام‌وقت و پاره‌وقت (۵ روزه و ۴ روزه) با مزد مبنای یکسان (۱۴۰۵: ۷۵٬۵۷۱ تومان)
+  const law1405Ref: AnnualLaw = {
+    ...law,
+    year: 1405,
+    minDailyWage: 554185,
+    minMonthlyWage: 16625550,
+    hourlyWage: 75571,
+    standardDailyHours: 7.3333,
+    overtimeRatePercent: 40,
+  };
+  const ft44Contract36: EmploymentContractTemplate = {
+    ...fullTimeContract,
+    id: 'test-cnt-ft44-36',
+    method: 'labor_law',
+    contractType: 'full_time',
+    payBasis: 'monthly',
+    weeklyWorkHours: 44,
+    dailyWorkHours: 7.3333,
+    workingDaysPerWeek: 6,
+    baseMonthlySalary: 16625550,
+  };
+  const pt20Contract36: EmploymentContractTemplate = {
+    ...pt20SatWedContract,
+    id: 'test-cnt-pt20-36',
+    method: 'labor_law',
+    baseMonthlySalary: 16625550,
+  };
+  const pt16Contract36: EmploymentContractTemplate = {
+    ...pt20SatWedContract,
+    id: 'test-cnt-pt16-36',
+    code: 'CNT-PT-16-4D',
+    title: 'قرارداد پاره‌وقت ۴ روزه ۴ ساعته',
+    method: 'labor_law',
+    weeklyWorkHours: 16,
+    dailyWorkHours: 4,
+    workingDaysPerWeek: 4,
+    workingDaysList: ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه'],
+    baseMonthlySalary: 16625550,
+  };
+  const rates36Ft = computeEmployeeWorkHourRates({
+    employee: emp35DefaultLaw,
+    contract: ft44Contract36,
+    law: law1405Ref,
+  });
+  const rates36Pt20 = computeEmployeeWorkHourRates({
+    employee: emp35DefaultLaw,
+    contract: pt20Contract36,
+    law: law1405Ref,
+  });
+  const rates36Pt16 = computeEmployeeWorkHourRates({
+    employee: emp35DefaultLaw,
+    contract: pt16Contract36,
+    law: law1405Ref,
+  });
+  results.push({
+    id: 36,
+    title: '۳۶. یکسانی نرخ پایه ساعتی تمام‌وقت (۴۴س) و پاره‌وقت ۵ روزه (۲۰س) و ۴ روزه (۱۶س) = ۷۵٬۵۷۱ تومان',
+    passed:
+      rates36Ft.normalHourlyRate === 75571 &&
+      rates36Pt20.normalHourlyRate === 75571 &&
+      rates36Pt16.normalHourlyRate === 75571 &&
+      rates36Ft.overtimeHourlyRate === rates36Pt20.overtimeHourlyRate &&
+      rates36Pt20.overtimeHourlyRate === rates36Pt16.overtimeHourlyRate,
+    expectedSummary: 'نرخ پایه ساعتی برای هر سه قرارداد دقیقاً ۷۵٬۵۷۱ تومان (و اضافه‌کاری برابر ۱۰۵٬۷۹۹ تومان)',
+    actualSummary: `تمام‌وقت: ${formatToman(rates36Ft.normalHourlyRate)} | ۵ روزه (۲۰س): ${formatToman(rates36Pt20.normalHourlyRate)} | ۴ روزه (۱۶س): ${formatToman(rates36Pt16.normalHourlyRate)} تومان`,
+  });
+
+  // ۳۷: مزد تعطیل هفتگی جمعه طبق تبصره ۲ ماده ۶۲ قانون کار (یک‌ششم مزد هفته) — مثال‌های مرجع ۵ روزه (۲۰س) و ۴ روزه (۱۶س)
+  const friEx1 = calculateWeeklyFridayRestPay({
+    normalHourlyRate: 75571,
+    weeklyWorkHours: 20,
+    workingDaysPerWeek: 5,
+    dailyWorkHours: 4,
+    baseMonthlyRef: 16625550,
+    monthlyDaysBasis: 30,
+    isHourlyContract: false,
+    applyPartTimeToBase: true,
+  });
+  const friEx2 = calculateWeeklyFridayRestPay({
+    normalHourlyRate: 75571,
+    weeklyWorkHours: 16,
+    workingDaysPerWeek: 4,
+    dailyWorkHours: 4,
+    baseMonthlyRef: 16625550,
+    monthlyDaysBasis: 30,
+    isHourlyContract: false,
+    applyPartTimeToBase: true,
+  });
+  results.push({
+    id: 37,
+    title: '۳۷. مزد تعطیل هفتگی جمعه (تبصره ۲ ماده ۶۲): مثال ۲۰ ساعته (۲۵۱٬۹۰۳ ت) و ۱۶ ساعته (۲۰۱٬۵۲۳ ت) + کنترل ماهانه ۱۰۰ ساعت',
+    passed:
+      friEx1.weeklyWorkingDaysWage === 1511420 &&
+      friEx1.weeklyFridayRestPay === 251903 &&
+      friEx1.weeklyTotalWithFriday === 1763323 &&
+      friEx1.contractualNonWorkingDaysPerWeek === 1 &&
+      friEx1.partTimeMonthlyBase === 7557068 &&
+      Math.abs(friEx1.monthlyAverageActualWorkHours - 85.714) < 0.01 &&
+      Math.abs(friEx1.monthlyAverageFridayRestHours - 14.286) < 0.01 &&
+      friEx1.monthlyPaidEquivalentHours === 100 &&
+      friEx2.weeklyWorkingDaysWage === 1209136 &&
+      friEx2.weeklyFridayRestPay === 201523 &&
+      friEx2.weeklyTotalWithFriday === 1410659 &&
+      friEx2.contractualNonWorkingDaysPerWeek === 2,
+    expectedSummary:
+      '۲۰س: ۱٬۵۱۱٬۴۲۰ + ۲۵۱٬۹۰۳ = ۱٬۷۶۳٬۳۲۳ (ماهانه ۷٬۵۵۷٬۰۶۸ و ۱۰۰ ساعت معادل) | ۱۶س: ۱٬۲۰۹٬۱۳۶ + ۲۰۱٬۵۲۳ = ۱٬۴۱۰٬۶۵۹',
+    actualSummary: `۲۰س: ${formatToman(friEx1.weeklyWorkingDaysWage)}+${formatToman(friEx1.weeklyFridayRestPay)}=${formatToman(friEx1.weeklyTotalWithFriday)} (معادل ${toPersianDigits(friEx1.monthlyPaidEquivalentHours)}س) | ۱۶س: ${formatToman(friEx2.weeklyWorkingDaysWage)}+${formatToman(friEx2.weeklyFridayRestPay)}=${formatToman(friEx2.weeklyTotalWithFriday)}`,
+  });
+
+  // ۳۸: جلوگیری از محاسبه مضاعف مزد جمعه در فیش ماهانه پاره‌وقت + سازگاری اضافه‌کاری و کسری با نرخ ۷۵٬۵۷۱ تومان
+  const pay38Pt20 = calculateMonthlyPayroll({
+    employee: emp35DefaultLaw,
+    workshop,
+    contract: pt20Contract36,
+    attendance: makeAtt({
+      employeeId: emp35DefaultLaw.id,
+      year: 1405,
+      month: 8,
+      actualWorkDays: 30,
+      weeklyPaidFridays: 5,
+      weeklyWorkHours: 20,
+      monthlyDutyHours: 84,
+      scheduledWorkHours: 84,
+      actualWorkHours: 84,
+      overtimeHours: 6,
+      fridayWorkDays: 0,
+      fridayWorkHours: 0,
+    }),
+    law: law1405Ref,
+    itemConfigs: finalEmployerPolicyConfigs,
+    loans: [],
+  });
+  const base38 = pay38Pt20.earnings.find((e) => e.code === 'base_salary')?.amount || 0;
+  const ot38 = pay38Pt20.earnings.find((e) => e.code === 'overtime')?.amount || 0;
+  const hasDuplicateFridayLine = pay38Pt20.earnings.some((e) => e.code === 'friday_work');
+  const expectedOt38 = Math.round(6 * 75571 * 1.4); // 634,796
+  results.push({
+    id: 38,
+    title: '۳۸. عدم محاسبه مضاعف مزد جمعه در فیش ماهانه پاره‌وقت (پایه ۷٬۵۵۷٬۰۶۸ ت) و نرخ صحیح اضافه‌کاری (۷۵٬۵۷۱ ت)',
+    passed:
+      pay38Pt20.normalHourlyRate === 75571 &&
+      base38 === 7557068 &&
+      !hasDuplicateFridayLine &&
+      pay38Pt20.weeklyFridayRest?.includedInMonthlyBase === true &&
+      pay38Pt20.weeklyFridayRest?.weeklyFridayRestPay === 251903 &&
+      ot38 === expectedOt38,
+    expectedSummary: `پایه ۷٬۵۵۷٬۰۶۸ (شامل مزد جمعه بدون تکرار)، نرخ ساعتی ۷۵٬۵۷۱، ۶ ساعت اضافه‌کاری=${formatToman(expectedOt38)}`,
+    actualSummary: `پایه: ${formatToman(base38)} | نرخ ساعتی: ${formatToman(pay38Pt20.normalHourlyRate)} | ۶س اضافه‌کاری: ${formatToman(ot38)} | تکرار جمعه: ${hasDuplicateFridayLine ? 'بله' : 'خیر'}`,
   });
 
   return results;

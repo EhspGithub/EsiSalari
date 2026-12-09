@@ -495,7 +495,7 @@ export const INITIAL_LAWS: Record<number, AnnualLaw> = {
     year: 1405,
     minDailyWage: 554185,
     minMonthlyWage: 16625550,
-    hourlyWage: 75570,
+    hourlyWage: 75571,
     housingAllowance: 3000000,
     groceryAllowance: 2200000,
     marriageAllowance: 1000000,
@@ -2461,9 +2461,21 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
   });
 
   // مهاجرت سال‌های مالی (حفظ تمام سال‌های موجود و پشتیبانی از افزودن سال‌های جدید مانند ۱۴۰۶)
-  const annualLaws = raw.annualLaws
+  const rawAnnualLaws = raw.annualLaws
     ? { ...defaults.annualLaws, ...raw.annualLaws }
     : defaults.annualLaws;
+  // همگام‌سازی خودکار نرخ ساعتی ۱۴۰۵ از ۷۵٬۵۷۰ به ۷۵٬۵۷۱ (گرد کردن دقیق ۵۵۴٬۱۸۵ ÷ ۷٫۳۳۳۳) بدون دست‌زدن به ویرایش‌های سفارشی کاربر
+  const annualLaws: Record<number, AnnualLaw> = { ...rawAnnualLaws };
+  if (
+    annualLaws[1405] &&
+    annualLaws[1405].minDailyWage === 554185 &&
+    annualLaws[1405].hourlyWage === 75570
+  ) {
+    annualLaws[1405] = {
+      ...annualLaws[1405],
+      hourlyWage: 75571,
+    };
+  }
 
   const rawFiscalYears: FiscalYearRecord[] =
     Array.isArray(raw.fiscalYears) && raw.fiscalYears.length > 0
