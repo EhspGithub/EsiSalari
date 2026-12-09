@@ -3,6 +3,7 @@ import {
   AttendanceRecord,
   CalculatedFacilityDeductionItem,
   CalculatedPayrollResult,
+  ContractAssignmentDependencyCheck,
   Employee,
   EmployeeContractAssignment,
   EmployeeLoan,
@@ -10,6 +11,7 @@ import {
   EmploymentContractTemplate,
   EndOfServiceSettlement,
   FinalizedPayslipRecord,
+  FiscalYearRecord,
   PayslipDeductionItem,
   PayslipLineItem,
   PayrollExplanationItem,
@@ -1078,8 +1080,8 @@ export function computeAttendanceDeficitBreakdown(params: {
     dailyWorkHours: dailyHours,
     workingDaysPerWeek,
     workingDaysList,
-    contractStartDate: employee?.contractStartDate || contract?.validFrom,
-    contractEndDate: employee?.contractEndDate || contract?.validTo,
+    contractStartDate: contract?.validFrom || employee?.contractStartDate,
+    contractEndDate: contract?.validTo || employee?.contractEndDate,
     hireDate: employee?.hireDate || employee?.startDate,
   });
 
@@ -1259,26 +1261,255 @@ export function getPerContractInsuranceBasisLabel(basis?: PerContractInsuranceBa
 }
 
 /**
+ * نرمال‌سازی تاریخ شمسی (تبدیل ارقام فارسی/عربی به انگلیسی و قالب YYYY/MM/DD) برای مقایسه دقیق چندساله
+ */
+export function normalizeJalaliDateForCompare(dateStr?: string): string {
+  if (!dateStr) return '';
+  const persianDigits = '۰۱۲۳۴۵۶۷۸۹';
+  const arabicDigits = '٠١٢٣٤٥٦٧٨٩';
+  const ascii = dateStr
+    .trim()
+    .replace(/[۰-۹]/g, (d) => String(persianDigits.indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String(arabicDigits.indexOf(d)))
+    .replace(/-/g, '/');
+  const parts = ascii.split('/').map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return ascii;
+  const y = parts[0].padStart(4, '0');
+  const m = parts[1].padStart(2, '0');
+  const d = parts[2] ? parts[2].padStart(2, '0') : '01';
+  return `${y}/${m}/${d}`;
+}
+
+export function compareJalaliDates(a?: string, b?: string): number {
+  const na = normalizeJalaliDateForCompare(a);
+  const nb = normalizeJalaliDateForCompare(b);
+  if (na === nb) return 0;
+  return na < nb ? -1 : 1;
+}
+
+/**
+ * محاسبه هوشمند تاریخ شروع و پایان پیشنهادی هنگام تمدید یا ثبت قرارداد جدید پرسنل
+ */
+export function computeSuggestedRenewalDates(
+  currentEndDate: string | undefined,
+  fallbackYear: number
+): { startDate: string; endDate: string } {
+  const isLeap = (y: number) => [1, 5, 9, 13, 17, 22, 26, 30].includes(((y - 474) % 2820 + 2820) % 2820 % 33);
+  const daysInMonth = (y: number, m: number) =>
+    m <= 6 ? 31 : m <= 11 ? 30 : isLeap(y) ? 30 : 29;
+  const fmt = (y: number, m: number, d: number) =>
+    `${String(y).padStart(4, '0')}/${String(m).padStart(2, '0')}/${String(d).padStart(2, '0')}`;
+
+  const norm = normalizeJalaliDateForCompare(currentEndDate);
+  const match = norm.match(/^(\d{4})\/(\d{2})\/(\d{2})$/);
+  if (!match) {
+    return {
+      startDate: fmt(fallbackYear, 1, 1),
+      endDate: fmt(fallbackYear, 12, daysInMonth(fallbackYear, 12)),
+    };
+  }
+
+  let y = Number(match[1]);
+  let m = Number(match[2]);
+  let d = Number(match[3]) + 1;
+  const maxD = daysInMonth(y, m);
+  if (d > maxD) {
+    d = 1;
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+  }
+  const startDate = fmt(y, m, d);
+
+  // اگر شروع از فروردین است، پیشنهاد تا پایان همان سال؛ در غیر این صورت ۶ ماهه تا پایان سال یا ۱ ساله (تا روز قبل از سالگرد)
+  let endY = y;
+  let endM = 12;
+  let endD = daysInMonth(endY, 12);
+  if (m === 1 && d === 1) {
+    endY = y;
+    endM = 12;
+    endD = daysInMonth(endY, 12);
+  } else {
+    // پیشنهاد پایان سال جاری اگر نیمه اول است، وگرنه پایان همان ماه در سال بعد (قرارداد یک‌ساله چندساله)
+    if (m <= 6) {
+      endY = y;
+      endM = 12;
+      endD = daysInMonth(endY, 12);
+    } else {
+      endY = y + 1;
+      endM = m - 1;
+      endD = daysInMonth(endY, endM);
+    }
+  }
+
+  return {
+    startDate,
+    endDate: fmt(endY, endM, endD),
+  };
+}
+
+/**
+ * استخراج دقیق قوانین سالانه اداره کار، بیمه و مالیات متناسب با سال هر ماه (پشتیبانی کامل از قراردادهای چندساله)
+ * مثال: در یک قرارداد از ۱۴۰۴/۰۷/۰۱ تا ۱۴۰۵/۰۶/۳۱، اسفند ۱۴۰۴ خودکار با قانون ۱۴۰۴ و فروردین ۱۴۰۵ با قانون ۱۴۰۵ محاسبه می‌شود.
+ */
+export function resolveAnnualLawForPeriod(
+  year: number,
+  annualLaws: Record<number, AnnualLaw>,
+  fiscalYears?: FiscalYearRecord[]
+): AnnualLaw {
+  const fy = fiscalYears?.find((f) => f.year === year);
+  if (fy && fy.lawReferenceYear && annualLaws[fy.lawReferenceYear]) {
+    return annualLaws[fy.lawReferenceYear];
+  }
+  if (annualLaws[year]) {
+    return annualLaws[year];
+  }
+  const availableYears = Object.keys(annualLaws)
+    .map(Number)
+    .filter((n) => !Number.isNaN(n))
+    .sort((a, b) => a - b);
+  const earlier = availableYears.filter((y) => y <= year);
+  if (earlier.length > 0) {
+    return annualLaws[earlier[earlier.length - 1]];
+  }
+  return annualLaws[availableYears[0]];
+}
+
+/**
+ * استخراج تنظیمات آیتم‌های حقوقی متناسب با سال هر ماه (برای انطباق خودکار اقلام قانونی در قراردادهای چندساله)
+ */
+export function resolveSalaryItemConfigsForYear(
+  year: number,
+  salaryItemConfigsByYear: Record<number, SalaryItemConfig[]> | undefined,
+  fallbackConfigs: SalaryItemConfig[],
+  yearLaw?: AnnualLaw
+): SalaryItemConfig[] {
+  const source =
+    salaryItemConfigsByYear && Array.isArray(salaryItemConfigsByYear[year]) && salaryItemConfigsByYear[year].length > 0
+      ? salaryItemConfigsByYear[year]
+      : fallbackConfigs;
+
+  if (!yearLaw) {
+    return source.map((cfg) => ({ ...cfg }));
+  }
+
+  return source.map((cfg) => {
+    if (!cfg.isStatutory || cfg.useCustomAmountOverride) return { ...cfg };
+    if (cfg.code === 'housing') return { ...cfg, defaultAmount: yearLaw.housingAllowance, syncedLawYear: yearLaw.year };
+    if (cfg.code === 'grocery') return { ...cfg, defaultAmount: yearLaw.groceryAllowance, syncedLawYear: yearLaw.year };
+    if (cfg.code === 'marriage') return { ...cfg, defaultAmount: yearLaw.marriageAllowance, syncedLawYear: yearLaw.year };
+    if (cfg.code === 'children') return { ...cfg, defaultAmount: yearLaw.childAllowancePerChild, syncedLawYear: yearLaw.year };
+    if (cfg.code === 'seniority_base') return { ...cfg, defaultAmount: yearLaw.monthlySeveranceBase, syncedLawYear: yearLaw.year };
+    return { ...cfg };
+  });
+}
+
+/**
+ * بررسی وابستگی‌های مالی و کارکردی یک سابقه قرارداد پیش از حذف یا ابطال
+ */
+export function checkContractAssignmentDependencies(params: {
+  employeeId: string;
+  assignment: EmployeeContractAssignment;
+  finalizedPayslips: FinalizedPayslipRecord[];
+  attendanceRecords: AttendanceRecord[];
+}): ContractAssignmentDependencyCheck {
+  const { employeeId, assignment, finalizedPayslips, attendanceRecords } = params;
+  const startYm = normalizeJalaliDateForCompare(assignment.startDate).slice(0, 7);
+  const endYm = normalizeJalaliDateForCompare(assignment.endDate).slice(0, 7) || '9999/12';
+
+  const periodFallsInAssignment = (year: number, month: number): boolean => {
+    const ym = `${String(year).padStart(4, '0')}/${String(month).padStart(2, '0')}`;
+    if (!startYm) return true;
+    return startYm <= ym && ym <= endYm;
+  };
+
+  const periodSet = new Set<string>();
+  let finalizedPayslipCount = 0;
+  for (const fp of finalizedPayslips) {
+    if (fp.employeeId !== employeeId) continue;
+    const directMatch = fp.snapshot.contractAssignmentSnapshot?.id === assignment.id;
+    const periodAndContractMatch =
+      periodFallsInAssignment(fp.year, fp.month) &&
+      (!fp.snapshot.contract?.id || fp.snapshot.contract.id === assignment.contractId);
+    if (directMatch || periodAndContractMatch) {
+      finalizedPayslipCount += 1;
+      periodSet.add(`${getMonthName(fp.month)} ${toPersianDigits(fp.year)}`);
+    }
+  }
+
+  let attendanceRecordCount = 0;
+  for (const att of attendanceRecords) {
+    if (att.employeeId !== employeeId) continue;
+    if (periodFallsInAssignment(att.year, att.month)) {
+      attendanceRecordCount += 1;
+      periodSet.add(`${getMonthName(att.month)} ${toPersianDigits(att.year)}`);
+    }
+  }
+
+  return {
+    hasDependencies: finalizedPayslipCount > 0 || attendanceRecordCount > 0,
+    finalizedPayslipCount,
+    attendanceRecordCount,
+    dependentPeriods: Array.from(periodSet),
+  };
+}
+
+/**
+ * همگام‌سازی خودکار فیلدهای قرارداد فعال پرسنل با تاریخچه قراردادها (پس از ویرایش، تمدید، حذف یا ابطال)
+ */
+export function reconcileEmployeeContractState(
+  employee: Employee,
+  contracts: EmploymentContractTemplate[]
+): Employee {
+  const history = Array.isArray(employee.contractHistory) ? employee.contractHistory : [];
+  const activeEntries = history.filter((h) => h.status === 'active');
+  const latestActive = activeEntries.length > 0 ? activeEntries[activeEntries.length - 1] : undefined;
+
+  if (!latestActive) {
+    return {
+      ...employee,
+      currentContractId: '',
+      contractStartDate: '',
+      contractEndDate: '',
+    };
+  }
+
+  const template = contracts.find((c) => c.id === latestActive.contractId);
+  return {
+    ...employee,
+    currentContractId: latestActive.contractId,
+    contractStartDate: latestActive.startDate || '',
+    contractEndDate: latestActive.endDate || '',
+    contractType:
+      latestActive.contractTypeSnapshot || template?.contractType || employee.contractType,
+  };
+}
+
+/**
  * یافتن سابقه قرارداد دقیق (EmployeeContractAssignment) معتبر برای یک سال و ماه مشخص
- * تضمین استقلال کامل تاریخی: قراردادهای نیمه اول و نیمه دوم (یا دوره‌های پیشین) کاملاً تفکیک می‌شوند.
+ * تضمین استقلال کامل تاریخی، پشتیبانی از قراردادهای چندساله و نادیده‌گرفتن سوابق ابطال‌شده (cancelled)
  */
 export function resolveContractAssignmentForPeriod(
   employee: Employee,
   year: number,
   month: number
 ): EmployeeContractAssignment | undefined {
-  const targetYm = `${year}/${String(month).padStart(2, '0')}`;
-  const history = Array.isArray(employee.contractHistory) ? employee.contractHistory : [];
+  const targetYm = `${String(year).padStart(4, '0')}/${String(month).padStart(2, '0')}`;
+  const history = Array.isArray(employee.contractHistory)
+    ? employee.contractHistory.filter((h) => h.status !== 'cancelled')
+    : [];
   if (history.length === 0) return undefined;
 
   const isInRange = (startDate?: string, endDate?: string): boolean => {
-    const startYm = (startDate || '').trim().slice(0, 7);
-    const endYm = (endDate || '').trim().slice(0, 7) || '9999/12';
+    const startYm = normalizeJalaliDateForCompare(startDate).slice(0, 7);
+    const endYm = normalizeJalaliDateForCompare(endDate).slice(0, 7) || '9999/12';
     if (!startYm) return true;
     return startYm <= targetYm && targetYm <= endYm;
   };
 
-  // اولویت ۱: قرارداد فعال فعلی در صورت تطابق دقیق بازه با دوره موردنظر
+  // اولویت ۱: قرارداد فعال فعلی در صورت تطابق دقیق بازه با دوره موردنظر (شامل بازه‌های چندساله)
   for (let i = history.length - 1; i >= 0; i--) {
     const h = history[i];
     if (h.status !== 'active') continue;
@@ -1288,7 +1519,7 @@ export function resolveContractAssignmentForPeriod(
     }
   }
 
-  // اولویت ۲: سوابق تاریخی جایگزین‌شده/خاتمه‌یافته که بازه زمانی آن‌ها دقیقاً شامل این سال و ماه بوده است (جدید به قدیم)
+  // اولویت ۲: سوابق تاریخی معتبر (جایگزین‌شده/منقضی/خاتمه‌یافته) که بازه آن‌ها دقیقاً شامل این سال و ماه بوده است
   for (let i = history.length - 1; i >= 0; i--) {
     const h = history[i];
     if (h.status === 'active') continue;
@@ -1297,10 +1528,14 @@ export function resolveContractAssignmentForPeriod(
     }
   }
 
-  // اولویت ۳: بازگشت به ردیف فعال مرتبط با currentContractId در صورت عدم تطابق هیچ بازه
+  // اولویت ۳: بازگشت به ردیف فعال مرتبط با currentContractId یا آخرین ردیف معتبر غیربطال
   const activeFallback = [...history]
     .reverse()
-    .find((h) => h.status === 'active' && (!employee.currentContractId || h.contractId === employee.currentContractId));
+    .find(
+      (h) =>
+        h.status === 'active' &&
+        (!employee.currentContractId || h.contractId === employee.currentContractId)
+    );
   return activeFallback || history[history.length - 1];
 }
 
@@ -4917,6 +5152,300 @@ export function runAllTwentyTestScenarios(
       pay42C3.insuranceAppliedSnapshot === true,
     expectedSummary: 'قرارداد ۱: مشمول بیمه | قرارداد ۲: معاف بدون اثر بر بقیه | قرارداد ۳: مجدداً مشمول بیمه',
     actualSummary: `ق۱=${formatToman(pay42C1.workerInsurance)} ت | ق۲=${formatToman(pay42C2.workerInsurance)} ت | ق۳=${formatToman(pay42C3.workerInsurance)} ت`,
+  });
+
+  // ۴۳: جداسازی کامل تاریخ شروع/پایان پرسنلی از الگوی قرارداد (دو پرسنل روی یک الگو با تاریخ‌های مستقل)
+  const sharedTemplate43: EmploymentContractTemplate = {
+    ...h1Contract41,
+    id: 'cnt-43-shared-template',
+    code: 'CNT-SHARED-43',
+    title: 'الگوی قرارداد تمام‌وقت بدون تاریخ ثابت',
+    validFrom: '',
+    validTo: '',
+  };
+  const emp43A: Employee = {
+    ...emp35DefaultLaw,
+    id: 'emp-43-a',
+    fullName: 'پرسنل الف',
+    currentContractId: sharedTemplate43.id,
+    contractStartDate: '1404/07/01',
+    contractEndDate: '1404/12/29',
+    contractHistory: [
+      {
+        ...h1Assignment41,
+        id: 'his-43-a-1',
+        contractId: sharedTemplate43.id,
+        contractTitle: sharedTemplate43.title,
+        contractCode: sharedTemplate43.code,
+        startDate: '1404/07/01',
+        endDate: '1404/12/29',
+        status: 'active',
+      },
+    ],
+  };
+  const emp43B: Employee = {
+    ...emp35DefaultLaw,
+    id: 'emp-43-b',
+    fullName: 'پرسنل ب',
+    currentContractId: sharedTemplate43.id,
+    contractStartDate: '1404/07/15',
+    contractEndDate: '1404/11/30',
+    contractHistory: [
+      {
+        ...h1Assignment41,
+        id: 'his-43-b-1',
+        contractId: sharedTemplate43.id,
+        contractTitle: sharedTemplate43.title,
+        contractCode: sharedTemplate43.code,
+        startDate: '1404/07/15',
+        endDate: '1404/11/30',
+        status: 'active',
+      },
+    ],
+  };
+  // ویرایش تاریخ پایان پرسنل الف بدون تغییر الگوی مشترک یا پرسنل ب
+  const emp43AUpdated = reconcileEmployeeContractState(
+    {
+      ...emp43A,
+      contractHistory: emp43A.contractHistory.map((h) => ({ ...h, endDate: '1405/06/31' })),
+    },
+    [sharedTemplate43]
+  );
+  const resolved43A = resolveContractForPeriod(emp43AUpdated, [sharedTemplate43], 1405, 1);
+  const resolved43B = resolveContractForPeriod(emp43B, [sharedTemplate43], 1404, 10);
+  results.push({
+    id: 43,
+    title: '۴۳. تفکیک کامل تاریخ شروع/پایان پرسنلی از الگوی قرارداد (استفاده هم‌زمان دو پرسنل از یک الگو بدون تداخل)',
+    passed:
+      sharedTemplate43.validFrom === '' &&
+      sharedTemplate43.validTo === '' &&
+      emp43AUpdated.contractStartDate === '1404/07/01' &&
+      emp43AUpdated.contractEndDate === '1405/06/31' &&
+      emp43B.contractStartDate === '1404/07/15' &&
+      emp43B.contractEndDate === '1404/11/30' &&
+      resolved43A?.validFrom === '1404/07/01' &&
+      resolved43A?.validTo === '1405/06/31' &&
+      resolved43B?.validFrom === '1404/07/15' &&
+      resolved43B?.validTo === '1404/11/30',
+    expectedSummary:
+      'الگو بدون تاریخ ثابت؛ پرسنل الف (۱۴۰۴/۰۷/۰۱ تا ۱۴۰۵/۰۶/۳۱) و پرسنل ب (۱۴۰۴/۰۷/۱۵ تا ۱۴۰۴/۱۱/۳۰) کاملاً مستقل',
+    actualSummary: `الگو=(${sharedTemplate43.validFrom || 'آزاد'}) | الف=${resolved43A?.validFrom}..${resolved43A?.validTo} | ب=${resolved43B?.validFrom}..${resolved43B?.validTo}`,
+  });
+
+  // ۴۴: قرارداد پیوسته چندساله (۱۴۰۴/۰۷/۰۱ تا ۱۴۰۵/۰۶/۳۱) با انطباق خودکار قوانین سالانه (اسفند ۱۴۰۴ با قانون ۱۴۰۴، فروردین ۱۴۰۵ با قانون ۱۴۰۵) + حفظ توافق سفارشی
+  const law1404For44: AnnualLaw = {
+    ...law1405Ref,
+    year: 1404,
+    minDailyWage: 346365.6,
+    minMonthlyWage: 10390968,
+    hourlyWage: 47232,
+    housingAllowance: 900000,
+    groceryAllowance: 2200000,
+    marriageAllowance: 500000,
+    childAllowancePerChild: 1039097,
+    monthlySeveranceBase: 282000,
+    taxExemptionMonthlyCeiling: 24000000,
+  };
+  const law1405For44: AnnualLaw = {
+    ...law1405Ref,
+    year: 1405,
+    minDailyWage: 488375.5,
+    minMonthlyWage: 14651265,
+    hourlyWage: 66597,
+    housingAllowance: 1400000,
+    groceryAllowance: 3100000,
+    marriageAllowance: 700000,
+    childAllowancePerChild: 1465127,
+    monthlySeveranceBase: 390000,
+    taxExemptionMonthlyCeiling: 40000000,
+  };
+  const annualLawsMap44: Record<number, AnnualLaw> = {
+    1404: law1404For44,
+    1405: law1405For44,
+  };
+  const multiYearAssignment44: EmployeeContractAssignment = {
+    ...h1Assignment41,
+    id: 'his-44-multiyear',
+    contractId: sharedTemplate43.id,
+    contractTitle: 'قرارداد یک‌ساله نیمه دوم ۱۴۰۴ تا نیمه اول ۱۴۰۵',
+    startDate: '1404/07/01',
+    endDate: '1405/06/31',
+    status: 'active',
+    methodSnapshot: 'labor_law',
+  };
+  const emp44MultiYear: Employee = {
+    ...emp35DefaultLaw,
+    id: 'emp-44-multiyear',
+    maritalStatus: 'married',
+    childrenCount: 1,
+    currentContractId: sharedTemplate43.id,
+    contractStartDate: '1404/07/01',
+    contractEndDate: '1405/06/31',
+    contractHistory: [multiYearAssignment44],
+  };
+  const lawEsfand1404 = resolveAnnualLawForPeriod(1404, annualLawsMap44);
+  const lawFarvardin1405 = resolveAnnualLawForPeriod(1405, annualLawsMap44);
+  const cfgEsfand1404 = resolveSalaryItemConfigsForYear(1404, undefined, finalEmployerPolicyConfigs, lawEsfand1404);
+  const cfgFarvardin1405 = resolveSalaryItemConfigsForYear(1405, undefined, finalEmployerPolicyConfigs, lawFarvardin1405);
+  const pay44Esfand1404 = calculateMonthlyPayroll({
+    employee: emp44MultiYear,
+    workshop,
+    contract: resolveContractForPeriod(emp44MultiYear, [sharedTemplate43], 1404, 12),
+    attendance: makeAtt({ employeeId: emp44MultiYear.id, year: 1404, month: 12, standardMonthDays: 29, calculationBaseDays: 29, actualWorkDays: 29, weeklyWorkHours: 44, monthlyDutyHours: 183.33, scheduledWorkHours: 183.33, actualWorkHours: 183.33 }),
+    law: lawEsfand1404,
+    itemConfigs: cfgEsfand1404,
+    loans: [],
+  });
+  const finalized44Esfand = JSON.stringify(pay44Esfand1404);
+  const pay44Farvardin1405 = calculateMonthlyPayroll({
+    employee: emp44MultiYear,
+    workshop,
+    contract: resolveContractForPeriod(emp44MultiYear, [sharedTemplate43], 1405, 1),
+    attendance: makeAtt({ employeeId: emp44MultiYear.id, year: 1405, month: 1, standardMonthDays: 31, calculationBaseDays: 31, actualWorkDays: 31, weeklyWorkHours: 44, monthlyDutyHours: 198, scheduledWorkHours: 198, actualWorkHours: 198 }),
+    law: lawFarvardin1405,
+    itemConfigs: cfgFarvardin1405,
+    loans: [],
+  });
+  // بررسی قرارداد توافقی کارفرما در عبور سال: پایه توافقی ثابت، ولی حق اولاد قانونی از قانون ۱۴۰۵
+  const customMultiYearTemplate44: EmploymentContractTemplate = {
+    ...sharedTemplate43,
+    id: 'cnt-44-custom-multi',
+    method: 'custom_employer',
+    baseMonthlySalary: 25000000,
+    housingOverride: 1500000,
+  };
+  const emp44Custom: Employee = {
+    ...emp44MultiYear,
+    id: 'emp-44-custom',
+    currentContractId: customMultiYearTemplate44.id,
+    contractHistory: [
+      {
+        ...multiYearAssignment44,
+        id: 'his-44-custom',
+        contractId: customMultiYearTemplate44.id,
+        methodSnapshot: 'custom_employer',
+        baseMonthlySnapshot: 25000000,
+        housingSnapshot: 1500000,
+      },
+    ],
+  };
+  const pay44Custom1405 = calculateMonthlyPayroll({
+    employee: emp44Custom,
+    workshop,
+    contract: resolveContractForPeriod(emp44Custom, [customMultiYearTemplate44], 1405, 1),
+    attendance: makeAtt({ employeeId: emp44Custom.id, year: 1405, month: 1, standardMonthDays: 31, calculationBaseDays: 31, actualWorkDays: 31, weeklyWorkHours: 44, monthlyDutyHours: 198, scheduledWorkHours: 198, actualWorkHours: 198 }),
+    law: lawFarvardin1405,
+    itemConfigs: cfgFarvardin1405,
+    loans: [],
+  });
+  const getLineAmount = (res: CalculatedPayrollResult, code: string) =>
+    res.earnings.find((e) => e.code === code)?.amount ?? 0;
+  const housing44Esfand = getLineAmount(pay44Esfand1404, 'housing');
+  const housing44Farvardin = getLineAmount(pay44Farvardin1405, 'housing');
+  const child44Esfand = getLineAmount(pay44Esfand1404, 'children');
+  const child44Farvardin = getLineAmount(pay44Farvardin1405, 'children');
+  const child44Custom1405 = getLineAmount(pay44Custom1405, 'children');
+  results.push({
+    id: 44,
+    title: '۴۴. قرارداد پیوسته چندساله (۱۴۰۴/۰۷/۰۱ تا ۱۴۰۵/۰۶/۳۱): اعمال خودکار قانون ۱۴۰۴ در اسفند و قانون ۱۴۰۵ در فروردین بدون تجدید قرارداد',
+    passed:
+      lawEsfand1404.year === 1404 &&
+      lawFarvardin1405.year === 1405 &&
+      pay44Esfand1404.payableBaseSalary < pay44Farvardin1405.payableBaseSalary &&
+      housing44Esfand === law1404For44.housingAllowance &&
+      housing44Farvardin === law1405For44.housingAllowance &&
+      child44Esfand === law1404For44.childAllowancePerChild &&
+      child44Farvardin === law1405For44.childAllowancePerChild &&
+      Math.abs(pay44Custom1405.payableBaseSalary - 25000000) <= 5000 &&
+      child44Custom1405 === law1405For44.childAllowancePerChild &&
+      JSON.stringify(pay44Esfand1404) === finalized44Esfand,
+    expectedSummary:
+      'اسفند ۱۴۰۴ با قانون ۱۴۰۴ و فروردین ۱۴۰۵ خودکار با قانون ۱۴۰۵؛ توافق سفارشی پایه حفظ و حق اولاد از ۱۴۰۵ محاسبه شود',
+    actualSummary: `اسفند۴۰۴(پایه=${formatToman(pay44Esfand1404.payableBaseSalary)} مسکن=${formatToman(housing44Esfand)} اولاد=${formatToman(child44Esfand)}) | فروردین۴۰۵(پایه=${formatToman(pay44Farvardin1405.payableBaseSalary)} مسکن=${formatToman(housing44Farvardin)} اولاد=${formatToman(child44Farvardin)})`,
+  });
+
+  // ۴۵: کنترل وابستگی مالی پیش از حذف رکورد اشتباه قرارداد + ابطال کنترل‌شده (cancelled) و نادیده‌گرفتن در محاسبات زنده
+  const erroneousUnusedAssignment45: EmployeeContractAssignment = {
+    ...h1Assignment41,
+    id: 'his-45-erroneous-unused',
+    contractId: sharedTemplate43.id,
+    startDate: '1405/07/01',
+    endDate: '1405/12/29',
+    status: 'active',
+  };
+  const usedAssignment45: EmployeeContractAssignment = {
+    ...h1Assignment41,
+    id: 'his-45-used-finalized',
+    contractId: h1Contract41.id,
+    startDate: '1405/01/01',
+    endDate: '1405/06/31',
+    status: 'replaced',
+  };
+  const emp45Guard: Employee = {
+    ...emp41H1,
+    id: 'emp-45-guard',
+    currentContractId: erroneousUnusedAssignment45.contractId,
+    contractStartDate: erroneousUnusedAssignment45.startDate,
+    contractEndDate: erroneousUnusedAssignment45.endDate,
+    contractHistory: [usedAssignment45, erroneousUnusedAssignment45],
+  };
+  const finalized45Used: FinalizedPayslipRecord = {
+    ...finalized41H1,
+    id: 'fp-45-used',
+    employeeId: emp45Guard.id,
+    year: 1405,
+    month: 2,
+    snapshot: {
+      ...finalized41H1.snapshot,
+      contractAssignmentSnapshot: usedAssignment45,
+    },
+  };
+  const depCheckUnused = checkContractAssignmentDependencies({
+    employeeId: emp45Guard.id,
+    assignment: erroneousUnusedAssignment45,
+    finalizedPayslips: [finalized45Used],
+    attendanceRecords: [],
+  });
+  const depCheckUsed = checkContractAssignmentDependencies({
+    employeeId: emp45Guard.id,
+    assignment: usedAssignment45,
+    finalizedPayslips: [finalized45Used],
+    attendanceRecords: [],
+  });
+  // حذف ایمن رکورد فاقد وابستگی و بازگشت به سابقه معتبر
+  const emp45AfterSafeDelete = reconcileEmployeeContractState(
+    {
+      ...emp45Guard,
+      contractHistory: emp45Guard.contractHistory
+        .filter((h) => h.id !== erroneousUnusedAssignment45.id)
+        .map((h) => (h.id === usedAssignment45.id ? { ...h, status: 'active' as const } : h)),
+    },
+    [h1Contract41, sharedTemplate43]
+  );
+  // ابطال کنترل‌شده (cancelled) برای رکورد دارای وابستگی و اطمینان از نادیده‌گرفتن آن در انتخاب قرارداد زنده
+  const emp45WithCancelled: Employee = {
+    ...emp45Guard,
+    contractHistory: [
+      { ...usedAssignment45, status: 'cancelled', cancellationReason: 'ابطال کنترل‌شده با حفظ سوابق مالی' },
+      erroneousUnusedAssignment45,
+    ],
+  };
+  const resolved45IgnoresCancelled = resolveContractAssignmentForPeriod(emp45WithCancelled, 1405, 2);
+  results.push({
+    id: 45,
+    title: '۴۵. کنترل وابستگی مالی پیش از حذف قرارداد اشتباه + ابطال کنترل‌شده (cancelled) بدون اثر بر فیش‌های ثبت‌شده',
+    passed:
+      depCheckUnused.hasDependencies === false &&
+      depCheckUsed.hasDependencies === true &&
+      depCheckUsed.finalizedPayslipCount === 1 &&
+      emp45AfterSafeDelete.contractHistory.length === 1 &&
+      emp45AfterSafeDelete.currentContractId === usedAssignment45.contractId &&
+      emp45AfterSafeDelete.contractStartDate === '1405/01/01' &&
+      resolved45IgnoresCancelled?.status !== 'cancelled' &&
+      finalized45Used.snapshot.contractAssignmentSnapshot?.id === usedAssignment45.id,
+    expectedSummary:
+      'رکورد بی‌وابستگی قابل حذف فیزیکی؛ رکورد دارای فیش نهایی منع حذف و قابل ابطال کنترل‌شده با نادیده‌گرفتن در محاسبات زنده',
+    actualSummary: `بی‌وابستگی=${!depCheckUnused.hasDependencies} | دارای فیش=${depCheckUsed.finalizedPayslipCount} | وضعیت انتخاب‌شده=${resolved45IgnoresCancelled?.status}`,
   });
 
   return results;

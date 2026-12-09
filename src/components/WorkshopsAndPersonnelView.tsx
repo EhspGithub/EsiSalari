@@ -28,6 +28,9 @@ import {
 import { validateAndReadImageFile } from '../utils/imageUpload';
 import {
   AnnualLaw,
+  AttendanceRecord,
+  ContractAssignmentDependencyCheck,
+  ContractAssignmentStatus,
   ContractInsuranceOptions,
   Employee,
   EmployeeContractAssignment,
@@ -38,6 +41,9 @@ import {
 } from '../types/payroll';
 import {
   calculateContractPartTimeCoefficient,
+  checkContractAssignmentDependencies,
+  compareJalaliDates,
+  computeSuggestedRenewalDates,
   formatPartTimeCoefficientPercent,
   getContractDailyWorkHours,
   getContractWorkingDaysPerWeek,
@@ -58,7 +64,9 @@ interface WorkshopsAndPersonnelViewProps {
   employees: Employee[];
   contracts: EmploymentContractTemplate[];
   finalizedPayslips: FinalizedPayslipRecord[];
+  attendanceRecords?: AttendanceRecord[];
   currentLaw: AnnualLaw;
+  selectedYear?: number;
   selectedWorkshopId: string;
   onSelectWorkshop: (id: string) => void;
   onAddWorkshop: (ws: Workshop) => void;
@@ -74,6 +82,22 @@ interface WorkshopsAndPersonnelViewProps {
     note: string,
     insuranceOptions?: ContractInsuranceOptions
   ) => void;
+  onUpdateEmployeeContractAssignment?: (
+    empId: string,
+    assignmentId: string,
+    updates: {
+      startDate: string;
+      endDate: string;
+      status: ContractAssignmentStatus;
+      note?: string;
+    }
+  ) => void;
+  onDeleteOrCancelEmployeeContractAssignment?: (
+    empId: string,
+    assignmentId: string,
+    mode: 'delete' | 'cancel',
+    cancellationReason?: string
+  ) => void;
   onToggleEmployeeActive: (empId: string) => void;
   onDeleteEmployeeWithoutHistory: (empId: string) => void;
   onViewPayslipForEmployee?: (empId: string) => void;
@@ -87,7 +111,9 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   employees,
   contracts,
   finalizedPayslips,
+  attendanceRecords = [],
   currentLaw,
+  selectedYear,
   selectedWorkshopId,
   onSelectWorkshop,
   onAddWorkshop,
@@ -96,12 +122,15 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   onDeleteWorkshop,
   onSaveEmployee,
   onChangeEmployeeContract,
+  onUpdateEmployeeContractAssignment,
+  onDeleteOrCancelEmployeeContractAssignment,
   onToggleEmployeeActive,
   onDeleteEmployeeWithoutHistory,
   onNavigateToContracts,
   externalOpenEmployeeId,
 }) => {
   const activeSubTab = mode;
+  const effectiveYear = selectedYear ?? currentLaw.year;
 
   // فیلترهای اختصاصی پرسنل
   const [searchQuery, setSearchQuery] = useState('');
@@ -131,12 +160,36 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
 
   // فرم تغییر / تمدید قرارداد و وضعیت بیمه اختصاصی همان قرارداد در تب قراردادهای پرسنل
   const [renewContractId, setRenewContractId] = useState<string>('');
+  const [renewStartDate, setRenewStartDate] = useState<string>('');
+  const [renewEndDate, setRenewEndDate] = useState<string>('');
   const [renewNote, setRenewNote] = useState<string>('تمدید یا تغییر شرایط قرارداد کاری');
   const [renewInsuranceApplied, setRenewInsuranceApplied] = useState<boolean>(true);
   const [renewInsuranceBasis, setRenewInsuranceBasis] =
     useState<PerContractInsuranceBasis>('retired_exempt');
   const [renewInsuranceReason, setRenewInsuranceReason] = useState<string>('');
   const [renewInsuranceError, setRenewInsuranceError] = useState<string | null>(null);
+
+  // ویرایش مستقیم تاریخ شروع/پایان/وضعیت یک سابقه در تاریخچه قراردادهای پرسنل
+  const [editingHistoryItem, setEditingHistoryItem] = useState<{
+    employeeId: string;
+    assignment: EmployeeContractAssignment;
+    dependency: ContractAssignmentDependencyCheck;
+  } | null>(null);
+  const [editHisStartDate, setEditHisStartDate] = useState<string>('');
+  const [editHisEndDate, setEditHisEndDate] = useState<string>('');
+  const [editHisStatus, setEditHisStatus] = useState<ContractAssignmentStatus>('active');
+  const [editHisNote, setEditHisNote] = useState<string>('');
+  const [editHisError, setEditHisError] = useState<string | null>(null);
+
+  // مودال تأیید حذف ایمن یا ابطال کنترل‌شده یک سابقه در تاریخچه قراردادهای پرسنل
+  const [deletingHistoryItem, setDeletingHistoryItem] = useState<{
+    employeeId: string;
+    employeeName: string;
+    assignment: EmployeeContractAssignment;
+    dependency: ContractAssignmentDependencyCheck;
+  } | null>(null);
+  const [cancelReasonInput, setCancelReasonInput] = useState<string>('');
+  const [cancelReasonError, setCancelReasonError] = useState<string | null>(null);
 
   // مشاهده و ویرایش مستقیم متن کامل قرارداد اختصاصی همین پرسنل در تب قراردادهای پرسنل (آکاردئون بسته به‌صورت پیش‌فرض)
   const [selectedInlineHistoryId, setSelectedInlineHistoryId] = useState<string | null>(null);
@@ -268,12 +321,20 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   };
 
   const initContractRenewalFields = (emp: Employee) => {
-    const defaultNextContract =
-      activeContracts.find((c) => c.id !== emp.currentContractId) ||
-      activeContracts[0] ||
-      contracts[0];
-    setRenewContractId(defaultNextContract?.id || emp.currentContractId || '');
-    setRenewNote('تغییر یا تمدید قرارداد کاری با حفظ سوابق قبلی');
+    const activeHis = emp.contractHistory.find((h) => h.status === 'active');
+    const actualCurrentContractId = emp.currentContractId || activeHis?.contractId || '';
+    const currentStillExists = contracts.some((c) => c.id === actualCurrentContractId);
+    // پیش‌فرض دقیق: همیشه قرارداد فعال واقعی همین پرسنل انتخاب شود (نه یک قرارداد دیگر!)
+    setRenewContractId(
+      currentStillExists ? actualCurrentContractId : activeContracts[0]?.id || contracts[0]?.id || ''
+    );
+    const suggested = computeSuggestedRenewalDates(
+      activeHis?.endDate || emp.contractEndDate,
+      effectiveYear
+    );
+    setRenewStartDate(suggested.startDate);
+    setRenewEndDate(suggested.endDate);
+    setRenewNote('تمدید یا تغییر شرایط قرارداد کاری با حفظ سوابق قبلی');
     setRenewInsuranceApplied(true);
     setRenewInsuranceBasis('retired_exempt');
     setRenewInsuranceReason('');
@@ -333,14 +394,32 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
       ? contracts.find((c) => c.id === empForm.currentContractId)
       : undefined;
 
-    // تاریخ شروع و پایان قرارداد همیشه مستقیماً از قرارداد انتخاب‌شده خوانده می‌شود (مستقل از تاریخ استخدام)
-    const derivedContractStart = chosenContract ? chosenContract.validFrom : '';
-    const derivedContractEnd = chosenContract ? chosenContract.validTo : '';
+    // تاریخ شروع و پایان قرارداد اختصاصی این پرسنل (کاملاً مستقل از الگوی قرارداد و سایر پرسنل)
+    const defaultRange = computeSuggestedRenewalDates(undefined, effectiveYear);
+    const derivedContractStart = chosenContract
+      ? (empForm.contractStartDate || chosenContract.validFrom || defaultRange.startDate).trim()
+      : '';
+    const derivedContractEnd = chosenContract
+      ? (empForm.contractEndDate || chosenContract.validTo || defaultRange.endDate).trim()
+      : '';
+
+    if (chosenContract) {
+      if (!derivedContractStart || !derivedContractEnd) {
+        setFormError('لطفاً تاریخ شروع و تاریخ پایان قرارداد اختصاصی این پرسنل را وارد نمایید.');
+        return;
+      }
+      if (compareJalaliDates(derivedContractStart, derivedContractEnd) > 0) {
+        setFormError('تاریخ پایان قرارداد نمی‌تواند قبل از تاریخ شروع قرارداد باشد.');
+        return;
+      }
+    }
 
     const buildHistoricalSnapshot = (
       cnt: EmploymentContractTemplate,
       ws: Workshop | undefined,
-      noteText: string
+      noteText: string,
+      startDt: string,
+      endDt: string
     ): EmployeeContractAssignment => {
       const daysList =
         cnt.workingDaysList && cnt.workingDaysList.length > 0
@@ -353,8 +432,8 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
         contractCode: cnt.code,
         workshopId: ws?.id || '',
         workshopName: ws?.name || 'تعیین نشده',
-        startDate: cnt.validFrom,
-        endDate: cnt.validTo,
+        startDate: startDt,
+        endDate: endDt,
         status: 'active',
         baseMonthlySnapshot: cnt.baseMonthlySalary,
         weeklyWorkHoursSnapshot: cnt.weeklyWorkHours,
@@ -395,7 +474,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
         insuranceApplied: true,
         insuranceBasis: 'statutory',
         note: noteText,
-        assignedAt: cnt.validFrom,
+        assignedAt: startDt,
       };
     };
 
@@ -404,12 +483,21 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     if (!editingEmployee) {
       if (chosenContract) {
         nextHistory = [
-          buildHistoricalSnapshot(chosenContract, chosenWorkshop, 'قرارداد اولیه بدو ثبت پرونده'),
+          buildHistoricalSnapshot(
+            chosenContract,
+            chosenWorkshop,
+            'قرارداد اولیه بدو ثبت پرونده',
+            derivedContractStart,
+            derivedContractEnd
+          ),
         ];
       }
     } else {
       const contractChanged = (editingEmployee.currentContractId || '') !== (empForm.currentContractId || '');
       const workshopChanged = (editingEmployee.workshopId || '') !== (empForm.workshopId || '');
+      const datesChanged =
+        (editingEmployee.contractStartDate || '') !== derivedContractStart ||
+        (editingEmployee.contractEndDate || '') !== derivedContractEnd;
       const hasActiveEntry = nextHistory.some((h) => h.status === 'active');
 
       if (chosenContract) {
@@ -423,8 +511,22 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
               chosenWorkshop,
               workshopChanged && !contractChanged && chosenWorkshop
                 ? `انتقال کارگاه به «${chosenWorkshop.name}» با حفظ سوابق قبلی`
-                : 'تغییر یا اتصال قرارداد کاری در پرونده پرسنلی'
+                : 'تغییر یا اتصال قرارداد کاری در پرونده پرسنلی',
+              derivedContractStart,
+              derivedContractEnd
             )
+          );
+        } else if (datesChanged) {
+          // اگر فقط تاریخ شروع یا پایان قرارداد اختصاصی همین پرسنل اصلاح شده، سابقه فعال همین پرسنل به‌روزرسانی شود
+          nextHistory = nextHistory.map((h) =>
+            h.status === 'active'
+              ? {
+                  ...h,
+                  startDate: derivedContractStart,
+                  endDate: derivedContractEnd,
+                  updatedAt: new Date().toISOString(),
+                }
+              : h
           );
         }
       } else if (contractChanged && hasActiveEntry) {
@@ -472,7 +574,21 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     setRenewInsuranceError(null);
     const targetEmpId = editingEmployee?.id || detailEmployeeId;
     const chosenCnt = contracts.find((c) => c.id === renewContractId);
-    if (!targetEmpId || !chosenCnt) return;
+    if (!targetEmpId || !chosenCnt) {
+      setRenewInsuranceError('لطفاً یک قرارداد معتبر از لیست قراردادها انتخاب نمایید.');
+      return;
+    }
+
+    const trimmedStart = renewStartDate.trim();
+    const trimmedEnd = renewEndDate.trim();
+    if (!trimmedStart || !trimmedEnd) {
+      setRenewInsuranceError('لطفاً تاریخ شروع و تاریخ پایان دوره جدید قرارداد را وارد نمایید.');
+      return;
+    }
+    if (compareJalaliDates(trimmedStart, trimmedEnd) > 0) {
+      setRenewInsuranceError('تاریخ پایان دوره جدید نمی‌تواند قبل از تاریخ شروع آن باشد.');
+      return;
+    }
 
     if (!renewInsuranceApplied && !renewInsuranceReason.trim()) {
       setRenewInsuranceError(
@@ -493,13 +609,11 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
           insuranceReason: renewInsuranceReason.trim(),
         };
 
-    const startFromContract = chosenCnt.validFrom;
-    const endFromContract = chosenCnt.validTo;
     onChangeEmployeeContract(
       targetEmpId,
       chosenCnt.id,
-      startFromContract,
-      endFromContract,
+      trimmedStart,
+      trimmedEnd,
       renewNote.trim(),
       insuranceOptions
     );
@@ -507,9 +621,12 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
       ...prev,
       currentContractId: chosenCnt.id,
       contractType: chosenCnt.contractType,
-      contractStartDate: startFromContract,
-      contractEndDate: endFromContract,
+      contractStartDate: trimmedStart,
+      contractEndDate: trimmedEnd,
     }));
+    const nextSuggested = computeSuggestedRenewalDates(trimmedEnd, effectiveYear);
+    setRenewStartDate(nextSuggested.startDate);
+    setRenewEndDate(nextSuggested.endDate);
     setSelectedInlineHistoryId(null);
     setIsEditingInlineContract(false);
     setRenewInsuranceApplied(true);
@@ -518,11 +635,108 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     setRenewInsuranceError(null);
     showNotice(
       'success',
-      `قرارداد «${chosenCnt.title}» با وضعیت بیمه «${
+      `قرارداد «${chosenCnt.title}» برای بازه ${toPersianDigits(trimmedStart)} تا ${toPersianDigits(trimmedEnd)} با وضعیت بیمه «${
         renewInsuranceApplied
           ? 'اعمال بیمه (مشمول)'
           : `عدم اعمال بیمه — ${getPerContractInsuranceBasisLabel(renewInsuranceBasis)}`
-      }» متصل شد و قراردادها و سوابق قبلی بدون هیچ تغییری محفوظ ماندند.`
+      }» ثبت شد و سوابق قبلی بدون هیچ تغییری محفوظ ماندند.`
+    );
+  };
+
+  const openEditHistoryModal = (emp: Employee, assignment: EmployeeContractAssignment) => {
+    const dep = checkContractAssignmentDependencies({
+      employeeId: emp.id,
+      assignment,
+      finalizedPayslips,
+      attendanceRecords,
+    });
+    setEditingHistoryItem({ employeeId: emp.id, assignment, dependency: dep });
+    setEditHisStartDate(assignment.startDate || '');
+    setEditHisEndDate(assignment.endDate || '');
+    setEditHisStatus(assignment.status);
+    setEditHisNote(assignment.note || '');
+    setEditHisError(null);
+  };
+
+  const handleSaveEditedHistoryItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingHistoryItem || !onUpdateEmployeeContractAssignment) return;
+    setEditHisError(null);
+
+    const trimmedStart = editHisStartDate.trim();
+    const trimmedEnd = editHisEndDate.trim();
+    if (!trimmedStart || !trimmedEnd) {
+      setEditHisError('لطفاً تاریخ شروع و تاریخ پایان این قرارداد را مشخص نمایید.');
+      return;
+    }
+    if (compareJalaliDates(trimmedStart, trimmedEnd) > 0) {
+      setEditHisError('تاریخ پایان قرارداد نمی‌تواند قبل از تاریخ شروع باشد.');
+      return;
+    }
+
+    onUpdateEmployeeContractAssignment(
+      editingHistoryItem.employeeId,
+      editingHistoryItem.assignment.id,
+      {
+        startDate: trimmedStart,
+        endDate: trimmedEnd,
+        status: editHisStatus,
+        note: editHisNote.trim(),
+      }
+    );
+
+    if (editHisStatus === 'active') {
+      setEmpForm((prev) => ({
+        ...prev,
+        currentContractId: editingHistoryItem.assignment.contractId,
+        contractStartDate: trimmedStart,
+        contractEndDate: trimmedEnd,
+      }));
+    }
+
+    setEditingHistoryItem(null);
+    showNotice(
+      'success',
+      `تاریخ و وضعیت سابقه قرارداد «${editingHistoryItem.assignment.contractTitle}» صرفاً برای همین پرسنل به‌روزرسانی شد (الگوی قرارداد و سایر پرسنل بدون تغییر ماندند).`
+    );
+  };
+
+  const openDeleteOrCancelHistoryModal = (emp: Employee, assignment: EmployeeContractAssignment) => {
+    const dep = checkContractAssignmentDependencies({
+      employeeId: emp.id,
+      assignment,
+      finalizedPayslips,
+      attendanceRecords,
+    });
+    setDeletingHistoryItem({
+      employeeId: emp.id,
+      employeeName: emp.fullName,
+      assignment,
+      dependency: dep,
+    });
+    setCancelReasonInput('');
+    setCancelReasonError(null);
+  };
+
+  const handleConfirmDeleteOrCancelHistory = (mode: 'delete' | 'cancel') => {
+    if (!deletingHistoryItem || !onDeleteOrCancelEmployeeContractAssignment) return;
+    if (mode === 'cancel' && !cancelReasonInput.trim()) {
+      setCancelReasonError('لطفاً علت ابطال/غیرفعال‌سازی سابقه قرارداد را وارد نمایید.');
+      return;
+    }
+    onDeleteOrCancelEmployeeContractAssignment(
+      deletingHistoryItem.employeeId,
+      deletingHistoryItem.assignment.id,
+      mode,
+      cancelReasonInput.trim()
+    );
+    const title = deletingHistoryItem.assignment.contractTitle;
+    setDeletingHistoryItem(null);
+    showNotice(
+      'success',
+      mode === 'delete'
+        ? `سابقه اشتباه قرارداد «${title}» از تاریخچه این پرسنل حذف شد (بدون اثر بر الگوی قرارداد یا سایر پرسنل).`
+        : `سابقه قرارداد «${title}» به حالت «ابطال‌شده با حفظ سوابق مالی» تغییر یافت و از محاسبات آینده خارج شد.`
     );
   };
 
@@ -1042,15 +1256,15 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
 
             {empModalTab === 'info' ? (
               <form onSubmit={handleEmployeeFormSubmit} className="space-y-4">
-                {/* بخش اختیاری اتصال کارمند به کارگاه و قرارداد کاری (تاریخ قرارداد از خود قرارداد خوانده می‌شود) */}
+                {/* بخش اختیاری اتصال کارمند به کارگاه و الگوی قرارداد کاری با تاریخ شروع و پایان اختصاصی همین پرسنل */}
                 <div className="p-3.5 sm:p-4 rounded-xl bg-blue-50/60 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="text-xs font-extrabold text-[#163B6D] dark:text-sky-300 flex items-center gap-1.5">
                       <FileSignature className="w-4 h-4 shrink-0" />
                       <span>اتصال کارمند به کارگاه و قرارداد کاری (اختیاری)</span>
                     </div>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                      تاریخ شروع و پایان قرارداد به‌طور خودکار از قرارداد انتخاب‌شده خوانده می‌شود
+                    <span className="text-[11px] text-slate-600 dark:text-slate-400">
+                      تاریخ شروع و پایان قرارداد اختصاصی همین پرسنل است و حتی می‌تواند چندساله باشد
                     </span>
                   </div>
 
@@ -1074,18 +1288,23 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                     </div>
 
                     <div>
-                      <label className="block text-xs font-bold mb-1">قرارداد کاری</label>
+                      <label className="block text-xs font-bold mb-1">الگوی قرارداد کاری</label>
                       <select
                         value={empForm.currentContractId}
                         onChange={(e) => {
                           const nextCntId = e.target.value;
                           const cnt = contracts.find((c) => c.id === nextCntId);
+                          const fallbackRange = computeSuggestedRenewalDates(undefined, effectiveYear);
                           setEmpForm({
                             ...empForm,
                             currentContractId: nextCntId,
                             contractType: cnt?.contractType || empForm.contractType,
-                            contractStartDate: cnt ? cnt.validFrom : '',
-                            contractEndDate: cnt ? cnt.validTo : '',
+                            contractStartDate: cnt
+                              ? empForm.contractStartDate || cnt.validFrom || fallbackRange.startDate
+                              : '',
+                            contractEndDate: cnt
+                              ? empForm.contractEndDate || cnt.validTo || fallbackRange.endDate
+                              : '',
                           });
                         }}
                         className="w-full px-3 py-2 rounded-lg border border-blue-300 dark:border-blue-800 bg-white dark:bg-slate-900 text-xs font-bold"
@@ -1102,25 +1321,39 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                     </div>
 
                     <div>
-                      <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-300">
-                        تاریخ شروع قرارداد
+                      <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
+                        تاریخ شروع قرارداد (اختصاصی پرسنل)
                       </label>
-                      <div className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800/80 text-xs font-bold tabular-nums text-slate-700 dark:text-slate-200">
-                        {selectedFormContract
-                          ? toPersianDigits(selectedFormContract.validFrom)
-                          : '— (بدون قرارداد)'}
-                      </div>
+                      {empForm.currentContractId ? (
+                        <PersianDatePicker
+                          value={empForm.contractStartDate}
+                          onChange={(val) => setEmpForm({ ...empForm, contractStartDate: val })}
+                          ariaLabel="تاریخ شروع قرارداد پرسنل"
+                          inputClassName="py-2 bg-white dark:bg-slate-900 border-blue-300 dark:border-blue-800"
+                        />
+                      ) : (
+                        <div className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800/80 text-xs font-bold tabular-nums text-slate-500">
+                          — (بدون قرارداد)
+                        </div>
+                      )}
                     </div>
 
                     <div>
-                      <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-300">
-                        تاریخ پایان قرارداد
+                      <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
+                        تاریخ پایان قرارداد (اختصاصی پرسنل)
                       </label>
-                      <div className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800/80 text-xs font-bold tabular-nums text-slate-700 dark:text-slate-200">
-                        {selectedFormContract
-                          ? toPersianDigits(selectedFormContract.validTo)
-                          : '— (بدون قرارداد)'}
-                      </div>
+                      {empForm.currentContractId ? (
+                        <PersianDatePicker
+                          value={empForm.contractEndDate}
+                          onChange={(val) => setEmpForm({ ...empForm, contractEndDate: val })}
+                          ariaLabel="تاریخ پایان قرارداد پرسنل"
+                          inputClassName="py-2 bg-white dark:bg-slate-900 border-blue-300 dark:border-blue-800"
+                        />
+                      ) : (
+                        <div className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800/80 text-xs font-bold tabular-nums text-slate-500">
+                          — (بدون قرارداد)
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1592,23 +1825,27 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                             const methodLabel = methodVal === 'labor_law' ? 'قانون کار' : 'سفارشی';
                             const isActiveEntry = his.status === 'active';
                             const isInsuranceExempt = his.insuranceApplied === false;
+                            const statusLabel = isActiveEntry
+                              ? 'فعال'
+                              : his.status === 'replaced'
+                              ? 'جایگزین‌شده (محفوظ)'
+                              : his.status === 'expired'
+                              ? 'منقضی'
+                              : his.status === 'cancelled'
+                              ? 'ابطال‌شده (سوابق محفوظ)'
+                              : 'خاتمه‌یافته';
                             return (
                               <tr
                                 key={his.id}
                                 className={
                                   isActiveEntry
-                                    ? 'bg-emerald-50/70 dark:bg-emerald-950/25 hover:bg-emerald-50 dark:hover:bg-emerald-950/35'
-                                    : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                                    ? 'bg-emerald-50/75 dark:bg-emerald-950/25 hover:bg-emerald-50 dark:hover:bg-emerald-950/35'
+                                    : 'bg-rose-50/60 dark:bg-rose-950/20 hover:bg-rose-50/90 dark:hover:bg-rose-950/30'
                                 }
                               >
                                 <td className="py-2.5 px-3">
-                                  <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                                    <span>{his.contractTitle}</span>
-                                    {isActiveEntry && (
-                                      <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-extrabold">
-                                        قرارداد فعال
-                                      </span>
-                                    )}
+                                  <div className="font-bold text-slate-900 dark:text-white">
+                                    {his.contractTitle}
                                   </div>
                                   <div className="text-[11px] text-slate-500 font-mono">
                                     {his.contractCode}
@@ -1638,16 +1875,10 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                       className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
                                         isActiveEntry
                                           ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                          : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                          : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
                                       }`}
                                     >
-                                      {isActiveEntry
-                                        ? 'فعال'
-                                        : his.status === 'replaced'
-                                        ? 'جایگزین‌شده (محفوظ)'
-                                        : his.status === 'expired'
-                                        ? 'منقضی'
-                                        : 'خاتمه‌یافته'}
+                                      {statusLabel}
                                     </span>
                                     {isInsuranceExempt ? (
                                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 text-[10px] font-extrabold">
@@ -1678,23 +1909,48 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                       <strong>مستند عدم بیمه:</strong> {his.insuranceReason}
                                     </div>
                                   )}
-                                  {his.note && <div className="text-slate-400">{his.note}</div>}
+                                  {his.status === 'cancelled' && his.cancellationReason && (
+                                    <div className="text-rose-700 dark:text-rose-300 font-semibold">
+                                      <strong>علت ابطال:</strong> {his.cancellationReason}
+                                    </div>
+                                  )}
+                                  {his.note && <div className="text-slate-500">{his.note}</div>}
                                 </td>
                                 <td className="py-2.5 px-3 text-center">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setPrintingHistoryItem({
-                                        assignment: his,
-                                        employee: liveEditingEmployee,
-                                      })
-                                    }
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#163B6D] hover:bg-[#102C54] text-white text-[11px] font-bold cursor-pointer shadow-xs"
-                                    title="مشاهده و چاپ متن کامل این قرارداد"
-                                  >
-                                    <Printer className="w-3.5 h-3.5" />
-                                    <span>مشاهده و چاپ قرارداد</span>
-                                  </button>
+                                  <div className="flex items-center justify-center gap-1 flex-wrap">
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditHistoryModal(liveEditingEmployee, his)}
+                                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 dark:hover:bg-amber-900/50 border border-amber-300/80 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-[11px] font-bold cursor-pointer"
+                                      title="ویرایش تاریخ شروع، تاریخ پایان و وضعیت این قرارداد"
+                                    >
+                                      <Edit3 className="w-3.5 h-3.5" />
+                                      <span>ویرایش</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPrintingHistoryItem({
+                                          assignment: his,
+                                          employee: liveEditingEmployee,
+                                        })
+                                      }
+                                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#163B6D] hover:bg-[#102C54] text-white text-[11px] font-bold cursor-pointer shadow-xs"
+                                      title="مشاهده و چاپ متن کامل این قرارداد"
+                                    >
+                                      <Printer className="w-3.5 h-3.5" />
+                                      <span>چاپ</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => openDeleteOrCancelHistoryModal(liveEditingEmployee, his)}
+                                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-900/50 border border-rose-300/80 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-[11px] font-bold cursor-pointer"
+                                      title="حذف رکورد اشتباه یا ابطال کنترل‌شده (با بررسی وابستگی مالی)"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                      <span>حذف</span>
+                                    </button>
+                                  </div>
                                 </td>
                               </tr>
                             );
@@ -1721,13 +1977,22 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                         const methodLabel = methodVal === 'labor_law' ? 'قانون کار' : 'سفارشی';
                         const isActiveEntry = his.status === 'active';
                         const isInsuranceExempt = his.insuranceApplied === false;
+                        const mobileStatusLabel = isActiveEntry
+                          ? 'فعال'
+                          : his.status === 'replaced'
+                          ? 'جایگزین‌شده'
+                          : his.status === 'expired'
+                          ? 'منقضی'
+                          : his.status === 'cancelled'
+                          ? 'ابطال‌شده'
+                          : 'خاتمه‌یافته';
                         return (
                           <div
                             key={his.id}
                             className={`p-3.5 rounded-xl border space-y-2 text-xs ${
                               isActiveEntry
-                                ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50/70 dark:bg-emerald-950/25'
-                                : 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40'
+                                ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50/75 dark:bg-emerald-950/25'
+                                : 'border-rose-200 dark:border-rose-900/60 bg-rose-50/60 dark:bg-rose-950/20'
                             }`}
                           >
                             <div className="flex items-start justify-between gap-2">
@@ -1743,15 +2008,11 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                 <span
                                   className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
                                     isActiveEntry
-                                      ? 'bg-emerald-600 text-white'
-                                      : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                      : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
                                   }`}
                                 >
-                                  {isActiveEntry
-                                    ? 'قرارداد فعال'
-                                    : his.status === 'replaced'
-                                    ? 'جایگزین‌شده'
-                                    : 'خاتمه‌یافته'}
+                                  {mobileStatusLabel}
                                 </span>
                                 {isInsuranceExempt ? (
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 text-[10px] font-extrabold">
@@ -1805,13 +2066,26 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                   )}
                                 </div>
                               )}
+                              {his.status === 'cancelled' && his.cancellationReason && (
+                                <div className="col-span-2 text-rose-700 dark:text-rose-300 font-semibold">
+                                  <strong>علت ابطال:</strong> {his.cancellationReason}
+                                </div>
+                              )}
                               {his.note && (
                                 <div className="col-span-2 text-slate-500">
                                   <span className="text-slate-400">علت/توضیح:</span> {his.note}
                                 </div>
                               )}
                             </div>
-                            <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex justify-end">
+                            <div className="pt-2 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openEditHistoryModal(liveEditingEmployee, his)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300/80 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-[11px] font-bold cursor-pointer"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                                <span>ویرایش</span>
+                              </button>
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1820,10 +2094,18 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                     employee: liveEditingEmployee,
                                   })
                                 }
-                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#163B6D] hover:bg-[#102C54] text-white text-[11px] font-bold cursor-pointer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#163B6D] hover:bg-[#102C54] text-white text-[11px] font-bold cursor-pointer"
                               >
                                 <Printer className="w-3.5 h-3.5" />
-                                <span>مشاهده و چاپ قرارداد</span>
+                                <span>چاپ</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openDeleteOrCancelHistoryModal(liveEditingEmployee, his)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-300/80 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-[11px] font-bold cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>حذف</span>
                               </button>
                             </div>
                           </div>
@@ -1832,7 +2114,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                     </div>
                   </div>
 
-                  {/* ۳. فرم تغییر یا تمدید قرارداد همراه با مدیریت وضعیت بیمه اختصاصی همان قرارداد */}
+                  {/* ۳. فرم تغییر یا تمدید قرارداد همراه با انتخاب تاریخ اختصاصی دوره جدید و وضعیت بیمه اختصاصی همان قرارداد */}
                   <form
                     onSubmit={handleRenewContractSubmit}
                     className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3.5"
@@ -1864,7 +2146,9 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                         <div className="space-y-3.5">
                           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
                             <div className="sm:col-span-2">
-                              <label className="block text-xs font-bold mb-1">قرارداد جدید</label>
+                              <label className="block text-xs font-bold mb-1">
+                                الگوی قرارداد برای دوره جدید (پیش‌فرض: قرارداد فعلی همین پرسنل)
+                              </label>
                               <select
                                 value={renewContractId}
                                 onChange={(e) => {
@@ -1875,33 +2159,50 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                 required
                               >
                                 <option value="">انتخاب قرارداد</option>
-                                {activeContracts.map((cnt) => (
-                                  <option key={cnt.id} value={cnt.id}>
-                                    {cnt.title} ({cnt.code}) — {toPersianDigits(cnt.weeklyWorkHours)} ساعت
-                                  </option>
-                                ))}
+                                {contracts
+                                  .filter((c) => c.isActive || c.id === renewContractId)
+                                  .map((cnt) => (
+                                    <option key={cnt.id} value={cnt.id}>
+                                      {cnt.title} ({cnt.code}) — {toPersianDigits(cnt.weeklyWorkHours)} ساعت
+                                      {cnt.id === liveEditingEmployee.currentContractId ? ' ★ قرارداد فعلی' : ''}
+                                    </option>
+                                  ))}
                               </select>
                             </div>
                             <div>
-                              <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-300">
-                                تاریخ شروع قرارداد
+                              <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
+                                تاریخ شروع دوره جدید *
                               </label>
-                              <div className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-bold tabular-nums">
-                                {selectedRenewContract
-                                  ? toPersianDigits(selectedRenewContract.validFrom)
-                                  : '—'}
-                              </div>
+                              <PersianDatePicker
+                                value={renewStartDate}
+                                onChange={(val) => {
+                                  setRenewStartDate(val);
+                                  if (renewInsuranceError) setRenewInsuranceError(null);
+                                }}
+                                ariaLabel="تاریخ شروع دوره جدید قرارداد"
+                                inputClassName="py-2 bg-white dark:bg-slate-900"
+                                required
+                              />
                             </div>
                             <div>
-                              <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-300">
-                                تاریخ پایان قرارداد
+                              <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
+                                تاریخ پایان دوره جدید *
                               </label>
-                              <div className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-bold tabular-nums">
-                                {selectedRenewContract
-                                  ? toPersianDigits(selectedRenewContract.validTo)
-                                  : '—'}
-                              </div>
+                              <PersianDatePicker
+                                value={renewEndDate}
+                                onChange={(val) => {
+                                  setRenewEndDate(val);
+                                  if (renewInsuranceError) setRenewInsuranceError(null);
+                                }}
+                                ariaLabel="تاریخ پایان دوره جدید قرارداد"
+                                inputClassName="py-2 bg-white dark:bg-slate-900"
+                                required
+                              />
                             </div>
+                          </div>
+
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            بازه زمانی می‌تواند چندساله باشد (مثلاً ۱۴۰۴/۰۷/۰۱ تا ۱۴۰۵/۰۶/۳۱)؛ سامانه در هر ماه به‌صورت خودکار قوانین اداره کار، بیمه و مالیات همان سال را اعمال می‌کند.
                           </div>
 
                           {/* وضعیت بیمه اختصاصی همین قرارداد (پس از انتخاب قرارداد نمایش داده می‌شود) */}
@@ -2015,6 +2316,12 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                   بیمه تأمین اجتماعی (سهم کارگر، سهم کارفرما و بیمه بیکاری) طبق قوانین سال در دوره اعتبار این قرارداد به‌صورت کامل محاسبه و اعمال می‌شود.
                                 </p>
                               )}
+                            </div>
+                          )}
+
+                          {renewInsuranceError && renewInsuranceApplied && (
+                            <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-300 text-rose-800 dark:text-rose-200 text-xs font-bold">
+                              {renewInsuranceError}
                             </div>
                           )}
 
@@ -2233,6 +2540,245 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                           </div>
                         </div>
                       )}
+                    </div>
+                  )}
+
+                  {/* مودال ویرایش مستقیم تاریخ شروع، تاریخ پایان و وضعیت یک سابقه قرارداد پرسنلی */}
+                  {editingHistoryItem && (
+                    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4">
+                      <form
+                        onSubmit={handleSaveEditedHistoryItem}
+                        className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-4 sm:p-5 space-y-4"
+                      >
+                        <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+                          <div>
+                            <h4 className="text-sm font-extrabold text-[#163B6D] dark:text-sky-300 flex items-center gap-1.5">
+                              <Edit3 className="w-4 h-4 shrink-0" />
+                              <span>ویرایش سابقه قرارداد پرسنل</span>
+                            </h4>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                              {editingHistoryItem.assignment.contractTitle} ({editingHistoryItem.assignment.contractCode})
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setEditingHistoryItem(null)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <div className="p-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/35 border border-sky-200 dark:border-sky-800 text-[11px] text-sky-900 dark:text-sky-200 leading-relaxed">
+                          تغییرات تاریخ و وضعیت صرفاً روی همین رکورد در پرونده این پرسنل ذخیره می‌شود و هیچ اثری بر الگوی قرارداد یا سایر پرسنل نخواهد داشت.
+                        </div>
+
+                        {editingHistoryItem.dependency.finalizedPayslipCount > 0 && (
+                          <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-900 dark:text-amber-200 font-semibold leading-relaxed">
+                            توجه: برای این بازه {toPersianDigits(editingHistoryItem.dependency.finalizedPayslipCount)} فیش حقوقی نهایی‌شده ثبت شده است. اصلاح تاریخ یا وضعیت اینجا، فیش‌های نهایی گذشته را تغییر نخواهد داد.
+                          </div>
+                        )}
+
+                        {editHisError && (
+                          <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-300 text-rose-800 dark:text-rose-200 text-xs font-bold">
+                            {editHisError}
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-xs font-bold mb-1">تاریخ شروع قرارداد *</label>
+                            <PersianDatePicker
+                              value={editHisStartDate}
+                              onChange={(val) => {
+                                setEditHisStartDate(val);
+                                if (editHisError) setEditHisError(null);
+                              }}
+                              ariaLabel="ویرایش تاریخ شروع سابقه قرارداد"
+                              inputClassName="py-2 bg-slate-50 dark:bg-slate-800"
+                              required
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-bold mb-1">تاریخ پایان قرارداد *</label>
+                            <PersianDatePicker
+                              value={editHisEndDate}
+                              onChange={(val) => {
+                                setEditHisEndDate(val);
+                                if (editHisError) setEditHisError(null);
+                              }}
+                              ariaLabel="ویرایش تاریخ پایان سابقه قرارداد"
+                              inputClassName="py-2 bg-slate-50 dark:bg-slate-800"
+                              required
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold mb-1">وضعیت این سابقه قرارداد *</label>
+                          <select
+                            value={editHisStatus}
+                            onChange={(e) => setEditHisStatus(e.target.value as ContractAssignmentStatus)}
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                          >
+                            <option value="active">فعال (قرارداد جاری پرسنل)</option>
+                            <option value="replaced">جایگزین‌شده (محفوظ)</option>
+                            <option value="expired">منقضی‌شده</option>
+                            <option value="terminated">خاتمه‌یافته</option>
+                            <option value="cancelled">ابطال‌شده (خارج از محاسبات زنده با حفظ سوابق)</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold mb-1">توضیح / علت اصلاح (اختیاری)</label>
+                          <input
+                            type="text"
+                            value={editHisNote}
+                            onChange={(e) => setEditHisNote(e.target.value)}
+                            placeholder="مثلاً: اصلاح تاریخ شروع واقعی همکاری یا تمدید توافقی..."
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+                          <button
+                            type="button"
+                            onClick={() => setEditingHistoryItem(null)}
+                            className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                          >
+                            انصراف
+                          </button>
+                          <button
+                            type="submit"
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                          >
+                            <Save className="w-3.5 h-3.5" />
+                            <span>ذخیره تغییرات</span>
+                          </button>
+                        </div>
+                      </form>
+                    </div>
+                  )}
+
+                  {/* مودال تأیید حذف ایمن یا ابطال کنترل‌شده سابقه قرارداد پرسنلی */}
+                  {deletingHistoryItem && (
+                    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4">
+                      <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-4 sm:p-5 space-y-4">
+                        <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
+                          <div>
+                            <h4 className="text-sm font-extrabold text-rose-700 dark:text-rose-400 flex items-center gap-1.5">
+                              <Trash2 className="w-4 h-4 shrink-0" />
+                              <span>
+                                {deletingHistoryItem.dependency.hasDependencies
+                                  ? 'منع حذف فیزیکی — ابطال کنترل‌شده سابقه قرارداد'
+                                  : 'تأیید حذف رکورد اشتباه از تاریخچه قراردادها'}
+                              </span>
+                            </h4>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                              پرسنل: {deletingHistoryItem.employeeName}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setDeletingHistoryItem(null)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs space-y-1">
+                          <div>
+                            <span className="text-slate-500">عنوان قرارداد:</span>{' '}
+                            <strong>{deletingHistoryItem.assignment.contractTitle}</strong> (
+                            <span className="font-mono">{deletingHistoryItem.assignment.contractCode}</span>)
+                          </div>
+                          <div className="tabular-nums">
+                            <span className="text-slate-500">بازه زمانی:</span>{' '}
+                            <strong>
+                              {toPersianDigits(deletingHistoryItem.assignment.startDate)} تا{' '}
+                              {toPersianDigits(deletingHistoryItem.assignment.endDate || '—')}
+                            </strong>
+                          </div>
+                        </div>
+
+                        {!deletingHistoryItem.dependency.hasDependencies ? (
+                          <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-900 dark:text-emerald-200 leading-relaxed">
+                            هیچ فیش حقوقی نهایی‌شده یا کارکرد ثبت‌شده‌ای به این سابقه قرارداد وابسته نیست. می‌توانید این رکورد اشتباه را با اطمینان کامل صرفاً از تاریخچه این پرسنل حذف کنید؛ الگوی قرارداد و سایر پرسنل هیچ تغییری نخواهند کرد.
+                          </div>
+                        ) : (
+                          <div className="space-y-3">
+                            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-900 dark:text-rose-200 space-y-1.5 leading-relaxed">
+                              <div className="font-extrabold flex items-center gap-1.5">
+                                <ShieldAlert className="w-4 h-4 shrink-0" />
+                                <span>حذف فیزیکی این رکورد برای حفظ یکپارچگی مالی مجاز نیست</span>
+                              </div>
+                              <div className="text-[11px] tabular-nums">
+                                فیش‌های نهایی وابسته:{' '}
+                                <strong>{toPersianDigits(deletingHistoryItem.dependency.finalizedPayslipCount)}</strong> · کارکردهای ثبت‌شده در این بازه:{' '}
+                                <strong>{toPersianDigits(deletingHistoryItem.dependency.attendanceRecordCount)}</strong>
+                                {deletingHistoryItem.dependency.dependentPeriods.length > 0 && (
+                                  <span>
+                                    {' '}
+                                    ({deletingHistoryItem.dependency.dependentPeriods.slice(0, 4).join('، ')})
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px]">
+                                به‌جای حذف، می‌توانید این قرارداد را به حالت <strong>«ابطال‌شده با حفظ سوابق»</strong> تغییر دهید تا در محاسبات جدید استفاده نشود ولی تمام فیش‌ها و گزارش‌های گذشته کاملاً محفوظ بمانند.
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-bold mb-1">
+                                علت ابطال / غیرفعال‌سازی (الزامی) *
+                              </label>
+                              <input
+                                type="text"
+                                value={cancelReasonInput}
+                                onChange={(e) => {
+                                  setCancelReasonInput(e.target.value);
+                                  if (cancelReasonError) setCancelReasonError(null);
+                                }}
+                                placeholder="مثلاً: ثبت اشتباه بازه زمانی و جایگزینی با قرارداد اصلاح‌شده..."
+                                className="w-full px-3 py-2 rounded-lg border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-900 text-xs"
+                              />
+                              {cancelReasonError && (
+                                <p className="text-[11px] font-bold text-rose-600 mt-1">{cancelReasonError}</p>
+                              )}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+                          <button
+                            type="button"
+                            onClick={() => setDeletingHistoryItem(null)}
+                            className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                          >
+                            انصراف
+                          </button>
+                          {!deletingHistoryItem.dependency.hasDependencies ? (
+                            <button
+                              type="button"
+                              onClick={() => handleConfirmDeleteOrCancelHistory('delete')}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>تأیید و حذف رکورد</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleConfirmDeleteOrCancelHistory('cancel')}
+                              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                            >
+                              <ShieldAlert className="w-3.5 h-3.5" />
+                              <span>ابطال با حفظ سوابق مالی</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>

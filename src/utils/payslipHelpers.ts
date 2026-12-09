@@ -10,7 +10,10 @@ import {
   calculateMonthlyPayroll,
   getShiftRotationPercent,
   LEGAL_WEEKLY_HOURS,
+  resolveAnnualLawForPeriod,
+  resolveContractAssignmentForPeriod,
   resolveContractForPeriod,
+  resolveSalaryItemConfigsForYear,
 } from './payrollEngine';
 import { getMonthName, toPersianDigits } from './numberToPersianWords';
 
@@ -217,18 +220,16 @@ export function computePeriodReportRows(params: {
     months.push(m);
   }
 
-  const fiscalYearRec = dbSnapshot.fiscalYears.find((fy) => fy.year === reportYear);
-  const lawRefYear = fiscalYearRec?.lawReferenceYear ?? reportYear;
   const reportLaw: AnnualLaw =
-    dbSnapshot.annualLaws[lawRefYear] ||
-    dbSnapshot.annualLaws[reportYear] ||
+    resolveAnnualLawForPeriod(reportYear, dbSnapshot.annualLaws, dbSnapshot.fiscalYears) ||
     fallbackLaw;
 
-  const yearItemConfigs =
-    dbSnapshot.salaryItemConfigsByYear?.[reportYear] &&
-    dbSnapshot.salaryItemConfigsByYear[reportYear].length > 0
-      ? dbSnapshot.salaryItemConfigsByYear[reportYear]
-      : dbSnapshot.salaryItemConfigs;
+  const yearItemConfigs = resolveSalaryItemConfigsForYear(
+    reportYear,
+    dbSnapshot.salaryItemConfigsByYear,
+    dbSnapshot.salaryItemConfigs,
+    reportLaw
+  );
 
   const fallbackWorkshop: Workshop = dbSnapshot.workshops[0] || {
     id: 'ws-fallback',
@@ -278,6 +279,7 @@ export function computePeriodReportRows(params: {
       }
 
       seenMonths.add(m);
+      const resolvedAssignment = resolveContractAssignmentForPeriod(emp, reportYear, m);
       const resolvedContract = resolveContractForPeriod(emp, dbSnapshot.contracts, reportYear, m);
       const contractWeeklyHours = resolvedContract?.weeklyWorkHours ?? LEGAL_WEEKLY_HOURS;
       const contractShiftPercent = resolvedContract
@@ -323,6 +325,7 @@ export function computePeriodReportRows(params: {
           employee: emp,
           workshop: empWorkshop,
           contract: resolvedContract,
+          contractAssignment: resolvedAssignment,
           attendance: attForCalc,
           law: reportLaw,
           itemConfigs: yearItemConfigs,

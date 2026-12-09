@@ -1,7 +1,7 @@
 -- ============================================================================
--- اپلیکیشن حقوق و دستمزد نسیم (Nasim Payroll System v1.25.0)
+-- اپلیکیشن حقوق و دستمزد نسیم (Nasim Payroll System v1.26.0)
 -- ساختار استاندارد پایگاه داده رابطه‌ای SQLite ویژه نسخه‌های نصبی ویندوز و موبایل
--- شامل ساختار ۱۲ منویی، فیش حقوقی استاندارد ۹بخشی، گزارش فردی پرسنل، پشتیبان‌گیری خودکار و ماژول مستقل مساعده‌ها و وام‌ها
+-- شامل تفکیک الگوی قرارداد از تاریخ تخصیص پرسنل، قراردادهای چندساله با تطبیق خودکار قوانین سالانه و تاریخچه مستقل قراردادهای پرسنلی
 -- ============================================================================
 
 PRAGMA foreign_keys = ON;
@@ -48,8 +48,8 @@ CREATE TABLE IF NOT EXISTS contract_templates (
     pay_basis TEXT CHECK(pay_basis IN ('monthly', 'hourly')) DEFAULT 'monthly',
     contract_type TEXT CHECK(contract_type IN ('full_time', 'part_time', 'hourly', 'daily')) NOT NULL,
     reference_year INTEGER NOT NULL,
-    valid_from TEXT NOT NULL,
-    valid_to TEXT NOT NULL,
+    valid_from TEXT,
+    valid_to TEXT,
     is_active INTEGER DEFAULT 1,
     weekly_work_hours REAL DEFAULT 44.0,
     daily_work_hours REAL DEFAULT 7.3333,
@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS employees (
     FOREIGN KEY (current_contract_id) REFERENCES contract_templates(id) ON DELETE RESTRICT
 );
 
--- ۴. جدول تاریخچه تغییر قراردادهای پرسنل (Employee Contract History)
+-- ۴. جدول تاریخچه و تخصیص قراردادهای پرسنل (Employee Contract Assignments & History)
 CREATE TABLE IF NOT EXISTS employee_contract_history (
     id TEXT PRIMARY KEY,
     employee_id TEXT NOT NULL,
@@ -129,16 +129,27 @@ CREATE TABLE IF NOT EXISTS employee_contract_history (
     workshop_name TEXT NOT NULL,
     start_date TEXT NOT NULL,
     end_date TEXT NOT NULL,
-    status TEXT CHECK(status IN ('active', 'expired', 'replaced', 'terminated')) NOT NULL,
+    status TEXT CHECK(status IN ('active', 'expired', 'replaced', 'terminated', 'cancelled')) NOT NULL,
+    insurance_applied INTEGER DEFAULT 1,
+    insurance_basis TEXT DEFAULT 'statutory',
+    insurance_reason TEXT,
+    cancelled_at TEXT,
+    cancellation_reason TEXT,
     base_monthly_snapshot INTEGER,
     weekly_work_hours_snapshot REAL DEFAULT 44.0,
     shift_rotation_snapshot TEXT DEFAULT 'fixed',
     note TEXT,
     assigned_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE RESTRICT,
     FOREIGN KEY (contract_id) REFERENCES contract_templates(id) ON DELETE RESTRICT,
     FOREIGN KEY (workshop_id) REFERENCES workshops(id) ON DELETE RESTRICT
 );
+
+CREATE INDEX IF NOT EXISTS idx_emp_contract_history_emp_dates
+    ON employee_contract_history (employee_id, status, start_date, end_date);
+CREATE INDEX IF NOT EXISTS idx_emp_contract_history_contract_id
+    ON employee_contract_history (contract_id);
 
 -- ۵. جدول قوانین و بخشنامه‌های سالانه (Annual Labor Laws - مرجع واحد)
 CREATE TABLE IF NOT EXISTS annual_laws (

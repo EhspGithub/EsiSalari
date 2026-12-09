@@ -49,7 +49,6 @@ import {
   PERSIAN_WEEK_DAYS,
 } from '../utils/payrollEngine';
 import { formatToman, toPersianDigits } from '../utils/numberToPersianWords';
-import { PersianDatePicker } from './PersianDatePicker';
 import { SmartNumberInput } from './SmartNumberInput';
 
 interface ContractsViewProps {
@@ -100,10 +99,11 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
     const yearLaw = annualLaws[selectedYear] || defaultLaw;
     const isLawMethod = method === 'labor_law';
     const title = isLawMethod
-      ? `قرارداد کار مطابق قانون کار سال ${toPersianDigits(selectedYear)}`
-      : `قرارداد اختصاصی کارفرما #${toPersianDigits(codeNum)}`;
-    const validFrom = `${selectedYear}/01/01`;
-    const validTo = `${selectedYear}/12/29`;
+      ? `الگوی قرارداد مطابق قانون کار`
+      : `الگوی قرارداد اختصاصی کارفرما #${toPersianDigits(codeNum)}`;
+    const validFrom = '';
+    const validTo = '';
+    const createdDate = `${selectedYear}/01/01`;
     const defaultDaysList = getDefaultWorkingDaysList(6);
     const defaultDailyHours = 7.3333;
     const defaultWeeklyHours = calculateContractWeeklyHours(defaultDailyHours, defaultDaysList.length);
@@ -153,8 +153,8 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
         validTo,
       }),
       description: '',
-      createdAt: validFrom,
-      updatedAt: validFrom,
+      createdAt: createdDate,
+      updatedAt: createdDate,
     };
   };
 
@@ -405,10 +405,6 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
       setNotice({ type: 'error', text: 'ساعات کار هفتگی باید بین ۱ تا ۶۰ ساعت باشد.' });
       return;
     }
-    if (!form.validFrom.trim() || !form.validTo.trim()) {
-      setNotice({ type: 'error', text: 'لطفاً تاریخ شروع و تاریخ پایان قرارداد را مشخص نمایید.' });
-      return;
-    }
     const finalWeekly = Number(form.weeklyWorkHours);
     const finalPartTime = Number(calculateContractPartTimeCoefficient(finalWeekly).toFixed(4));
     const payload: EmploymentContractTemplate = {
@@ -545,7 +541,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                 <th className="py-3 px-3 text-center">ساعات هفتگی / ضریب پاره‌وقت</th>
                 <th className="py-3 px-3 text-center">وضعیت نوبت‌کاری</th>
                 <th className="py-3 px-3 text-center">حق مبنا و پایه مبنا</th>
-                <th className="py-3 px-3 text-center">اعتبار قرارداد</th>
+                <th className="py-3 px-3 text-center">تاریخ و انطباق سالانه</th>
                 <th className="py-3 px-3 text-center">پرسنل متصل</th>
                 <th className="py-3 px-3 text-center">وضعیت</th>
                 <th className="py-3 px-3 text-center">عملیات</th>
@@ -607,9 +603,13 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                         پایه مبنا: {formatToman(effectiveSeniority)} تومان
                       </div>
                     </td>
-                    <td className="py-3 px-3 text-center tabular-nums text-[11px]">
-                      <div>{toPersianDigits(cnt.validFrom)}</div>
-                      <div className="text-slate-500">تا {toPersianDigits(cnt.validTo)}</div>
+                    <td className="py-3 px-3 text-center text-[11px]">
+                      <div className="font-bold text-slate-700 dark:text-slate-200">
+                        اختصاصی برای هر پرسنل
+                      </div>
+                      <div className="text-[10px] text-emerald-700 dark:text-emerald-400 font-semibold mt-0.5">
+                        انطباق خودکار قوانین سال هر ماه
+                      </div>
                     </td>
                     <td className="py-3 px-3 text-center font-bold tabular-nums">
                       <button
@@ -813,6 +813,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                       <th className="py-3 px-3 text-right">نام و نام خانوادگی</th>
                       <th className="py-3 px-3 text-right">کارگاه</th>
                       <th className="py-3 px-3 text-right">سمت شغلی</th>
+                      <th className="py-3 px-3 text-center">بازه قرارداد اختصاصی</th>
                       <th className="py-3 px-3 text-center">وضعیت</th>
                       <th className="py-3 px-3 text-center">عملیات</th>
                     </tr>
@@ -843,6 +844,11 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                           </td>
                           <td className="py-3 px-3 text-slate-700 dark:text-slate-300 font-semibold">
                             {emp.jobTitle}
+                          </td>
+                          <td className="py-3 px-3 text-center text-[11px] font-bold tabular-nums text-slate-700 dark:text-slate-200">
+                            {emp.contractStartDate
+                              ? `${toPersianDigits(emp.contractStartDate)} تا ${toPersianDigits(emp.contractEndDate || '—')}`
+                              : '—'}
                           </td>
                           <td className="py-3 px-3 text-center">
                             {emp.isActive ? (
@@ -1273,8 +1279,8 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                 )}
               </div>
 
-              {/* ردیف سوم به بعد: نوبت‌کاری | تاریخ شروع قرارداد | تاریخ پایان قرارداد | الزام احراز گردش واقعی شیفت (+ نرخ ساعتی در صورت ساعتی بودن) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+              {/* ردیف سوم به بعد: نوبت‌کاری | راهنمای تفکیک تاریخ پرسنلی و چندساله | الزام احراز گردش واقعی شیفت (+ نرخ ساعتی) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                 <div>
                   <label className="block text-xs font-bold mb-1">نوبت‌کاری (موضوع ماده ۵۶ قانون کار)</label>
                   <select
@@ -1291,35 +1297,14 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                   </select>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold mb-1">تاریخ شروع قرارداد *</label>
-                  <PersianDatePicker
-                    value={form.validFrom}
-                    onChange={(val) => setForm({ ...form, validFrom: val })}
-                    ariaLabel="تاریخ شروع قرارداد"
-                    inputClassName="py-2 bg-slate-50 dark:bg-slate-800"
-                    required
-                  />
+                <div className="sm:col-span-2 flex items-center gap-2.5 p-2.5 rounded-lg bg-sky-50/80 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800/70 text-[11px] text-sky-900 dark:text-sky-200 leading-relaxed">
+                  <CalendarDays className="w-4 h-4 text-[#163B6D] dark:text-sky-300 shrink-0" />
+                  <span>
+                    <strong>تاریخ شروع و پایان قرارداد</strong> به‌صورت اختصاصی برای هر پرسنل در منوی «پرسنل ← قراردادهای پرسنل» ثبت می‌شود؛ این الگو برای چند پرسنل با بازه‌های متفاوت و قراردادهای چندساله (با تطبیق خودکار قوانین سال هر ماه) قابل استفاده است.
+                  </span>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold mb-1">تاریخ پایان قرارداد *</label>
-                  <PersianDatePicker
-                    value={form.validTo}
-                    onChange={(val) => setForm({ ...form, validTo: val })}
-                    ariaLabel="تاریخ پایان قرارداد"
-                    inputClassName="py-2 bg-slate-50 dark:bg-slate-800"
-                    required
-                  />
-                </div>
-
-                <div
-                  className={
-                    form.payBasis === 'hourly' || form.contractType === 'hourly'
-                      ? 'flex items-end'
-                      : 'sm:col-span-2 lg:col-span-2 flex items-end'
-                  }
-                >
+                <div className="flex items-end">
                   <label className="flex items-center gap-2 p-2.5 rounded-lg bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-[11px] font-bold text-amber-900 dark:text-amber-200 cursor-pointer w-full">
                     <input
                       type="checkbox"
@@ -1617,9 +1602,11 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
             <div className="text-center border-b-2 border-[#133863] pb-3">
               <div className="text-lg font-extrabold text-[#102C54]">{previewContract.title}</div>
               <div className="text-xs text-slate-600 mt-1">
-                کد قرارداد: {previewContract.code} · اعتبار: {toPersianDigits(previewContract.validFrom)} الی{' '}
-                {toPersianDigits(previewContract.validTo)} · ساعات کار هفتگی:{' '}
-                {toPersianDigits(previewContract.weeklyWorkHours)} ساعت
+                کد قرارداد: {previewContract.code} · بازه زمانی:{' '}
+                {previewContract.validFrom && previewContract.validTo
+                  ? `${toPersianDigits(previewContract.validFrom)} الی ${toPersianDigits(previewContract.validTo)}`
+                  : 'اختصاصی برای هر پرسنل در پرونده پرسنلی'}{' '}
+                · ساعات کار هفتگی: {toPersianDigits(previewContract.weeklyWorkHours)} ساعت
               </div>
             </div>
 
