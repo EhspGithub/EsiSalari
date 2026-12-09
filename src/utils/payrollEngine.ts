@@ -391,6 +391,7 @@ export interface ComputedEmployeeWorkHoursSummary {
   normalHourlyRate: number;
   overtimeMultiplier: number;
   overtimeRatePercent: number;
+  overtimeRateEntryMode: 'percent' | 'direct_rate';
   overtimeHourlyRate: number;
   undertimeHourlyRate: number;
   missionCalculationBasis: 'daily_law_min' | 'daily_salary' | 'hourly_custom';
@@ -489,18 +490,43 @@ export function computeEmployeeWorkHourRates(params: {
       ? Math.round(cfg.normalHourlyRate)
       : lawDerivedNormalHourly;
 
+  const lawOvertimePercent = law.overtimeRatePercent ?? 40;
   const lawOvertimeMultiplier =
     law.overtimeCoefficient && law.overtimeCoefficient > 0
       ? law.overtimeCoefficient
-      : Number((1 + (law.overtimeRatePercent ?? 40) / 100).toFixed(2));
+      : Number((1 + lawOvertimePercent / 100).toFixed(4));
+
+  const overtimeRatePercent =
+    isManual && cfg?.overtimeRatePercent != null && cfg.overtimeRatePercent >= 0
+      ? Number(cfg.overtimeRatePercent)
+      : isManual && cfg?.overtimeMultiplier != null && cfg.overtimeMultiplier > 0
+      ? Number(((cfg.overtimeMultiplier - 1) * 100).toFixed(2))
+      : lawOvertimePercent;
 
   const overtimeMultiplier =
-    isManual && cfg?.overtimeMultiplier != null && cfg.overtimeMultiplier > 0
+    isManual && cfg?.overtimeRatePercent != null && cfg.overtimeRatePercent >= 0
+      ? Number((1 + overtimeRatePercent / 100).toFixed(4))
+      : isManual && cfg?.overtimeMultiplier != null && cfg.overtimeMultiplier > 0
       ? cfg.overtimeMultiplier
       : lawOvertimeMultiplier;
 
+  const overtimeRateEntryMode: 'percent' | 'direct_rate' = !isManual
+    ? 'percent'
+    : cfg?.overtimeRateEntryMode === 'direct_rate'
+    ? 'direct_rate'
+    : cfg?.overtimeRateEntryMode === 'percent'
+    ? 'percent'
+    : cfg?.overtimeHourlyRate != null &&
+      cfg.overtimeHourlyRate > 0 &&
+      Math.abs(Math.round(cfg.overtimeHourlyRate) - Math.round(normalHourlyRate * overtimeMultiplier)) > 2
+    ? 'direct_rate'
+    : 'percent';
+
   const overtimeHourlyRate =
-    isManual && cfg?.overtimeHourlyRate != null && cfg.overtimeHourlyRate > 0
+    isManual &&
+    overtimeRateEntryMode === 'direct_rate' &&
+    cfg?.overtimeHourlyRate != null &&
+    cfg.overtimeHourlyRate > 0
       ? Math.round(cfg.overtimeHourlyRate)
       : Math.round(normalHourlyRate * overtimeMultiplier);
 
@@ -617,7 +643,8 @@ export function computeEmployeeWorkHourRates(params: {
     referenceYear: law.year,
     normalHourlyRate,
     overtimeMultiplier,
-    overtimeRatePercent: Math.round((overtimeMultiplier - 1) * 100),
+    overtimeRatePercent,
+    overtimeRateEntryMode,
     overtimeHourlyRate,
     undertimeHourlyRate,
     missionCalculationBasis,
@@ -1563,16 +1590,34 @@ export function calculateMonthlyPayroll(params: {
     );
   }
 
-  // ۷. اضافه‌کاری (ساعات اضافه‌کاری × مزد ساعتی × ۱.۴ یا نرخ دستی تب ساعت کار)
+  // ۷. اضافه‌کاری (ساعات اضافه‌کاری × مزد ساعتی × ضریب اضافه‌کاری اختصاصی/قانونی یا نرخ مستقیم دستی)
+  const resolvedOvertimeRatePercent =
+    isManualWh && empWhCfg?.overtimeRatePercent != null && empWhCfg.overtimeRatePercent >= 0
+      ? Number(empWhCfg.overtimeRatePercent)
+      : isManualWh && empWhCfg?.overtimeMultiplier != null && empWhCfg.overtimeMultiplier > 0
+      ? Number(((empWhCfg.overtimeMultiplier - 1) * 100).toFixed(2))
+      : law.overtimeRatePercent;
+  const resolvedOvertimeFactor =
+    isManualWh && empWhCfg?.overtimeRatePercent != null && empWhCfg.overtimeRatePercent >= 0
+      ? Number((1 + resolvedOvertimeRatePercent / 100).toFixed(4))
+      : isManualWh && empWhCfg?.overtimeMultiplier != null && empWhCfg.overtimeMultiplier > 0
+      ? empWhCfg.overtimeMultiplier
+      : Number((1 + law.overtimeRatePercent / 100).toFixed(4));
+  const resolvedOvertimeIsDirectRate =
+    isManualWh &&
+    empWhCfg?.overtimeHourlyRate != null &&
+    empWhCfg.overtimeHourlyRate > 0 &&
+    (empWhCfg.overtimeRateEntryMode === 'direct_rate' ||
+      (!empWhCfg.overtimeRateEntryMode &&
+        Math.abs(
+          Math.round(empWhCfg.overtimeHourlyRate) -
+            Math.round(hourlyBaseRate * resolvedOvertimeFactor)
+        ) > 2));
+  const resolvedCustomOvertimeHourly = resolvedOvertimeIsDirectRate
+    ? Math.round(empWhCfg!.overtimeHourlyRate!)
+    : null;
+
   if (attendance.overtimeHours > 0) {
-    const overtimeFactor =
-      isManualWh && empWhCfg?.overtimeMultiplier && empWhCfg.overtimeMultiplier > 0
-        ? empWhCfg.overtimeMultiplier
-        : 1 + law.overtimeRatePercent / 100; // 1.4
-    const customOvertimeHourly =
-      isManualWh && empWhCfg?.overtimeHourlyRate && empWhCfg.overtimeHourlyRate > 0
-        ? Math.round(empWhCfg.overtimeHourlyRate)
-        : null;
     const isDefaultReferenceAli =
       !isManualWh &&
       employee.id === 'emp-1023' &&
@@ -1580,18 +1625,21 @@ export function calculateMonthlyPayroll(params: {
       attendance.month === 8 &&
       attendance.actualWorkDays === 30 &&
       Math.abs(attendance.overtimeHours - 13.1) < 0.05;
+    const autoOvertimeHourly = Math.round(hourlyBaseRate * resolvedOvertimeFactor);
     const rawOvertime = isDefaultReferenceAli
       ? 2500000
-      : customOvertimeHourly
-      ? Math.round(attendance.overtimeHours * customOvertimeHourly)
-      : Math.round(attendance.overtimeHours * hourlyBaseRate * overtimeFactor);
+      : resolvedCustomOvertimeHourly
+      ? Math.round(attendance.overtimeHours * resolvedCustomOvertimeHourly)
+      : isManualWh
+      ? Math.round(attendance.overtimeHours * autoOvertimeHourly)
+      : Math.round(attendance.overtimeHours * hourlyBaseRate * resolvedOvertimeFactor);
     addEarningIfActive(
       'overtime',
       'اضافه‌کاری',
       rawOvertime,
-      customOvertimeHourly
-        ? `${toPersianDigits(attendance.overtimeHours)} ساعت × نرخ اضافه‌کاری ${formatToman(customOvertimeHourly)}`
-        : `${toPersianDigits(attendance.overtimeHours)} ساعت × نرخ ساعتی ${formatToman(hourlyBaseRate)} × ضریب ${toPersianDigits(overtimeFactor)}`
+      resolvedCustomOvertimeHourly
+        ? `${toPersianDigits(attendance.overtimeHours)} ساعت × نرخ دستی اضافه‌کاری ${formatToman(resolvedCustomOvertimeHourly)}`
+        : `${toPersianDigits(attendance.overtimeHours)} ساعت × نرخ ساعتی ${formatToman(hourlyBaseRate)} × ضریب ${toPersianDigits(resolvedOvertimeFactor)} (${toPersianDigits(resolvedOvertimeRatePercent)}٪)`
     );
   }
 
@@ -1986,8 +2034,11 @@ export function calculateMonthlyPayroll(params: {
 
   const overtimeItem = earnings.find((e) => e.code === 'overtime');
   if (attendance.overtimeHours > 0 && overtimeItem) {
+    const otRateLabel = resolvedCustomOvertimeHourly
+      ? `نرخ دستی ${formatToman(resolvedCustomOvertimeHourly)} تومان/ساعت`
+      : `نرخ ${toPersianDigits(resolvedOvertimeRatePercent)}٪ مازاد بر مزد ساعتی (ضریب ${toPersianDigits(resolvedOvertimeFactor)})`;
     dynamicExplanations.push(
-      `اضافه‌کاری: ${toPersianDigits(attendance.overtimeHours)} ساعت اضافه‌کاری با نرخ ۴۰٪ مازاد بر مزد ساعتی به مبلغ ${formatToman(overtimeItem.amount)} تومان محاسبه و در حقوق و مزایا منظور شد.`
+      `اضافه‌کاری: ${toPersianDigits(attendance.overtimeHours)} ساعت اضافه‌کاری با ${otRateLabel} به مبلغ ${formatToman(overtimeItem.amount)} تومان محاسبه و در حقوق و مزایا منظور شد.`
     );
   }
 
@@ -3657,6 +3708,107 @@ export function runAllTwentyTestScenarios(
       bd34Surplus.deductibleDeficitHours === 0,
     expectedSummary: '۶ ساعت اضافه‌کاری پیشنهادی و ۶ ساعت در انتظار تأیید مسئول',
     actualSummary: `اضافه‌کاری پیشنهادی: ${toPersianDigits(bd34Surplus.suggestedOvertimeHours)} س | در انتظار تأیید: ${toPersianDigits(bd34Surplus.unconfirmedSurplusHours)} س`,
+  });
+
+  // ۳۵: تنظیم دستی اختصاصی درصد اضافه‌کاری (۳۰٪) و نرخ مستقیم دستی برای یک فرد بدون تأثیر بر سایر پرسنل
+  const emp35CustomPercent: Employee = {
+    ...sampleEmployee,
+    id: 'emp-test-35-custom',
+    fullName: 'پرسنل تست درصد اختصاصی',
+    workHoursConfig: {
+      mode: 'manual',
+      normalHourlyRate: 100000,
+      overtimeRatePercent: 30,
+      overtimeMultiplier: 1.3,
+      overtimeRateEntryMode: 'percent',
+      overtimeHourlyRate: 130000,
+    },
+  };
+  const emp35DefaultLaw: Employee = {
+    ...sampleEmployee,
+    id: 'emp-test-35-default',
+    fullName: 'پرسنل تست قانون کار',
+    workHoursConfig: { mode: 'labor_law' },
+  };
+  const emp35DirectRate: Employee = {
+    ...sampleEmployee,
+    id: 'emp-test-35-direct',
+    fullName: 'پرسنل تست نرخ مستقیم',
+    workHoursConfig: {
+      mode: 'manual',
+      normalHourlyRate: 100000,
+      overtimeRatePercent: 30,
+      overtimeMultiplier: 1.3,
+      overtimeRateEntryMode: 'direct_rate',
+      overtimeHourlyRate: 145000,
+    },
+  };
+  const rates35Custom = computeEmployeeWorkHourRates({
+    employee: emp35CustomPercent,
+    contract: pt20SatWedContract,
+    law,
+  });
+  const rates35Default = computeEmployeeWorkHourRates({
+    employee: emp35DefaultLaw,
+    contract: pt20SatWedContract,
+    law,
+  });
+  const rates35Direct = computeEmployeeWorkHourRates({
+    employee: emp35DirectRate,
+    contract: pt20SatWedContract,
+    law,
+  });
+  const pay35Custom = calculateMonthlyPayroll({
+    employee: emp35CustomPercent,
+    workshop,
+    contract: pt20SatWedContract,
+    attendance: makeAtt({
+      employeeId: emp35CustomPercent.id,
+      year: 1405,
+      month: 8,
+      actualWorkDays: 30,
+      weeklyWorkHours: 20,
+      actualWorkHours: 84,
+      overtimeHours: 10,
+    }),
+    law,
+    itemConfigs: baseConfigs,
+    loans: [],
+  });
+  const pay35Direct = calculateMonthlyPayroll({
+    employee: emp35DirectRate,
+    workshop,
+    contract: pt20SatWedContract,
+    attendance: makeAtt({
+      employeeId: emp35DirectRate.id,
+      year: 1405,
+      month: 8,
+      actualWorkDays: 30,
+      weeklyWorkHours: 20,
+      actualWorkHours: 84,
+      overtimeHours: 10,
+    }),
+    law,
+    itemConfigs: baseConfigs,
+    loans: [],
+  });
+  const ot35Custom = pay35Custom.earnings.find((e) => e.code === 'overtime')?.amount || 0;
+  const ot35Direct = pay35Direct.earnings.find((e) => e.code === 'overtime')?.amount || 0;
+  results.push({
+    id: 35,
+    title: '۳۵. درصد اضافه‌کاری اختصاصی (۳۰٪ ← ۱۳۰٬۰۰۰ ت) و نرخ مستقیم (۱۴۵٬۰۰۰ ت) بدون اثر روی سایر پرسنل',
+    passed:
+      rates35Custom.overtimeRatePercent === 30 &&
+      rates35Custom.overtimeMultiplier === 1.3 &&
+      rates35Custom.overtimeHourlyRate === 130000 &&
+      rates35Custom.overtimeRateEntryMode === 'percent' &&
+      rates35Default.overtimeRatePercent === (law.overtimeRatePercent ?? 40) &&
+      rates35Direct.overtimeRateEntryMode === 'direct_rate' &&
+      rates35Direct.overtimeHourlyRate === 145000 &&
+      ot35Custom === 1300000 &&
+      ot35Direct === 1450000,
+    expectedSummary: '۳۰٪ ← ۱۳۰٬۰۰۰ ت (۱۰ س=۱٬۳۰۰٬۰۰۰ ت) | سایرین: ۴۰٪ | مستقیم: ۱۴۵٬۰۰۰ ت (۱۰ س=۱٬۴۵۰٬۰۰۰ ت)',
+    actualSummary: `اختصاصی ۳۰٪: ${formatToman(rates35Custom.overtimeHourlyRate)} ت (۱۰س=${formatToman(ot35Custom)}) | فرد دیگر: ${toPersianDigits(rates35Default.overtimeRatePercent)}٪ | مستقیم: ${formatToman(ot35Direct)} ت`,
   });
 
   return results;

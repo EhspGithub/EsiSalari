@@ -1920,7 +1920,21 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  اضافه‌کاری ({toPersianDigits(currentLaw.overtimeRatePercent)}٪)
+                  اضافه‌کاری (
+                  {selectedEmployee.workHoursConfig?.mode === 'manual' &&
+                  selectedEmployee.workHoursConfig.overtimeRateEntryMode === 'direct_rate' &&
+                  selectedEmployee.workHoursConfig.overtimeHourlyRate
+                    ? `نرخ دستی ${formatToman(selectedEmployee.workHoursConfig.overtimeHourlyRate)} ت`
+                    : `${toPersianDigits(
+                        selectedEmployee.workHoursConfig?.mode === 'manual' &&
+                          selectedEmployee.workHoursConfig.overtimeRatePercent != null
+                          ? selectedEmployee.workHoursConfig.overtimeRatePercent
+                          : selectedEmployee.workHoursConfig?.mode === 'manual' &&
+                            selectedEmployee.workHoursConfig.overtimeMultiplier != null
+                          ? Number(((selectedEmployee.workHoursConfig.overtimeMultiplier - 1) * 100).toFixed(2))
+                          : currentLaw.overtimeRatePercent
+                      )}٪`}
+                  )
                 </label>
                 <input
                   type="number"
