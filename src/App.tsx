@@ -55,13 +55,17 @@ import {
   calculateContractPartTimeCoefficient,
   calculateMonthlyDutyBreakdown,
   calculateMonthlyPayroll,
+  checkContractAssignmentDependencies,
   getContractDailyWorkHours,
   getContractWorkingDaysList,
   getDefaultWorkingDaysList,
   getShiftRotationPercent,
   LEGAL_WEEKLY_HOURS,
+  reconcileEmployeeContractState,
+  resolveAnnualLawForPeriod,
   resolveContractAssignmentForPeriod,
   resolveContractForPeriod,
+  resolveSalaryItemConfigsForYear,
 } from './utils/payrollEngine';
 import { formatToman, getMonthName, toPersianDigits } from './utils/numberToPersianWords';
 import { applyPayrollFinalizationToLoans } from './utils/loanEngine';
@@ -293,15 +297,10 @@ export default function App() {
     );
   }, [db.workshops, selectedWorkshopId]);
 
-  // تفکیک کامل سال مالی و سال مبنای قوانین
+  // استخراج خودکار قوانین سالانه متناسب با سال هر دوره (پشتیبانی کامل از قراردادهای چندساله)
   const currentLaw: AnnualLaw = useMemo(() => {
-    const lawRefYear = activeFiscalYear?.lawReferenceYear ?? selectedYear;
-    return (
-      db.annualLaws[lawRefYear] ||
-      db.annualLaws[selectedYear] ||
-      db.annualLaws[1404]
-    );
-  }, [db.annualLaws, activeFiscalYear, selectedYear]);
+    return resolveAnnualLawForPeriod(selectedYear, db.annualLaws, db.fiscalYears);
+  }, [db.annualLaws, db.fiscalYears, selectedYear]);
 
   const availableLawYears = useMemo(
     () =>
@@ -311,11 +310,15 @@ export default function App() {
     [db.annualLaws]
   );
 
-  // آیتم‌های حقوق و مزایای سال مالی انتخاب‌شده (با پشتیبانی از نسخه‌بندی سالانه)
+  // آیتم‌های حقوق و مزایای سال مالی انتخاب‌شده (با انطباق خودکار اقلام قانونی از قانون همان سال)
   const activeSalaryItemConfigs = useMemo(() => {
-    const yearList = db.salaryItemConfigsByYear?.[selectedYear];
-    return Array.isArray(yearList) && yearList.length > 0 ? yearList : db.salaryItemConfigs;
-  }, [db.salaryItemConfigsByYear, db.salaryItemConfigs, selectedYear]);
+    return resolveSalaryItemConfigsForYear(
+      selectedYear,
+      db.salaryItemConfigsByYear,
+      db.salaryItemConfigs,
+      currentLaw
+    );
+  }, [db.salaryItemConfigsByYear, db.salaryItemConfigs, selectedYear, currentLaw]);
 
   // محاسبه حقوق تمام پرسنل با موتور محاسباتی مرکزی (شامل آیتم‌های سفارشی و تنظیمات فردی/دوره‌ای)
   const allPayrolls = useMemo(() => {
@@ -923,6 +926,103 @@ export default function App() {
         }),
       };
     });
+  };
+
+  // ویرایش مستقیم تاریخ شروع، تاریخ پایان و وضعیت یک رکورد در تاریخچه قرارداد پرسنل (صرفاً برای همین پرسنل)
+  const handleUpdateEmployeeContractAssignment = (
+    empId: string,
+    assignmentId: string,
+    updates: {
+      startDate: string;
+      endDate: string;
+      status: EmployeeContractAssignment['status'];
+      note?: string;
+    }
+  ) => {
+    setDb((prev) => ({
+      ...prev,
+      employees: prev.employees.map((emp) => {
+        if (emp.id !== empId) return emp;
+        const nowIso = new Date().toISOString();
+        const nextHistory: EmployeeContractAssignment[] = (emp.contractHistory || []).map((h) => {
+          if (h.id === assignmentId) {
+            return {
+              ...h,
+              startDate: updates.startDate.trim(),
+              endDate: updates.endDate.trim(),
+              status: updates.status,
+              note: updates.note !== undefined ? updates.note : h.note,
+              updatedAt: nowIso,
+            };
+          }
+          // اگر این سابقه به «فعال» تغییر داده شد، سایر سوابق فعال قبلی همین پرسنل به «جایگزین‌شده» تغییر کنند تا تعارض رخ ندهد
+          if (updates.status === 'active' && h.status === 'active') {
+            return { ...h, status: 'replaced' as const, updatedAt: nowIso };
+          }
+          return h;
+        });
+        return reconcileEmployeeContractState({ ...emp, contractHistory: nextHistory }, prev.contracts);
+      }),
+    }));
+  };
+
+  // حذف ایمن (در صورت نبود وابستگی مالی/کارکردی) یا ابطال کنترل‌شده (cancelled) یک رکورد در تاریخچه قرارداد پرسنل
+  const handleDeleteOrCancelEmployeeContractAssignment = (
+    empId: string,
+    assignmentId: string,
+    mode: 'delete' | 'cancel',
+    cancellationReason?: string
+  ) => {
+    setDb((prev) => ({
+      ...prev,
+      employees: prev.employees.map((emp) => {
+        if (emp.id !== empId) return emp;
+        const target = (emp.contractHistory || []).find((h) => h.id === assignmentId);
+        if (!target) return emp;
+
+        const dep = checkContractAssignmentDependencies({
+          employeeId: emp.id,
+          assignment: target,
+          finalizedPayslips: prev.finalizedPayslips,
+          attendanceRecords: prev.attendanceRecords,
+        });
+
+        const nowIso = new Date().toISOString();
+        let nextHistory: EmployeeContractAssignment[];
+
+        if (mode === 'delete' && !dep.hasDependencies) {
+          nextHistory = (emp.contractHistory || []).filter((h) => h.id !== assignmentId);
+          // اگر سابقه حذف‌شده «فعال» بوده و سابقه قبلی جایگزین‌شده وجود دارد، آخرین سابقه جایگزین‌شده مجدداً فعال شود
+          const hasAnyActive = nextHistory.some((h) => h.status === 'active');
+          if (target.status === 'active' && !hasAnyActive && nextHistory.length > 0) {
+            for (let i = nextHistory.length - 1; i >= 0; i--) {
+              if (nextHistory[i].status === 'replaced') {
+                nextHistory = nextHistory.map((h, idx) =>
+                  idx === i ? { ...h, status: 'active' as const, updatedAt: nowIso } : h
+                );
+                break;
+              }
+            }
+          }
+        } else {
+          // ابطال کنترل‌شده با حفظ کامل سوابق فیش‌ها و گزارش‌های مالی
+          nextHistory = (emp.contractHistory || []).map((h) =>
+            h.id === assignmentId
+              ? {
+                  ...h,
+                  status: 'cancelled' as const,
+                  cancelledAt: nowIso,
+                  cancellationReason:
+                    (cancellationReason || '').trim() || 'ابطال کنترل‌شده با حفظ سوابق مالی',
+                  updatedAt: nowIso,
+                }
+              : h
+          );
+        }
+
+        return reconcileEmployeeContractState({ ...emp, contractHistory: nextHistory }, prev.contracts);
+      }),
+    }));
   };
 
   const handleToggleEmployeeActive = (empId: string) => {
@@ -1677,7 +1777,9 @@ export default function App() {
               employees={db.employees}
               contracts={db.contracts}
               finalizedPayslips={db.finalizedPayslips}
+              attendanceRecords={db.attendanceRecords}
               currentLaw={currentLaw}
+              selectedYear={selectedYear}
               selectedWorkshopId={selectedWorkshopId}
               onSelectWorkshop={setSelectedWorkshopId}
               onAddWorkshop={handleAddWorkshop}
@@ -1686,6 +1788,8 @@ export default function App() {
               onDeleteWorkshop={handleDeleteWorkshop}
               onSaveEmployee={handleSaveEmployee}
               onChangeEmployeeContract={handleChangeEmployeeContract}
+              onUpdateEmployeeContractAssignment={handleUpdateEmployeeContractAssignment}
+              onDeleteOrCancelEmployeeContractAssignment={handleDeleteOrCancelEmployeeContractAssignment}
               onToggleEmployeeActive={handleToggleEmployeeActive}
               onDeleteEmployeeWithoutHistory={handleDeleteEmployeeWithoutHistory}
               onNavigateToContracts={() => handleSelectNavTab('contracts')}
@@ -1700,7 +1804,9 @@ export default function App() {
               employees={db.employees}
               contracts={db.contracts}
               finalizedPayslips={db.finalizedPayslips}
+              attendanceRecords={db.attendanceRecords}
               currentLaw={currentLaw}
+              selectedYear={selectedYear}
               selectedWorkshopId={selectedWorkshopId}
               onSelectWorkshop={setSelectedWorkshopId}
               onAddWorkshop={handleAddWorkshop}
@@ -1709,6 +1815,8 @@ export default function App() {
               onDeleteWorkshop={handleDeleteWorkshop}
               onSaveEmployee={handleSaveEmployee}
               onChangeEmployeeContract={handleChangeEmployeeContract}
+              onUpdateEmployeeContractAssignment={handleUpdateEmployeeContractAssignment}
+              onDeleteOrCancelEmployeeContractAssignment={handleDeleteOrCancelEmployeeContractAssignment}
               onToggleEmployeeActive={handleToggleEmployeeActive}
               onDeleteEmployeeWithoutHistory={handleDeleteEmployeeWithoutHistory}
             />
@@ -1722,7 +1830,7 @@ export default function App() {
               annualLaws={db.annualLaws}
               fiscalYears={db.fiscalYears}
               selectedYear={selectedYear}
-              salaryItemConfigs={db.salaryItemConfigs}
+              salaryItemConfigs={activeSalaryItemConfigs}
               onSaveContract={handleSaveContract}
               onToggleContractActive={handleToggleContractActive}
               onDeleteContract={handleDeleteContract}
@@ -1753,7 +1861,8 @@ export default function App() {
               )}
               fallbackAttendance={currentPayroll?.attendance}
               onSaveAttendance={handleSaveAttendance}
-              salaryItemConfigs={db.salaryItemConfigs}
+              salaryItemConfigs={activeSalaryItemConfigs}
+              salaryItemConfigsByYear={db.salaryItemConfigsByYear}
               salaryItemOverrides={db.salaryItemOverrides}
               loans={db.loans}
               finalizedRecord={db.finalizedPayslips.find(
@@ -1770,6 +1879,7 @@ export default function App() {
               onFinalizePayslip={handleFinalizePayslip}
               onOpenLoansModule={() => setActiveTab('loans')}
               currentLaw={currentLaw}
+              annualLaws={db.annualLaws}
             />
           )}
 

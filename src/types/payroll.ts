@@ -143,6 +143,20 @@ export interface ContractInsuranceOptions {
   insuranceReason?: string;
 }
 
+export type ContractAssignmentStatus =
+  | 'active'
+  | 'expired'
+  | 'replaced'
+  | 'terminated'
+  | 'cancelled';
+
+export interface ContractAssignmentDependencyCheck {
+  hasDependencies: boolean;
+  finalizedPayslipCount: number;
+  attendanceRecordCount: number;
+  dependentPeriods: string[];
+}
+
 export interface EmployeeContractAssignment {
   id: string;
   contractId: string;
@@ -150,13 +164,17 @@ export interface EmployeeContractAssignment {
   contractCode: string;
   workshopId: string;
   workshopName: string;
-  startDate: string; // تاریخ شروع قرارداد (شمسی)
-  endDate: string; // تاریخ پایان قرارداد (شمسی)
-  status: 'active' | 'expired' | 'replaced' | 'terminated';
+  startDate: string; // تاریخ شروع قرارداد اختصاصی این پرسنل (شمسی)
+  endDate: string; // تاریخ پایان قرارداد اختصاصی این پرسنل (شمسی)
+  status: ContractAssignmentStatus;
   /** وضعیت مستقل بیمه تأمین اجتماعی مختص همین قرارداد (بدون اثر بر قراردادها و فیش‌های دیگر) */
   insuranceApplied?: boolean;
   insuranceBasis?: PerContractInsuranceBasis;
   insuranceReason?: string;
+  /** اطلاعات ابطال کنترل‌شده (در صورت وجود سوابق مالی/فیش نهایی که مانع حذف فیزیکی می‌شود) */
+  cancelledAt?: string;
+  cancellationReason?: string;
+  updatedAt?: string;
   /** اسنپ‌شات قوانین اختصاصی آیتم‌ها و تنظیمات ساعت کار در لحظه انعقاد قرارداد */
   itemRulesSnapshot?: ContractItemRule[];
   workHoursConfigSnapshot?: EmployeeWorkHoursConfig;

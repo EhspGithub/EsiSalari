@@ -50,8 +50,10 @@ import {
   getShiftRotationPercent,
   LEGAL_WEEKLY_HOURS,
   recalculateFinalizedPayslipWithFrozenContext,
+  resolveAnnualLawForPeriod,
   resolveContractAssignmentForPeriod,
   resolveContractForPeriod,
+  resolveSalaryItemConfigsForYear,
 } from '../utils/payrollEngine';
 import {
   formatToman,
@@ -89,6 +91,7 @@ interface AttendanceAndItemsViewProps {
   fallbackAttendance?: AttendanceRecord;
   onSaveAttendance: (att: AttendanceRecord, options: SaveAttendanceOptions) => void;
   salaryItemConfigs: SalaryItemConfig[];
+  salaryItemConfigsByYear?: Record<number, SalaryItemConfig[]>;
   salaryItemOverrides: EmployeeSalaryItemOverride[];
   loans: EmployeeLoan[];
   finalizedRecord?: FinalizedPayslipRecord;
@@ -106,6 +109,7 @@ interface AttendanceAndItemsViewProps {
   onFinalizePayslip?: (payroll: CalculatedPayrollResult) => void;
   onOpenLoansModule?: () => void;
   currentLaw: AnnualLaw;
+  annualLaws?: Record<number, AnnualLaw>;
 }
 
 const CONTRACT_TYPE_LABELS: Record<string, string> = {
@@ -135,8 +139,8 @@ function buildInitialDraft(
     dailyWorkHours: dailyHours,
     workingDaysPerWeek,
     workingDaysList,
-    contractStartDate: employee?.contractStartDate || contract?.validFrom,
-    contractEndDate: employee?.contractEndDate || contract?.validTo,
+    contractStartDate: contract?.validFrom || employee?.contractStartDate,
+    contractEndDate: contract?.validTo || employee?.contractEndDate,
     hireDate: employee?.hireDate || employee?.startDate,
   });
 
@@ -215,6 +219,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   fallbackAttendance,
   onSaveAttendance,
   salaryItemConfigs,
+  salaryItemConfigsByYear,
   salaryItemOverrides,
   loans,
   finalizedRecord,
@@ -227,6 +232,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   onFinalizePayslip,
   onOpenLoansModule,
   currentLaw,
+  annualLaws,
 }) => {
   const [viewStep, setViewStep] = useState<'list' | 'form'>(() =>
     openFormSignal > 0 && !highlightedTarget ? 'form' : 'list'
@@ -319,9 +325,23 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
         : resolvedContractAssignment,
     [finalizedRecord, resolvedContractAssignment]
   );
+  const periodAnnualLaw = useMemo(
+    () => (annualLaws ? resolveAnnualLawForPeriod(selectedYear, annualLaws, fiscalYears) : currentLaw),
+    [annualLaws, selectedYear, fiscalYears, currentLaw]
+  );
+  const periodSalaryItemConfigs = useMemo(
+    () =>
+      resolveSalaryItemConfigsForYear(
+        selectedYear,
+        salaryItemConfigsByYear,
+        salaryItemConfigs,
+        periodAnnualLaw
+      ),
+    [selectedYear, salaryItemConfigsByYear, salaryItemConfigs, periodAnnualLaw]
+  );
   const effectiveLawForPeriod = useMemo(
-    () => (finalizedRecord ? finalizedRecord.snapshot.law : currentLaw),
-    [finalizedRecord, currentLaw]
+    () => (finalizedRecord ? finalizedRecord.snapshot.law : periodAnnualLaw),
+    [finalizedRecord, periodAnnualLaw]
   );
 
   const employeeWorkshop = useMemo(() => {
@@ -464,7 +484,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
         revisedAttendance: effectiveAttDraft,
         loans,
         fallbackContracts: contracts,
-        fallbackItemConfigs: salaryItemConfigs,
+        fallbackItemConfigs: periodSalaryItemConfigs,
         fallbackSalaryItemOverrides: salaryItemOverrides,
       });
     }
@@ -474,8 +494,8 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
       contract: resolvedContract,
       contractAssignment: resolvedContractAssignment,
       attendance: effectiveAttDraft,
-      law: currentLaw,
-      itemConfigs: salaryItemConfigs,
+      law: periodAnnualLaw,
+      itemConfigs: periodSalaryItemConfigs,
       salaryItemOverrides,
       loans,
       finalizedRecord,
@@ -486,9 +506,9 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     resolvedContract,
     resolvedContractAssignment,
     effectiveAttDraft,
-    currentLaw,
+    periodAnnualLaw,
     contracts,
-    salaryItemConfigs,
+    periodSalaryItemConfigs,
     salaryItemOverrides,
     loans,
     finalizedRecord,
@@ -613,8 +633,14 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
           dailyWorkHours: contractDailyHours,
           workingDaysPerWeek: contractWorkingDaysPerWeek,
           workingDaysList: contractWorkingDaysList,
-          contractStartDate: selectedEmployee?.contractStartDate || resolvedContract?.validFrom,
-          contractEndDate: selectedEmployee?.contractEndDate || resolvedContract?.validTo,
+          contractStartDate:
+            resolvedContractAssignment?.startDate ||
+            resolvedContract?.validFrom ||
+            selectedEmployee?.contractStartDate,
+          contractEndDate:
+            resolvedContractAssignment?.endDate ||
+            resolvedContract?.validTo ||
+            selectedEmployee?.contractEndDate,
           hireDate: selectedEmployee?.hireDate || selectedEmployee?.startDate,
         });
         const prevWasSyncedToDuty =
@@ -732,17 +758,27 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
     const freshPayrollSnapshot =
       mode === 'final'
-        ? calculateMonthlyPayroll({
-            employee: selectedEmployee,
-            workshop: employeeWorkshop,
-            contract: resolvedContract,
-            attendance: normalizedRecord,
-            law: currentLaw,
-            itemConfigs: salaryItemConfigs,
-            salaryItemOverrides,
-            loans,
-            finalizedRecord: undefined,
-          })
+        ? editingFinalizedUnlocked && finalizedRecord
+          ? recalculateFinalizedPayslipWithFrozenContext({
+              finalizedRecord,
+              revisedAttendance: normalizedRecord,
+              loans,
+              fallbackContracts: contracts,
+              fallbackItemConfigs: periodSalaryItemConfigs,
+              fallbackSalaryItemOverrides: salaryItemOverrides,
+            })
+          : calculateMonthlyPayroll({
+              employee: selectedEmployee,
+              workshop: employeeWorkshop,
+              contract: resolvedContract,
+              contractAssignment: resolvedContractAssignment,
+              attendance: normalizedRecord,
+              law: periodAnnualLaw,
+              itemConfigs: periodSalaryItemConfigs,
+              salaryItemOverrides,
+              loans,
+              finalizedRecord: undefined,
+            })
         : undefined;
 
     onSaveAttendance(normalizedRecord, {
