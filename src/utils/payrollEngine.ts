@@ -5448,5 +5448,162 @@ export function runAllTwentyTestScenarios(
     actualSummary: `بی‌وابستگی=${!depCheckUnused.hasDependencies} | دارای فیش=${depCheckUsed.finalizedPayslipCount} | وضعیت انتخاب‌شده=${resolved45IgnoresCancelled?.status}`,
   });
 
+  // ۴۶: ویرایش وضعیت بیمه در تاریخچه قراردادهای پرسنلی (قرارداد فعال و قبلی) — ایزوله از سایر پرسنل و بدون تغییر فیش‌های نهایی‌شده
+  const prevInactiveAssign46: EmployeeContractAssignment = {
+    ...usedAssignment45,
+    id: 'his-46-prev-inactive',
+    contractId: sharedTemplate43.id,
+    contractTitle: sharedTemplate43.title,
+    contractCode: sharedTemplate43.code,
+    startDate: '1404/07/01',
+    endDate: '1404/12/29',
+    status: 'replaced',
+    insuranceApplied: false,
+    insuranceBasis: 'retired_exempt',
+    insuranceReason: 'حکم بازنشستگی اولیه',
+  };
+  const activeAssign46: EmployeeContractAssignment = {
+    ...usedAssignment45,
+    id: 'his-46-active',
+    contractId: sharedTemplate43.id,
+    contractTitle: sharedTemplate43.title,
+    contractCode: sharedTemplate43.code,
+    startDate: '1405/01/01',
+    endDate: '1405/06/31',
+    status: 'active',
+    insuranceApplied: false,
+    insuranceBasis: 'by_agreement',
+    insuranceReason: 'توافق اولیه پیش از برقراری بیمه',
+  };
+  const emp46Target: Employee = {
+    ...emp45Guard,
+    id: 'emp-46-target',
+    fullName: 'مریم کاظمی',
+    currentContractId: sharedTemplate43.id,
+    contractStartDate: '1405/01/01',
+    contractEndDate: '1405/06/31',
+    contractHistory: [prevInactiveAssign46, activeAssign46],
+  };
+  const emp46PeerSameTemplate: Employee = {
+    ...emp45Guard,
+    id: 'emp-46-peer',
+    fullName: 'حسین رضایی',
+    currentContractId: sharedTemplate43.id,
+    contractStartDate: '1405/01/01',
+    contractEndDate: '1405/06/31',
+    contractHistory: [
+      {
+        ...activeAssign46,
+        id: 'his-46-peer-active',
+        insuranceApplied: false,
+        insuranceBasis: 'retired_exempt',
+        insuranceReason: 'بازنشسته مستقل',
+      },
+    ],
+  };
+  const att46Ordibehesht = makeAtt({
+    employeeId: emp46Target.id,
+    year: 1405,
+    month: 2,
+    actualWorkDays: 31,
+    standardMonthDays: 31,
+    calculationBaseDays: 31,
+  });
+  const att46Aban = makeAtt({
+    employeeId: emp46Target.id,
+    year: 1404,
+    month: 8,
+    actualWorkDays: 30,
+    standardMonthDays: 30,
+    calculationBaseDays: 30,
+  });
+  // محاسبه اولیه (هر دو بدون بیمه) و نهایی‌سازی فیش فروردین/اردیبهشت پیش از تغییر
+  const pay46BeforeActive = calculateMonthlyPayroll({
+    employee: emp46Target,
+    workshop,
+    contract: sharedTemplate43,
+    contractAssignment: resolveContractAssignmentForPeriod(emp46Target, 1405, 2),
+    attendance: att46Ordibehesht,
+    law: law1405Ref,
+    itemConfigs: baseConfigs,
+    loans: [],
+  });
+  const finalized46BeforeEdit: FinalizedPayslipRecord = {
+    ...finalized45Used,
+    id: 'fin-46-ordibehesht',
+    employeeId: emp46Target.id,
+    year: 1405,
+    month: 2,
+    snapshot: pay46BeforeActive,
+  };
+  // ویرایش وضعیت بیمه هر دو سابقه (فعال و غیرفعال قبلی) صرفاً برای emp46Target از عدم اعمال بیمه -> اعمال بیمه
+  const emp46AfterInsuranceEdit: Employee = {
+    ...emp46Target,
+    contractHistory: emp46Target.contractHistory.map((h) => ({
+      ...h,
+      insuranceApplied: true,
+      insuranceBasis: 'statutory',
+      insuranceReason: undefined,
+    })),
+  };
+  const pay46ActiveLiveAfterEdit = calculateMonthlyPayroll({
+    employee: emp46AfterInsuranceEdit,
+    workshop,
+    contract: sharedTemplate43,
+    contractAssignment: resolveContractAssignmentForPeriod(emp46AfterInsuranceEdit, 1405, 2),
+    attendance: att46Ordibehesht,
+    law: law1405Ref,
+    itemConfigs: baseConfigs,
+    loans: [],
+  });
+  const pay46InactiveLiveAfterEdit = calculateMonthlyPayroll({
+    employee: emp46AfterInsuranceEdit,
+    workshop,
+    contract: sharedTemplate43,
+    contractAssignment: resolveContractAssignmentForPeriod(emp46AfterInsuranceEdit, 1404, 8),
+    attendance: att46Aban,
+    law: law1404For44,
+    itemConfigs: baseConfigs,
+    loans: [],
+  });
+  const pay46FinalizedUnchanged = calculateMonthlyPayroll({
+    employee: emp46AfterInsuranceEdit,
+    workshop,
+    contract: sharedTemplate43,
+    contractAssignment: resolveContractAssignmentForPeriod(emp46AfterInsuranceEdit, 1405, 2),
+    attendance: att46Ordibehesht,
+    law: law1405Ref,
+    itemConfigs: baseConfigs,
+    loans: [],
+    finalizedRecord: finalized46BeforeEdit,
+  });
+  const pay46PeerUnchanged = calculateMonthlyPayroll({
+    employee: emp46PeerSameTemplate,
+    workshop,
+    contract: sharedTemplate43,
+    contractAssignment: resolveContractAssignmentForPeriod(emp46PeerSameTemplate, 1405, 2),
+    attendance: { ...att46Ordibehesht, employeeId: emp46PeerSameTemplate.id },
+    law: law1405Ref,
+    itemConfigs: baseConfigs,
+    loans: [],
+  });
+  results.push({
+    id: 46,
+    title: '۴۶. ویرایش وضعیت بیمه در سوابق قرارداد فعال و قبلی (ایزولاسیون کامل پرسنل + حفظ فیش‌های نهایی‌شده)',
+    passed:
+      pay46BeforeActive.workerInsurance === 0 &&
+      pay46ActiveLiveAfterEdit.workerInsurance > 0 &&
+      pay46ActiveLiveAfterEdit.insuranceAppliedSnapshot === true &&
+      pay46InactiveLiveAfterEdit.workerInsurance > 0 &&
+      pay46InactiveLiveAfterEdit.insuranceAppliedSnapshot === true &&
+      pay46FinalizedUnchanged.workerInsurance === 0 &&
+      pay46FinalizedUnchanged.isFinalized === true &&
+      pay46PeerUnchanged.workerInsurance === 0 &&
+      pay46PeerUnchanged.insuranceAppliedSnapshot === false,
+    expectedSummary:
+      'پس از تغییر بیمه هر رکورد به «اعمال بیمه»، محاسبه زنده قرارداد فعال و قبلی مشمول بیمه می‌شود، اما فیش نهایی‌شده گذشته و پرسنل هم‌الگو بدون تغییر می‌مانند',
+    actualSummary: `قبل=${pay46BeforeActive.workerInsurance} | زنده فعال=${pay46ActiveLiveAfterEdit.workerInsurance} | زنده قبلی=${pay46InactiveLiveAfterEdit.workerInsurance} | فیش نهایی=${pay46FinalizedUnchanged.workerInsurance} | پرسنل دیگر=${pay46PeerUnchanged.workerInsurance}`,
+  });
+
   return results;
 }

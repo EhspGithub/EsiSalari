@@ -10,7 +10,7 @@ const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
 const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
-const version = pkg.version || '1.26.0';
+const version = pkg.version || '1.27.0';
 
 console.log(`Building self-contained offline standalone HTML for v${version}...`);
 

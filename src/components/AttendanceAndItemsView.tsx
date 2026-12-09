@@ -2712,9 +2712,9 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
             <div className="p-3.5 sm:p-4 space-y-3">
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-2.5 text-xs">
-              <div className="px-2.5 sm:px-3 py-2 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 flex items-center justify-between gap-1.5">
-                <span className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-2.5 text-xs">
+              <div className="px-2.5 sm:px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-1.5">
+                <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
                   ۱. کسری برنامه‌ریزی کارفرما (معاف):
                 </span>
                 <strong className="text-xs sm:text-sm font-extrabold text-emerald-700 dark:text-emerald-300 tabular-nums shrink-0">
@@ -2731,7 +2731,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 </strong>
               </div>
 
-              <div className="col-span-2 sm:col-span-1 px-2.5 sm:px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-1.5">
+              <div className="px-2.5 sm:px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-1.5">
                 <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
                   ۵. کسری تعیین‌تکلیف‌نشده:
                 </span>
@@ -2832,50 +2832,37 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
             {/* توضیحات شفاف و ساختاریافته محاسبات دوره (فرم H) */}
             {livePayroll.structuredExplanations && livePayroll.structuredExplanations.length > 0 && (
-              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/40 p-3 sm:p-3.5 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-1.5 pb-1.5 border-b border-slate-200/80 dark:border-slate-700/80">
-                  <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-extrabold text-[#163B6D] dark:text-sky-300">
-                    <Info className="w-3.5 h-3.5 shrink-0" />
-                    <span>گزارش شفاف توضیحات محاسباتی دوره</span>
-                  </div>
-                  <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                    به‌روزرسانی زنده بر اساس اطلاعات کارکرد و قرارداد
-                  </span>
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3 sm:p-3.5 space-y-2">
+                <div className="flex items-center gap-1.5 pb-1.5 border-b border-slate-200/80 dark:border-slate-700/80 text-[11px] sm:text-xs font-extrabold text-[#163B6D] dark:text-sky-300">
+                  <Info className="w-3.5 h-3.5 shrink-0" />
+                  <span>توضیحات محاسباتی دوره</span>
                 </div>
                 <div className="space-y-1.5">
                   {livePayroll.structuredExplanations.map((exp) => {
-                    const isGreen = exp.tone === 'green' || exp.category === 'friday_rest';
                     const isWarning = exp.tone === 'warning';
-                    const isInfo = exp.tone === 'info';
                     return (
                       <div
                         key={exp.key}
                         className={`rounded-lg px-3 py-2 text-[11px] sm:text-xs leading-relaxed break-words ${
-                          isGreen
-                            ? 'bg-emerald-50/95 dark:bg-emerald-950/45 border border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
-                            : isWarning
+                          isWarning
                             ? 'bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 text-amber-950 dark:text-amber-200'
-                            : isInfo
-                            ? 'bg-white dark:bg-slate-900/70 border border-blue-200/80 dark:border-blue-900/70 text-slate-800 dark:text-slate-200'
                             : 'bg-white dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-700/70 text-slate-700 dark:text-slate-200'
                         }`}
                       >
                         {exp.category === 'attendance' || exp.category === 'part_time' ? (
-                          <p className="font-semibold tabular-nums">{exp.text}</p>
+                          <p className="tabular-nums">{exp.text}</p>
                         ) : (
                           <p className="tabular-nums">
-                            <strong
+                            <span
                               className={
-                                isGreen
-                                  ? 'text-emerald-800 dark:text-emerald-300 font-extrabold'
-                                  : isWarning
-                                  ? 'text-amber-900 dark:text-amber-300 font-extrabold'
-                                  : 'text-[#163B6D] dark:text-sky-300 font-extrabold'
+                                isWarning
+                                  ? 'text-amber-900 dark:text-amber-300 font-bold'
+                                  : 'text-slate-900 dark:text-slate-100 font-bold'
                               }
                             >
                               {exp.title}:
-                            </strong>{' '}
-                            <span className={isGreen ? 'font-semibold' : ''}>{exp.text}</span>
+                            </span>{' '}
+                            <span>{exp.text}</span>
                           </p>
                         )}
                       </div>
@@ -2910,14 +2897,9 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               </div>
 
               <div>
-                <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
-                  <label className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                    توضیحات کارکرد و درج در پاورقی فیش حقوقی
-                  </label>
-                  <span className="text-[10px] font-semibold text-indigo-700 dark:text-indigo-300">
-                    همگام‌سازی خودکار با شرح رویدادهای محاسباتی فیش
-                  </span>
-                </div>
+                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                  توضیحات کارکرد و درج در پاورقی فیش حقوقی
+                </label>
                 <textarea
                   rows={4}
                   disabled={isLocked}
@@ -2928,12 +2910,9 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                       description: e.target.value,
                     }))
                   }
-                  placeholder="توضیحات محاسباتی دوره به‌صورت خودکار منتقل می‌شود و قابل ویرایش و تکمیل است..."
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold leading-relaxed resize-y disabled:opacity-60"
+                  placeholder="توضیحات کارکرد (قابل ویرایش و تکمیل)..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs leading-relaxed resize-y disabled:opacity-60"
                 />
-                <p className="text-[10px] text-slate-500 mt-1 leading-relaxed">
-                  شرح محاسبات فیش به‌صورت خودکار در این کادر درج و در محاسبات مجدد بدون تکرار به‌روزرسانی می‌شود؛ یادداشت‌های دستی و اصلاحات شما حفظ می‌گردند.
-                </p>
               </div>
             </div>
             </div>
