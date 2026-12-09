@@ -1615,7 +1615,13 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                       <option value="normal">عادی (پلکانی)</option>
                       <option value="free_zone">معاف مناطق آزاد / ویژه</option>
                       <option value="veteran_exempt">معاف ایثارگری (ماده ۵۶)</option>
+                      <option value="employer_discretion">معاف با صلاحدید کارفرما</option>
                     </select>
+                    {empForm.taxExemptionStatus === 'employer_discretion' && (
+                      <p className="text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300 mt-1 leading-relaxed">
+                        با انتخاب این گزینه، تمام اقلام حقوق و مزایای این شخص در تب «حقوق و مزایای اشخاص» به‌صورت خودکار از حالت مشمول مالیات خارج می‌شوند.
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label className="block text-xs font-bold mb-1">شماره شبا (IBAN)</label>

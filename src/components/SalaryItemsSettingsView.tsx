@@ -191,7 +191,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
         'error',
         `اطلاعات قانونی سال ${toPersianDigits(
           selectedYear
-        )} در منوی «بیمه، مالیات و قوانین» ثبت نشده است. لطفاً ابتدا مقادیر قانونی این سال را در منوی شماره ۸ ثبت یا بروزرسانی و ذخیره نمایید (هیچ عدد حدسی یا مربوط به سال دیگر درج نشد).`
+        )} در منوی «مرجع قوانین و نرخ‌ها» ثبت نشده است. لطفاً ابتدا مقادیر قانونی این سال را در منوی شماره ۸ ثبت یا بروزرسانی و ذخیره نمایید (هیچ عدد حدسی یا مربوط به سال دیگر درج نشد).`
       );
       return;
     }
@@ -207,7 +207,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
       'success',
       `اطلاعات حقوق و مزایای سال ${toPersianDigits(
         selectedYear
-      )} با موفقیت از مرجع مرکزی «بیمه، مالیات و قوانین» بارگذاری و همگام‌سازی شد.`
+      )} با موفقیت از مرجع مرکزی «مرجع قوانین و نرخ‌ها» بارگذاری و همگام‌سازی شد.`
     );
   };
 
@@ -838,7 +838,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition-colors cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>برگزاری</span>
+                <span>بارگذاری قوانین و نرخ‌ها از منوی مرجع قوانین</span>
               </button>
 
               {/* چک‌باکس نمایش توضیحات در تب اول */}
@@ -855,7 +855,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
               {showTab1Descriptions && (
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
                   {currentYearLaw
-                    ? `متصل به بخشنامه سال ${toPersianDigits(selectedYear)} در منوی «بیمه، مالیات و قوانین»`
+                    ? `متصل به بخشنامه سال ${toPersianDigits(selectedYear)} در منوی «مرجع قوانین و نرخ‌ها»`
                     : `اطلاعات قانونی سال ${toPersianDigits(selectedYear)} هنوز در منوی شماره ۸ ثبت نشده است`}
                 </span>
               )}
@@ -884,20 +884,25 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                   className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3.5 shadow-xs space-y-3 text-xs"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-black text-slate-900 dark:text-white text-sm">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-black text-slate-900 dark:text-white text-sm text-right">
                           {item.title}
                         </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
-                            isEarning
-                              ? 'bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300'
-                              : 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300'
-                          }`}
-                        >
-                          {isEarning ? 'مزایا / پرداختی' : 'کسورات'}
-                        </span>
+                        <div className="flex flex-wrap items-center justify-end gap-1.5 mr-auto">
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                              isEarning
+                                ? 'bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300'
+                                : 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300'
+                            }`}
+                          >
+                            {isEarning ? 'مزایا / پرداختی' : 'کسورات'}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                            {CALC_TYPE_LABELS[item.calcType] || 'ماهانه'}
+                          </span>
+                        </div>
                       </div>
                       {showTab1Descriptions && (
                         <div className="text-[11px] text-slate-500 mt-1">
@@ -1019,24 +1024,26 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                         key={item.id}
                         className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
                       >
-                        {/* ستون ۱: عنوان و دسته‌بندی + مستند قانونی زیر عنوان */}
+                        {/* ستون ۱: عنوان در سمت راست و کارت‌های دسته‌بندی و دوره در سمت چپ + مستند قانونی زیر عنوان */}
                         <td className="py-3 px-4">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-black text-slate-900 dark:text-white text-xs sm:text-sm">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <span className="font-black text-slate-900 dark:text-white text-xs sm:text-sm text-right">
                               {item.title}
                             </span>
-                            <span
-                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
-                                isEarning
-                                  ? 'bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800'
-                                  : 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800'
-                              }`}
-                            >
-                              {isEarning ? 'مزایا / پرداختی' : 'کسورات'}
-                            </span>
-                            <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                              {CALC_TYPE_LABELS[item.calcType] || 'ماهانه'}
-                            </span>
+                            <div className="flex flex-wrap items-center justify-end gap-1.5 mr-auto">
+                              <span
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                                  isEarning
+                                    ? 'bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800'
+                                    : 'bg-rose-50 text-rose-800 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800'
+                                }`}
+                              >
+                                {isEarning ? 'مزایا / پرداختی' : 'کسورات'}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                                {CALC_TYPE_LABELS[item.calcType] || 'ماهانه'}
+                              </span>
+                            </div>
                           </div>
                           {showTab1Descriptions && (
                             <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1.5">
@@ -1672,6 +1679,16 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                     </span>
                   </div>
                 </div>
+                {selectedPerson.taxExemptionStatus === 'employer_discretion' && (
+                  <div className="col-span-2 sm:col-span-3 lg:col-span-6 bg-emerald-50/90 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-3.5 py-2.5 rounded-xl flex items-center justify-between gap-2 text-emerald-900 dark:text-emerald-200">
+                    <div className="flex items-center gap-2 font-bold">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>
+                        وضعیت معافیت مالیاتی این شخص «معاف با صلاحدید کارفرما» است؛ تمام اقلام حقوق و مزایای وی به‌صورت خودکار از حالت مشمول مالیات خارج شده‌اند.
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1715,7 +1732,11 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                     ? personOv.isInsurable
                     : baseItem.isInsurable;
                 const effectiveTaxable =
-                  personOv?.isTaxable !== undefined ? personOv.isTaxable : baseItem.isTaxable;
+                  selectedPerson.taxExemptionStatus === 'employer_discretion'
+                    ? false
+                    : personOv?.isTaxable !== undefined
+                    ? personOv.isTaxable
+                    : baseItem.isTaxable;
                 const effectiveShowInPayslip =
                   personOv?.showInPayslip !== undefined
                     ? personOv.showInPayslip
@@ -1938,7 +1959,9 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                           ? personOv.isInsurable
                           : baseItem.isInsurable;
                       const effectiveTaxable =
-                        personOv?.isTaxable !== undefined
+                        selectedPerson.taxExemptionStatus === 'employer_discretion'
+                          ? false
+                          : personOv?.isTaxable !== undefined
                           ? personOv.isTaxable
                           : baseItem.isTaxable;
                       const effectiveShowInPayslip =

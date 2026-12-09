@@ -1107,7 +1107,7 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
     setFormLaw(finalLaw);
     setHasUnsavedChanges(false);
     setSaveToast(
-      `اطلاعات ۳۷ گانه بیمه، مالیات و قوانین سال ${toPersianDigits(activeYear)} با موفقیت در مرجع مرکزی ذخیره شد (تغییرات دستی در بروزرسانی‌های بعدی اینترنتی محافظت می‌شوند).`
+      `اطلاعات ۳۷ گانه مرجع قوانین و نرخ‌های سال ${toPersianDigits(activeYear)} با موفقیت در مرجع مرکزی ذخیره شد (تغییرات دستی در بروزرسانی‌های بعدی اینترنتی محافظت می‌شوند).`
     );
     setTimeout(() => setSaveToast(null), 4500);
   };
@@ -1420,7 +1420,7 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm sm:text-base font-extrabold text-white">
-                  مرجع مرکزی بیمه، مالیات و قوانین سالانه
+                  مرجع قوانین و نرخ‌ها
                 </h2>
                 <span
                   className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-bold border ${overallStatusBadge.className}`}
