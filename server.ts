@@ -144,7 +144,7 @@ const OFFICIAL_CIRCULARS: Record<number, Record<string, any>> = {
     year: 1405,
     minDailyWage: 554185,
     minMonthlyWage: 16625550,
-    hourlyWage: 75570,
+    hourlyWage: 75571,
     baseWeeklyHours: 44,
     baseMonthlyHours: 220,
     housingAllowance: 3000000,
@@ -152,8 +152,8 @@ const OFFICIAL_CIRCULARS: Record<number, Record<string, any>> = {
     marriageAllowance: 1000000,
     childAllowancePerChild: 1662555,
     maxChildrenAllowanceCount: 'بدون محدودیت تعداد فرزند (ماده ۲۱ قانون حمایت از خانواده و جوانی جمعیت)',
-    dailySeveranceBase: 12500,
-    monthlySeveranceBase: 375000,
+    dailySeveranceBase: 16667,
+    monthlySeveranceBase: 500000,
     workerInsuranceRate: 7,
     employerInsuranceRate: 20,
     unemploymentInsuranceRate: 3,
@@ -195,7 +195,7 @@ const OFFICIAL_CIRCULARS: Record<number, Record<string, any>> = {
     sourceReference: 'وزارت تعاون، کار و رفاه اجتماعی — مصوبه شورای عالی کار، سازمان تأمین اجتماعی و سازمان امور مالیاتی (۱۴۰۵)',
     circularNumber: 'بخشنامه مزد ۱۴۰۵ / شماره ۳۱۰۴۵۲',
     effectiveDate: '۱۴۰۵/۰۱/۰۱',
-    summaryText: 'دریافت کامل ۳۷ ردیف قانونی سال ۱۴۰۵ از مراجع رسمی (حداقل مزد روزانه ۵۵۴,۱۸۵ تومان، مزد ماهانه ۱۶,۶۲۵,۵۵۰ تومان، حق مسکن ۳,۰۰۰,۰۰۰ تومان، بن کارگری ۲,۲۰۰,۰۰۰ تومان، حق تأهل ۱,۰۰۰,۰۰۰ تومان و سقف معافیت مالیاتی ماهانه ۳۶,۰۰۰,۰۰۰ تومان).'
+    summaryText: 'دریافت کامل ۳۷ ردیف قانونی سال ۱۴۰۵ از مراجع رسمی (حداقل مزد روزانه ۵۵۴,۱۸۵ تومان، مزد ماهانه ۱۶,۶۲۵,۵۵۰ تومان، پایه سنوات روزانه ۱۶,۶۶۷ تومان و ماهانه ۳۰ روزه ۵۰۰,۰۰۰ تومان، حق مسکن ۳,۰۰۰,۰۰۰ تومان، بن کارگری ۲,۲۰۰,۰۰۰ تومان، حق تأهل ۱,۰۰۰,۰۰۰ تومان و سقف معافیت مالیاتی ماهانه ۳۶,۰۰۰,۰۰۰ تومان).'
   }
 };
 

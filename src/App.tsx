@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import {
   AnnualLaw,
+  AttendanceDeletionAuditLog,
   AttendanceRecord,
   CalculatedPayrollResult,
   ContractInsuranceOptions,
@@ -68,7 +69,10 @@ import {
   resolveSalaryItemConfigsForYear,
 } from './utils/payrollEngine';
 import { formatToman, getMonthName, toPersianDigits } from './utils/numberToPersianWords';
-import { applyPayrollFinalizationToLoans } from './utils/loanEngine';
+import {
+  applyPayrollFinalizationToLoans,
+  reversePayrollFinalizationFromLoans,
+} from './utils/loanEngine';
 import { PayslipA4View } from './components/PayslipA4View';
 import { LawsCenterView } from './components/LawsCenterView';
 import { WorkshopsAndPersonnelView } from './components/WorkshopsAndPersonnelView';
@@ -1280,6 +1284,196 @@ export default function App() {
     });
   };
 
+  /**
+   * حذف امن رکورد کارکرد (ثبت موقت یا ثبت نهایی) همراه با حذف فیش نهایی متناظر،
+   * برگشت خودکار کسورات قسط وام/مساعده همان ماه و ثبت در تاریخچه حذف کارکردها
+   */
+  const handleDeleteAttendanceRecord = (
+    empId: string,
+    year: number,
+    month: number,
+    reason?: string
+  ) => {
+    setDb((prev) => {
+      const targetAtt = prev.attendanceRecords.find(
+        (a) => a.employeeId === empId && a.year === year && a.month === month
+      );
+      const finalizedId = `${empId}-${year}-${month}`;
+      const targetFin = prev.finalizedPayslips.find((fp) => fp.id === finalizedId);
+      if (!targetAtt && !targetFin) return prev;
+
+      const emp = prev.employees.find((e) => e.id === empId);
+      const ws = prev.workshops.find((w) => w.id === emp?.workshopId);
+      const nowIso = new Date().toISOString();
+
+      const nextAttendanceRecords = prev.attendanceRecords.filter(
+        (a) => !(a.employeeId === empId && a.year === year && a.month === month)
+      );
+      const nextFinalizedPayslips = prev.finalizedPayslips.filter((fp) => fp.id !== finalizedId);
+
+      // برگشت امن کسورات اقساط وام/مساعده مربوط به این دوره در صورت وجود
+      const { updatedLoans: nextLoans, totalReversedAmount } =
+        reversePayrollFinalizationFromLoans(prev.loans, {
+          employeeId: empId,
+          year,
+          month,
+          payslipId: finalizedId,
+          reason:
+            reason?.trim() ||
+            `برگشت خودکار کسر قسط به دلیل حذف کارکرد ${getMonthName(month)} ${toPersianDigits(year)}`,
+          actor: 'مدیر سیستم',
+        });
+
+      // بروزرسانی وضعیت داشتن سابقه فیش نهایی برای کارمند
+      const stillHasFinalized =
+        nextFinalizedPayslips.some((fp) => fp.employeeId === empId) ||
+        nextAttendanceRecords.some(
+          (a) => a.employeeId === empId && (a.status === 'final' || a.isSubmitted)
+        );
+      const nextEmployees = prev.employees.map((e) =>
+        e.id === empId ? { ...e, hasPayrollHistory: stillHasFinalized } : e
+      );
+
+      const previousStatus: 'draft' | 'final' =
+        targetFin || targetAtt?.status === 'final' || targetAtt?.isSubmitted ? 'final' : 'draft';
+
+      const auditEntry: AttendanceDeletionAuditLog = {
+        id: `att-del-${empId}-${year}-${month}-${Date.now()}`,
+        employeeId: empId,
+        employeeName: emp?.fullName || targetFin?.snapshot.employee.fullName || 'کارمند',
+        personnelCode: emp?.personnelCode || targetFin?.snapshot.employee.personnelCode || '—',
+        workshopName: ws?.name || targetFin?.snapshot.workshop.name || '—',
+        year,
+        month,
+        deletedAt: nowIso,
+        deletedBy: 'مدیر سیستم',
+        previousStatus,
+        hadFinalizedPayslip: Boolean(targetFin),
+        previousNetPayable: targetFin?.snapshot.netPayable,
+        reversedLoanDeductionTotal: totalReversedAmount,
+        reason: reason?.trim() || undefined,
+      };
+
+      return {
+        ...prev,
+        attendanceRecords: nextAttendanceRecords,
+        finalizedPayslips: nextFinalizedPayslips,
+        loans: nextLoans,
+        employees: nextEmployees,
+        attendanceDeletionAuditLogs: [
+          auditEntry,
+          ...(prev.attendanceDeletionAuditLogs || []),
+        ],
+      };
+    });
+  };
+
+  /**
+   * بروزرسانی گروهی محاسبات کارکردهای انتخاب‌شده بر اساس آخرین مقادیر مرجع قانونی و تنظیمات حقوق
+   */
+  const handleBatchRefreshAttendanceCalculations = (
+    items: Array<{
+      attendance: AttendanceRecord;
+      payrollSnapshot: CalculatedPayrollResult;
+    }>
+  ) => {
+    if (!items || items.length === 0) return;
+    setDb((prev) => {
+      const nowIso = new Date().toISOString();
+      let nextAttendance = [...prev.attendanceRecords];
+      let nextFinalized = [...prev.finalizedPayslips];
+      let nextLoans = [...prev.loans];
+      const finalizedEmployeeIds = new Set<string>();
+
+      for (const item of items) {
+        const att = item.attendance;
+        const isFinal = att.status === 'final' || att.isSubmitted;
+        const normalizedAtt: AttendanceRecord = {
+          ...att,
+          status: isFinal ? 'final' : 'draft',
+          payslipDraftStatus: isFinal ? 'final' : 'draft',
+          isSubmitted: Boolean(isFinal),
+          submittedAt: isFinal ? att.submittedAt || nowIso : att.submittedAt,
+          isSeedData: false,
+        };
+
+        const idx = nextAttendance.findIndex(
+          (a) =>
+            a.employeeId === normalizedAtt.employeeId &&
+            a.year === normalizedAtt.year &&
+            a.month === normalizedAtt.month
+        );
+        if (idx >= 0) {
+          nextAttendance[idx] = normalizedAtt;
+        } else {
+          nextAttendance.push(normalizedAtt);
+        }
+
+        const finalizedId = `${normalizedAtt.employeeId}-${normalizedAtt.year}-${normalizedAtt.month}`;
+        const existingFinIdx = nextFinalized.findIndex((fp) => fp.id === finalizedId);
+
+        if (isFinal || existingFinIdx >= 0) {
+          finalizedEmployeeIds.add(normalizedAtt.employeeId);
+          const emp = prev.employees.find((e) => e.id === normalizedAtt.employeeId);
+          const ws = prev.workshops.find((w) => w.id === emp?.workshopId);
+          const frozenSnapshot: CalculatedPayrollResult = {
+            ...item.payrollSnapshot,
+            attendance: normalizedAtt,
+            workshopLogoSnapshot: ws?.logoDataUrl ?? null,
+            stampAndSignatureSnapshot: ws?.stampAndSignature
+              ? { ...ws.stampAndSignature }
+              : null,
+            isFinalized: true,
+            finalizedAt: nowIso,
+          };
+          const finRecord: FinalizedPayslipRecord = {
+            id: finalizedId,
+            employeeId: normalizedAtt.employeeId,
+            workshopId: emp?.workshopId || item.payrollSnapshot.workshop.id,
+            year: normalizedAtt.year,
+            month: normalizedAtt.month,
+            finalizedAt: nowIso,
+            snapshot: frozenSnapshot,
+            isSeedData: false,
+          };
+          if (existingFinIdx >= 0) {
+            nextFinalized[existingFinIdx] = finRecord;
+          } else {
+            nextFinalized = [finRecord, ...nextFinalized];
+          }
+
+          nextLoans = applyPayrollFinalizationToLoans(nextLoans, {
+            employeeId: normalizedAtt.employeeId,
+            year: normalizedAtt.year,
+            month: normalizedAtt.month,
+            payslipId: finalizedId,
+            approvedDeductions: (item.payrollSnapshot.facilityDeductions || []).map((f) => ({
+              loanId: f.loanId,
+              installmentId: f.installmentId,
+              amount: f.amount,
+            })),
+            isRevision: true,
+            revisionReason:
+              normalizedAtt.manualAdjustmentReason ||
+              'بروزرسانی محاسبات بر اساس آخرین مقادیر مرجع قانونی و تنظیمات حقوق',
+          });
+        }
+      }
+
+      const nextEmployees = prev.employees.map((e) =>
+        finalizedEmployeeIds.has(e.id) ? { ...e, hasPayrollHistory: true } : e
+      );
+
+      return {
+        ...prev,
+        attendanceRecords: nextAttendance,
+        finalizedPayslips: nextFinalized,
+        loans: nextLoans,
+        employees: nextEmployees,
+      };
+    });
+  };
+
   // هندلرهای ماژول تنظیم حقوق و ساعت کار (منوی شماره ۷)
   const handleUpdateSalaryItemConfig = (updated: SalaryItemConfig) => {
     setDb((prev) => {
@@ -1903,6 +2097,9 @@ export default function App() {
               onOpenLoansModule={() => setActiveTab('loans')}
               currentLaw={currentLaw}
               annualLaws={db.annualLaws}
+              onDeleteAttendance={handleDeleteAttendanceRecord}
+              onBatchRefreshCalculations={handleBatchRefreshAttendanceCalculations}
+              deletionAuditLogs={db.attendanceDeletionAuditLogs || []}
             />
           )}
 
