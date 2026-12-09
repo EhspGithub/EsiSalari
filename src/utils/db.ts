@@ -2411,6 +2411,41 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
 
     const splitName = splitPersianFullName(emp);
 
+    let migratedWorkHoursConfig = emp.workHoursConfig;
+    if (migratedWorkHoursConfig) {
+      const cfg = migratedWorkHoursConfig;
+      const inferredPercent =
+        cfg.overtimeRatePercent != null
+          ? Number(cfg.overtimeRatePercent)
+          : cfg.overtimeMultiplier != null && cfg.overtimeMultiplier > 0
+          ? Number(((cfg.overtimeMultiplier - 1) * 100).toFixed(2))
+          : undefined;
+      const inferredMult =
+        cfg.overtimeMultiplier != null && cfg.overtimeMultiplier > 0
+          ? cfg.overtimeMultiplier
+          : inferredPercent != null
+          ? Number((1 + inferredPercent / 100).toFixed(4))
+          : undefined;
+      const inferredEntryMode: 'percent' | 'direct_rate' =
+        cfg.overtimeRateEntryMode === 'direct_rate' || cfg.overtimeRateEntryMode === 'percent'
+          ? cfg.overtimeRateEntryMode
+          : cfg.mode === 'manual' &&
+            cfg.normalHourlyRate != null &&
+            cfg.normalHourlyRate > 0 &&
+            cfg.overtimeHourlyRate != null &&
+            cfg.overtimeHourlyRate > 0 &&
+            inferredMult != null &&
+            Math.abs(Math.round(cfg.overtimeHourlyRate) - Math.round(cfg.normalHourlyRate * inferredMult)) > 2
+          ? 'direct_rate'
+          : 'percent';
+      migratedWorkHoursConfig = {
+        ...cfg,
+        ...(inferredPercent !== undefined ? { overtimeRatePercent: inferredPercent } : {}),
+        ...(inferredMult !== undefined ? { overtimeMultiplier: inferredMult } : {}),
+        overtimeRateEntryMode: inferredEntryMode,
+      };
+    }
+
     return {
       ...emp,
       firstName: splitName.firstName,
@@ -2420,6 +2455,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
       contractStartDate: start,
       contractEndDate: end,
       contractHistory: history,
+      ...(migratedWorkHoursConfig ? { workHoursConfig: migratedWorkHoursConfig } : {}),
       isSeedData: inferredSeed,
     };
   });

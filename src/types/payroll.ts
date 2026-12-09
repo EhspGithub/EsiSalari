@@ -236,7 +236,9 @@ export interface EmployeeWorkHoursConfig {
   mode: WorkHoursCalculationMode; // 'labor_law' = محاسبه طبق قانون کار | 'manual' = تنظیم دستی
   referenceYear?: number;
   normalHourlyRate?: number | null; // نرخ یک ساعت کار عادی (تومان)
+  overtimeRatePercent?: number | null; // درصد اضافه‌کاری اختصاصی (پیش‌فرض ۴۰ درصد معادل ضریب ۱.۴)
   overtimeMultiplier?: number | null; // ضریب اضافه‌کاری (پیش‌فرض ۱.۴ معادل ۴۰٪ مازاد)
+  overtimeRateEntryMode?: 'percent' | 'direct_rate'; // محاسبه خودکار از درصد یا ورود مستقیم نرخ نهایی
   overtimeHourlyRate?: number | null; // نرخ یک ساعت اضافه‌کاری (تومان)
   undertimeHourlyRate?: number | null; // نرخ یک ساعت کسر کار (تومان)
   missionCalculationBasis?: MissionRateCalculationBasis; // مبنای محاسبه مأموریت

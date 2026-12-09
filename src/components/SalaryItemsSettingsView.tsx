@@ -327,6 +327,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
   const [tab2SearchQuery, setTab2SearchQuery] = useState<string>('');
   const [editingWorkHoursEmp, setEditingWorkHoursEmp] = useState<Employee | null>(null);
   const [workHoursDraft, setWorkHoursDraft] = useState<EmployeeWorkHoursConfig | null>(null);
+  const [confirmSwitchToLaborLaw, setConfirmSwitchToLaborLaw] = useState<boolean>(false);
 
   const referenceLawForTab2 = useMemo(() => {
     return annualLaws[selectedYear] || annualLaws[activeYear] || annualLaws[1405] || annualLaws[1404];
@@ -357,12 +358,15 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
     });
     const existing = emp.workHoursConfig;
 
+    setConfirmSwitchToLaborLaw(false);
     setEditingWorkHoursEmp(emp);
     setWorkHoursDraft({
       mode: existing?.mode || 'labor_law',
       referenceYear: referenceLawForTab2.year,
       normalHourlyRate: existing?.normalHourlyRate ?? computed.normalHourlyRate,
+      overtimeRatePercent: existing?.overtimeRatePercent ?? computed.overtimeRatePercent,
       overtimeMultiplier: existing?.overtimeMultiplier ?? computed.overtimeMultiplier,
+      overtimeRateEntryMode: existing?.overtimeRateEntryMode ?? computed.overtimeRateEntryMode,
       overtimeHourlyRate: existing?.overtimeHourlyRate ?? computed.overtimeHourlyRate,
       undertimeHourlyRate: existing?.undertimeHourlyRate ?? computed.undertimeHourlyRate,
       missionCalculationBasis:
@@ -385,38 +389,48 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
     });
   };
 
-  const handleSwitchWorkHoursMode = (mode: WorkHoursCalculationMode) => {
+  const applyLaborLawWorkHoursMode = () => {
     if (!editingWorkHoursEmp || !workHoursDraft) return;
     const contract = contracts.find((c) => c.id === editingWorkHoursEmp.currentContractId);
+    const lawDerived = computeEmployeeWorkHourRates({
+      employee: { ...editingWorkHoursEmp, workHoursConfig: { mode: 'labor_law' } },
+      contract,
+      law: referenceLawForTab2,
+    });
+    setConfirmSwitchToLaborLaw(false);
+    setWorkHoursDraft({
+      ...workHoursDraft,
+      mode: 'labor_law',
+      normalHourlyRate: lawDerived.normalHourlyRate,
+      overtimeRatePercent: lawDerived.overtimeRatePercent,
+      overtimeMultiplier: lawDerived.overtimeMultiplier,
+      overtimeRateEntryMode: 'percent',
+      overtimeHourlyRate: lawDerived.overtimeHourlyRate,
+      undertimeHourlyRate: lawDerived.undertimeHourlyRate,
+      missionCalculationBasis: lawDerived.missionCalculationBasis,
+      missionRate: lawDerived.missionRate,
+      fridayWorkMultiplier: lawDerived.fridayWorkMultiplier,
+      fridayWorkHourlyRate: lawDerived.fridayWorkHourlyRate,
+      officialHolidayMultiplier: lawDerived.officialHolidayMultiplier,
+      officialHolidayHourlyRate: lawDerived.officialHolidayHourlyRate,
+      annualLeaveHours: lawDerived.annualLeaveHours,
+      dailyWorkHours: lawDerived.dailyWorkHours,
+      weeklyWorkHours: lawDerived.weeklyWorkHours,
+      workingDaysPerWeek: lawDerived.workingDaysPerWeek,
+      workingDaysList: lawDerived.workingDaysList,
+      contractualRestDays: lawDerived.contractualRestDays,
+      weeklyRestDay: lawDerived.weeklyRestDay,
+    });
+  };
+
+  const handleSwitchWorkHoursMode = (mode: WorkHoursCalculationMode) => {
+    if (!editingWorkHoursEmp || !workHoursDraft) return;
+    if (mode === workHoursDraft.mode) return;
     if (mode === 'labor_law') {
-      // محاسبه مجدد خودکار طبق قانون کار و قرارداد فعال
-      const lawDerived = computeEmployeeWorkHourRates({
-        employee: { ...editingWorkHoursEmp, workHoursConfig: { mode: 'labor_law' } },
-        contract,
-        law: referenceLawForTab2,
-      });
-      setWorkHoursDraft({
-        ...workHoursDraft,
-        mode: 'labor_law',
-        normalHourlyRate: lawDerived.normalHourlyRate,
-        overtimeMultiplier: lawDerived.overtimeMultiplier,
-        overtimeHourlyRate: lawDerived.overtimeHourlyRate,
-        undertimeHourlyRate: lawDerived.undertimeHourlyRate,
-        missionCalculationBasis: lawDerived.missionCalculationBasis,
-        missionRate: lawDerived.missionRate,
-        fridayWorkMultiplier: lawDerived.fridayWorkMultiplier,
-        fridayWorkHourlyRate: lawDerived.fridayWorkHourlyRate,
-        officialHolidayMultiplier: lawDerived.officialHolidayMultiplier,
-        officialHolidayHourlyRate: lawDerived.officialHolidayHourlyRate,
-        annualLeaveHours: lawDerived.annualLeaveHours,
-        dailyWorkHours: lawDerived.dailyWorkHours,
-        weeklyWorkHours: lawDerived.weeklyWorkHours,
-        workingDaysPerWeek: lawDerived.workingDaysPerWeek,
-        workingDaysList: lawDerived.workingDaysList,
-        contractualRestDays: lawDerived.contractualRestDays,
-        weeklyRestDay: lawDerived.weeklyRestDay,
-      });
+      // اگر در حالت دستی هستیم، پیش از کنار گذاشتن تنظیمات دستی از کاربر تأیید درون‌صفحه‌ای گرفته شود
+      setConfirmSwitchToLaborLaw(true);
     } else {
+      setConfirmSwitchToLaborLaw(false);
       setWorkHoursDraft({
         ...workHoursDraft,
         mode: 'manual',
@@ -432,8 +446,24 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
       day: '2-digit',
     }).format(new Date());
 
+    const safePercent = Math.max(0, Number(workHoursDraft.overtimeRatePercent ?? 40));
+    const safeMultiplier = Number((1 + safePercent / 100).toFixed(4));
+    const entryMode: 'percent' | 'direct_rate' =
+      workHoursDraft.mode === 'manual' && workHoursDraft.overtimeRateEntryMode === 'direct_rate'
+        ? 'direct_rate'
+        : 'percent';
+    const baseNormalRate = Math.max(0, Math.round(workHoursDraft.normalHourlyRate ?? 0));
+    const computedOvertimeHourly =
+      entryMode === 'direct_rate'
+        ? Math.max(0, Math.round(workHoursDraft.overtimeHourlyRate ?? 0))
+        : Math.round(baseNormalRate * safeMultiplier);
+
     const payload: EmployeeWorkHoursConfig = {
       ...workHoursDraft,
+      overtimeRatePercent: safePercent,
+      overtimeMultiplier: safeMultiplier,
+      overtimeRateEntryMode: entryMode,
+      overtimeHourlyRate: computedOvertimeHourly,
       referenceYear: referenceLawForTab2.year,
       updatedAt: nowDate,
       updatedBy: 'مدیر سیستم',
@@ -442,12 +472,17 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
     if (onSaveEmployeeWorkHours) {
       onSaveEmployeeWorkHours(editingWorkHoursEmp.id, payload);
     }
+    setConfirmSwitchToLaborLaw(false);
     setEditingWorkHoursEmp(null);
     setWorkHoursDraft(null);
     showToast(
       'success',
       `تنظیمات ساعت کار و نرخ‌های ساعتی «${editingWorkHoursEmp.fullName}» (${
-        payload.mode === 'labor_law' ? 'طبق قانون کار' : 'تنظیم دستی'
+        payload.mode === 'labor_law'
+          ? 'طبق قانون کار'
+          : entryMode === 'direct_rate'
+          ? 'تنظیم دستی — نرخ مستقیم اضافه‌کاری'
+          : `تنظیم دستی — اضافه‌کاری ${toPersianDigits(safePercent)}٪`
       }) با موفقیت ذخیره شد.`
     );
   };
@@ -459,9 +494,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
   const [showTab2Descriptions, setShowTab2Descriptions] = useState<boolean>(true);
   const [tab3WorkshopFilter, setTab3WorkshopFilter] = useState<string>('ALL');
   const [tab3EmployeeSearch, setTab3EmployeeSearch] = useState<string>('');
-  const [selectedPersonId, setSelectedPersonId] = useState<string>(
-    employees[0]?.id || ''
-  );
+  const [selectedPersonId, setSelectedPersonId] = useState<string>('');
   const [editingPersonItem, setEditingPersonItem] = useState<{
     baseConfig: SalaryItemConfig;
     effectiveAmount: number;
@@ -474,23 +507,29 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
     note: string;
   } | null>(null);
 
-  const formatItemAmountWithoutToman = (
+  const formatItemAmountWithShortCurrency = (
     calcType: SalaryItemConfig['calcType'],
     amount: number,
     ratePercent?: number | null,
     unit?: string
   ) => {
-    const cleanUnit = unit && unit !== 'تومان' ? unit : '';
+    const shortUnit = unit ? unit.replace(/تومان/g, 'ت').trim() : '';
     if (calcType === 'percentage' || calcType === 'percent_of_item') {
-      return `${toPersianDigits(ratePercent ?? 0)}٪ (${cleanUnit || 'درصد'})`;
+      return `${toPersianDigits(ratePercent ?? 0)}٪ (${shortUnit || 'درصد'})`;
     }
     if (amount > 0) {
-      return cleanUnit ? `${formatToman(amount)} ${cleanUnit}` : `${formatToman(amount)}`;
+      if (!shortUnit || shortUnit === 'ت') {
+        return `${formatToman(amount)} ت`;
+      }
+      if (shortUnit.includes('ت')) {
+        return `${formatToman(amount)} ${shortUnit}`;
+      }
+      return `${formatToman(amount)} ت / ${shortUnit}`;
     }
     if (ratePercent) {
-      return `نرخ ${toPersianDigits(ratePercent)}٪ (${cleanUnit || 'ساعت'})`;
+      return `نرخ ${toPersianDigits(ratePercent)}٪ (${shortUnit || 'ساعت'})`;
     }
-    return cleanUnit ? `بر اساس کارکرد (${cleanUnit})` : 'بر اساس کارکرد';
+    return shortUnit && shortUnit !== 'ت' ? `بر اساس کارکرد (${shortUnit})` : 'بر اساس کارکرد';
   };
 
   const filteredTab3Employees = useMemo(() => {
@@ -510,10 +549,10 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
 
   useEffect(() => {
     if (
-      filteredTab3Employees.length > 0 &&
+      selectedPersonId &&
       !filteredTab3Employees.some((e) => e.id === selectedPersonId)
     ) {
-      setSelectedPersonId(filteredTab3Employees[0].id);
+      setSelectedPersonId('');
     }
   }, [filteredTab3Employees, selectedPersonId]);
 
@@ -786,11 +825,6 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                 <span>نمایش توضیحات</span>
               </label>
 
-              {/* اعلام یک‌باره واحد مبالغ در بالای جدول */}
-              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-200 text-xs font-black">
-                <span>تمام مبالغ به تومان است</span>
-              </span>
-
               {showTab1Descriptions && (
                 <span className="text-[11px] text-slate-500 dark:text-slate-400">
                   {currentYearLaw
@@ -862,7 +896,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                     }`}
                   >
                     <div className="font-black">
-                      {formatItemAmountWithoutToman(
+                      {formatItemAmountWithShortCurrency(
                         item.calcType,
                         item.defaultAmount,
                         item.ratePercent,
@@ -995,7 +1029,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                             }`}
                           >
                             <div className="font-black text-xs">
-                              {formatItemAmountWithoutToman(
+                              {formatItemAmountWithShortCurrency(
                                 item.calcType,
                                 item.defaultAmount,
                                 item.ratePercent,
@@ -1167,7 +1201,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
               <span>
                 مبنای قوانین: سال{' '}
                 <strong className="font-black">{toPersianDigits(referenceLawForTab2.year)}</strong>{' '}
-                (مزد ساعتی پایه قانون کار: {formatToman(referenceLawForTab2.hourlyWage)} تومان)
+                (مزد ساعتی پایه قانون کار: {formatToman(referenceLawForTab2.hourlyWage)} ت)
               </span>
             </div>
           </div>
@@ -1227,6 +1261,13 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                     <div className="bg-slate-50 dark:bg-slate-800/70 p-2 rounded-lg">
                       <div className="text-[10px] text-slate-400">اضافه‌کار</div>
                       <div className="font-black">{formatToman(rates.overtimeHourlyRate)} ت</div>
+                      {showTab2Descriptions && (
+                        <div className="text-[10px] text-slate-500 mt-0.5">
+                          {rates.overtimeRateEntryMode === 'direct_rate'
+                            ? 'نرخ مستقیم دستی'
+                            : `${toPersianDigits(rates.overtimeRatePercent)}٪ (×${toPersianDigits(rates.overtimeMultiplier)})`}
+                        </div>
+                      )}
                     </div>
                     <div className="bg-slate-50 dark:bg-slate-800/70 p-2 rounded-lg">
                       <div className="text-[10px] text-slate-400">کسر کار</div>
@@ -1236,14 +1277,17 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                     </div>
                     <div className="bg-slate-50 dark:bg-slate-800/70 p-2 rounded-lg">
                       <div className="text-[10px] text-slate-400">مأموریت / کار در روز تعطیل</div>
-                      <div className="font-black">{formatToman(rates.missionRate)} ت</div>
+                      <div className="font-black">
+                        {formatToman(rates.missionRate)}{' '}
+                        {rates.missionCalculationBasis === 'hourly_custom' ? 'ت/ساعت' : 'ت/روز'}
+                      </div>
                     </div>
                     <div className="bg-indigo-50/70 dark:bg-indigo-950/40 p-2 rounded-lg col-span-2 flex items-center justify-between">
                       <span className="text-[11px] font-bold text-indigo-900 dark:text-indigo-200">
                         مرخصی استحقاقی سالانه:
                       </span>
-                      <span className="font-black text-indigo-900 dark:text-indigo-200">
-                        {toPersianDigits(rates.annualLeaveHours)} ساعت در سال
+                      <span className="font-black text-indigo-900 dark:text-indigo-200 whitespace-nowrap">
+                        {toPersianDigits(rates.annualLeaveHours)} ساعت
                       </span>
                     </div>
                   </div>
@@ -1314,8 +1358,8 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                           {ws?.name || '—'}
                         </td>
                         <td className="py-3 px-3 text-center">
-                          <div className="font-black text-emerald-800 dark:text-emerald-300">
-                            {formatToman(rates.normalHourlyRate)} تومان
+                          <div className="font-black text-emerald-800 dark:text-emerald-300 whitespace-nowrap">
+                            {formatToman(rates.normalHourlyRate)} ت
                           </div>
                           {showTab2Descriptions && (
                             <div className="text-[10px] text-slate-400">
@@ -1324,49 +1368,51 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                           )}
                         </td>
                         <td className="py-3 px-3 text-center">
-                          <div className="font-black text-slate-800 dark:text-slate-100">
-                            {formatToman(rates.overtimeHourlyRate)} تومان
+                          <div className="font-black text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                            {formatToman(rates.overtimeHourlyRate)} ت
                           </div>
                           {showTab2Descriptions && (
                             <div className="text-[10px] text-slate-400">
-                              ضریب {toPersianDigits(rates.overtimeMultiplier)} (+{toPersianDigits(rates.overtimeRatePercent)}٪)
+                              {rates.overtimeRateEntryMode === 'direct_rate'
+                                ? 'نرخ مستقیم دستی'
+                                : `${toPersianDigits(rates.overtimeRatePercent)}٪ (ضریب ×${toPersianDigits(rates.overtimeMultiplier)})`}
                             </div>
                           )}
                         </td>
                         <td className="py-3 px-3 text-center">
-                          <div className="font-black text-rose-700 dark:text-rose-300">
-                            {formatToman(rates.undertimeHourlyRate)} تومان
+                          <div className="font-black text-rose-700 dark:text-rose-300 whitespace-nowrap">
+                            {formatToman(rates.undertimeHourlyRate)} ت
                           </div>
                           {showTab2Descriptions && (
                             <div className="text-[10px] text-slate-400">در هر ساعت کسری مجاز</div>
                           )}
                         </td>
                         <td className="py-3 px-3 text-center">
-                          <div className="font-black text-slate-800 dark:text-slate-100">
+                          <div className="font-black text-slate-800 dark:text-slate-100 whitespace-nowrap">
                             {formatToman(rates.missionRate)}{' '}
                             {rates.missionCalculationBasis === 'hourly_custom'
-                              ? 'تومان/ساعت'
-                              : 'تومان/روز'}
+                              ? 'ت/ساعت'
+                              : 'ت/روز'}
                           </div>
                           {showTab2Descriptions && (
                             <div className="text-[10px] text-slate-400">{rates.missionBasisLabel}</div>
                           )}
                         </td>
                         <td className="py-3 px-3 text-center">
-                          <div className="font-black text-slate-800 dark:text-slate-100">
-                            جمعه: {formatToman(rates.fridayWorkHourlyRate)} تومان
+                          <div className="font-black text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                            جمعه: {formatToman(rates.fridayWorkHourlyRate)} ت
                           </div>
                           {showTab2Descriptions && (
                             <div className="text-[10px] text-slate-400">
-                              تعطیل رسمی: {formatToman(rates.officialHolidayHourlyRate)} (×
+                              تعطیل رسمی: {formatToman(rates.officialHolidayHourlyRate)} ت (×
                               {toPersianDigits(rates.officialHolidayMultiplier)})
                             </div>
                           )}
                         </td>
                         <td className="py-3 px-3 text-center">
-                          <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-900 dark:text-indigo-200 font-black border border-indigo-200 dark:border-indigo-800">
+                          <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 text-indigo-900 dark:text-indigo-200 font-black border border-indigo-200 dark:border-indigo-800 whitespace-nowrap">
                             <span>{toPersianDigits(rates.annualLeaveHours)}</span>
-                            <span>ساعت در سال</span>
+                            <span>ساعت</span>
                           </div>
                         </td>
                         <td className="py-3 px-3 text-center">
@@ -1442,30 +1488,20 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                   onChange={(e) => setSelectedPersonId(e.target.value)}
                   className="w-full bg-transparent text-xs font-black text-slate-900 dark:text-white focus:outline-none cursor-pointer"
                 >
-                  {filteredTab3Employees.length === 0 ? (
-                    <option value="" className="bg-white text-slate-900">
-                      پرسنلی با این فیلتر یافت نشد
+                  <option value="" className="bg-white text-slate-900">
+                    نام پرسنل را انتخاب کنید
+                  </option>
+                  {filteredTab3Employees.map((emp) => (
+                    <option key={emp.id} value={emp.id} className="bg-white text-slate-900">
+                      {emp.fullName} — کد پرسنلی: {toPersianDigits(emp.personnelCode)}
                     </option>
-                  ) : (
-                    filteredTab3Employees.map((emp) => (
-                      <option key={emp.id} value={emp.id} className="bg-white text-slate-900">
-                        {emp.fullName} — کد پرسنلی: {toPersianDigits(emp.personnelCode)}
-                      </option>
-                    ))
-                  )}
+                  ))}
                 </select>
               </div>
             </div>
 
-            {/* اعلام یک‌باره واحد مبالغ در بالای جدول تب سوم */}
-            <div className="mt-3 flex items-center justify-between flex-wrap gap-2">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-200 text-xs font-black">
-                <span>تمام مبالغ به تومان است</span>
-              </span>
-            </div>
-
             {/* کارت خلاصه اطلاعات کارمند انتخاب‌شده در بالای جدول */}
-            {selectedPerson ? (
+            {selectedPerson && (
               <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
                 <div className="bg-slate-50 dark:bg-slate-800/60 px-3 py-2 rounded-xl">
                   <div className="text-[10px] text-slate-400">نام و نام خانوادگی</div>
@@ -1518,12 +1554,20 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                   </div>
                 </div>
               </div>
-            ) : (
-              <div className="mt-3 p-4 rounded-xl bg-slate-50 dark:bg-slate-800 text-center text-xs text-slate-500">
-                لطفاً یک کارمند را از فیلتر بالا انتخاب کنید تا جدول حقوق و مزایای او نمایش داده شود.
-              </div>
             )}
           </div>
+
+          {/* پیام راهنما قبل از انتخاب پرسنل (جایگزین جدول) */}
+          {!selectedPerson && (
+            <div className="bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 rounded-2xl py-12 px-6 text-center shadow-xs">
+              <div className="w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 flex items-center justify-center mx-auto mb-3">
+                <Users className="w-6 h-6" />
+              </div>
+              <p className="text-sm font-black text-slate-700 dark:text-slate-200">
+                از فیلتر بالا یکی از پرسنل را انتخاب کنید
+              </p>
+            </div>
+          )}
 
           {/* نمای کارتی موبایل تب سوم («حقوق و مزایای اشخاص») */}
           {selectedPerson && (
@@ -1572,19 +1616,37 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="font-black text-slate-900 dark:text-white text-sm">
-                          {baseItem.title}
+                      <div className="flex-1 min-w-0">
+                        {/* خط اول: عنوان اصلی (راست‌چین) و در مقابل آن تاریخ آخرین ویرایش اختصاصی (چپ‌چین) */}
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                          <span className="font-black text-slate-900 dark:text-white text-sm text-right">
+                            {baseItem.title}
+                          </span>
+                          {isCustomized && personOv?.updatedAt && (
+                            <span className="text-[10px] font-bold text-amber-800/90 dark:text-amber-300 text-left mr-auto whitespace-nowrap">
+                              آخرین ویرایش اختصاصی: {toPersianDigits(personOv.updatedAt)}
+                            </span>
+                          )}
                         </div>
-                        <span
-                          className={`inline-block mt-1 px-2 py-0.5 rounded text-[10px] font-bold border ${
-                            isCustomized
-                              ? 'bg-amber-100 text-amber-900 border-amber-300'
-                              : 'bg-slate-100 text-slate-600 border-slate-200'
-                          }`}
-                        >
-                          {isCustomized ? 'تنظیم اختصاصی این کارمند' : 'عمومی (ارث‌بری از تب اول)'}
-                        </span>
+                        {/* خط دوم: برچسب دسته‌بندی زیر عنوان */}
+                        <div className="mt-1.5">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold border ${
+                              isCustomized
+                                ? 'bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-700'
+                                : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
+                            }`}
+                          >
+                            {isCustomized ? 'تنظیم اختصاصی این کارمند' : 'عمومی (ارث‌بری از تب اول)'}
+                          </span>
+                        </div>
+                        {/* خط سوم: توضیحات کوتاه و ریز منبع یا مبنای آیتم */}
+                        {baseItem.legalReference && (
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-1.5 flex items-center gap-1 leading-relaxed">
+                            <Scale className="w-3 h-3 text-slate-400 shrink-0" />
+                            <span>{baseItem.legalReference}</span>
+                          </div>
+                        )}
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
                         <button
@@ -1628,15 +1690,12 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                       }`}
                     >
                       <div className="font-black">
-                        {formatItemAmountWithoutToman(
+                        {formatItemAmountWithShortCurrency(
                           baseItem.calcType,
                           effectiveAmount,
                           effectiveRate,
                           baseItem.unit
                         )}
-                      </div>
-                      <div className="text-[10px] opacity-80 mt-0.5">
-                        {isCustomized ? 'مبلغ اختصاصی شخص' : 'مبلغ عمومی تب اول'}
                       </div>
                     </div>
 
@@ -1781,52 +1840,55 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                               : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
                           }`}
                         >
-                          {/* ستون ۱: عنوان و دسته‌بندی + نشانگر عمومی/اختصاصی (بدون کد انگلیسی) */}
-                          <td className="py-3 px-4">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-black text-slate-900 dark:text-white text-xs sm:text-sm">
+                          {/* ستون ۱: عنوان (خط اول + تاریخ آخرین ویرایش اختصاصی در مقابل عنوان)، برچسب دسته‌بندی (خط دوم)، توضیحات منبع (خط سوم) */}
+                          <td className="py-3 px-4 align-top">
+                            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                              <span className="font-black text-slate-900 dark:text-white text-xs sm:text-sm text-right">
                                 {baseItem.title}
                               </span>
+                              {isCustomized && personOv?.updatedAt && (
+                                <span className="text-[10px] sm:text-[11px] font-bold text-amber-800/90 dark:text-amber-300 text-left mr-auto whitespace-nowrap">
+                                  آخرین ویرایش اختصاصی: {toPersianDigits(personOv.updatedAt)}
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="mt-1.5">
                               {isCustomized ? (
-                                <span className="px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-700">
+                                <span className="inline-block px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950/70 dark:text-amber-200 dark:border-amber-700">
                                   تنظیم اختصاصی این کارمند
                                 </span>
                               ) : (
-                                <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
+                                <span className="inline-block px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
                                   عمومی (ارث‌بری از تب اول)
                                 </span>
                               )}
                             </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1.5">
-                              <Scale className="w-3 h-3 text-slate-400 shrink-0" />
-                              <span>{baseItem.legalReference || 'ماده ۳۵ و ۴۱ قانون کار'}</span>
-                              {personOv?.updatedAt && (
-                                <span className="text-[10px] text-amber-700 dark:text-amber-300 font-bold">
-                                  · آخرین ویرایش اختصاصی: {toPersianDigits(personOv.updatedAt)}
-                                </span>
-                              )}
-                            </div>
+
+                            {baseItem.legalReference && (
+                              <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 flex items-center gap-1.5 leading-relaxed">
+                                <Scale className="w-3 h-3 text-slate-400 shrink-0" />
+                                <span>{baseItem.legalReference}</span>
+                              </div>
+                            )}
                           </td>
 
-                          {/* ستون ۲: مبلغ ثابت ماهانه / مبنا (کارت هم‌عرض و هم‌تراز بدون کلمه تومان) */}
+                          {/* ستون ۲: مبلغ ثابت ماهانه / مبنا (با واحد کوتاه «ت» و بدون توضیح تکراری زیر مبلغ) */}
                           <td className="py-3 px-3">
                             <div
-                              className={`w-44 flex flex-col justify-center px-3 py-1.5 rounded-xl border text-center tabular-nums ${
+                              className={`w-44 flex flex-col justify-center px-3 py-2 rounded-xl border text-center tabular-nums ${
                                 isCustomized
                                   ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700 text-amber-950 dark:text-amber-200'
                                   : 'bg-emerald-50/80 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60 text-emerald-900 dark:text-emerald-200'
                               }`}
                             >
                               <div className="font-black text-xs">
-                                {formatItemAmountWithoutToman(
+                                {formatItemAmountWithShortCurrency(
                                   baseItem.calcType,
                                   effectiveAmount,
                                   effectiveRate,
                                   baseItem.unit
                                 )}
-                              </div>
-                              <div className="text-[10px] opacity-80 mt-0.5">
-                                {isCustomized ? 'مبلغ اختصاصی شخص' : 'مبلغ عمومی تب اول'}
                               </div>
                             </div>
                           </td>
@@ -2543,6 +2605,35 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                 </button>
               </div>
 
+              {/* تأییدیه درون‌صفحه‌ای هنگام تغییر روش محاسبه از دستی به قانون کار */}
+              {confirmSwitchToLaborLaw && (
+                <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-700 space-y-2.5">
+                  <div className="flex items-start gap-2 text-amber-900 dark:text-amber-200">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div className="leading-relaxed">
+                      <span className="font-black">تأیید بازگشت به محاسبه طبق قانون کار: </span>
+                      تنظیمات دستی اختصاصی این پرسنل (از جمله نرخ ساعت عادی و درصد/نرخ اضافه‌کاری) کنار گذاشته شده و تمام مقادیر مطابق بخشنامه سال و قرارداد فعال بازمحاسبه می‌شوند. آیا مطمئن هستید؟
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmSwitchToLaborLaw(false)}
+                      className="px-3 py-1.5 rounded-lg text-[11px] font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
+                    >
+                      انصراف (حفظ تنظیمات دستی)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={applyLaborLawWorkHoursMode}
+                      className="px-3 py-1.5 rounded-lg text-[11px] font-black bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer"
+                    >
+                      بله، بازگشت به قانون کار
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* بخش ۱: نرخ‌های ساعتی و مرخصی استحقاقی */}
               <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3">
                 <div className="font-black text-slate-800 dark:text-slate-100">
@@ -2552,18 +2643,23 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                      نرخ ساعت کار عادی (تومان)
+                      نرخ ساعت کار عادی (ت)
                     </label>
                     <NumericInput
                       value={workHoursDraft.normalHourlyRate ?? 0}
                       disabled={workHoursDraft.mode === 'labor_law'}
                       onChange={(val) => {
-                        const mult = workHoursDraft.overtimeMultiplier || 1.4;
+                        const pct = Math.max(0, Number(workHoursDraft.overtimeRatePercent ?? 40));
+                        const mult = Number((1 + pct / 100).toFixed(4));
                         const friMult = workHoursDraft.fridayWorkMultiplier || 1.4;
+                        const isDirectOt = workHoursDraft.overtimeRateEntryMode === 'direct_rate';
                         setWorkHoursDraft({
                           ...workHoursDraft,
                           normalHourlyRate: val,
-                          overtimeHourlyRate: Math.round(val * mult),
+                          overtimeMultiplier: mult,
+                          overtimeHourlyRate: isDirectOt
+                            ? workHoursDraft.overtimeHourlyRate
+                            : Math.round(val * mult),
                           undertimeHourlyRate: val,
                           fridayWorkHourlyRate: Math.round(val * friMult),
                         });
@@ -2572,28 +2668,121 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                     />
                   </div>
 
+                  {/* درصد اضافه‌کاری اختصاصی + نمایش ضریب معادل */}
                   <div>
                     <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                      ضریب و نرخ یک ساعت اضافه‌کاری (تومان)
+                      درصد اضافه‌کاری (٪)
                     </label>
                     <div className="flex items-center gap-1.5">
                       <NumericInput
-                        value={workHoursDraft.overtimeHourlyRate ?? 0}
-                        disabled={workHoursDraft.mode === 'labor_law'}
-                        onChange={(val) =>
-                          setWorkHoursDraft({ ...workHoursDraft, overtimeHourlyRate: val })
+                        value={workHoursDraft.overtimeRatePercent ?? 40}
+                        disabled={
+                          workHoursDraft.mode === 'labor_law' ||
+                          workHoursDraft.overtimeRateEntryMode === 'direct_rate'
                         }
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-black disabled:opacity-70"
+                        onChange={(val) => {
+                          const safePct = Math.max(0, val);
+                          const mult = Number((1 + safePct / 100).toFixed(4));
+                          const baseNormal = Math.max(0, workHoursDraft.normalHourlyRate ?? 0);
+                          setWorkHoursDraft({
+                            ...workHoursDraft,
+                            overtimeRatePercent: safePct,
+                            overtimeMultiplier: mult,
+                            overtimeRateEntryMode: 'percent',
+                            overtimeHourlyRate: Math.round(baseNormal * mult),
+                          });
+                        }}
+                        className="w-full px-3 py-2 rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 font-black disabled:opacity-60"
                       />
-                      <span className="px-2 py-2 rounded-lg bg-slate-200 dark:bg-slate-700 font-bold text-[11px] shrink-0">
-                        ×{toPersianDigits(workHoursDraft.overtimeMultiplier ?? 1.4)}
+                      <span className="px-2.5 py-2 rounded-xl bg-slate-200 dark:bg-slate-700 font-black text-[11px] shrink-0 whitespace-nowrap">
+                        ضریب ×
+                        {toPersianDigits(
+                          Number((1 + (workHoursDraft.overtimeRatePercent ?? 40) / 100).toFixed(2))
+                        )}
                       </span>
+                    </div>
+                  </div>
+
+                  {/* نرخ یک ساعت اضافه‌کاری با تفکیک شفاف حالت محاسبه خودکار یا ورود مستقیم دستی */}
+                  <div>
+                    <div className="flex items-center justify-between gap-1 mb-1">
+                      <label className="font-bold text-slate-700 dark:text-slate-300">
+                        نرخ یک ساعت اضافه‌کاری (ت)
+                      </label>
+                      {workHoursDraft.mode === 'manual' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextMode =
+                              workHoursDraft.overtimeRateEntryMode === 'direct_rate'
+                                ? 'percent'
+                                : 'direct_rate';
+                            const safePct = Math.max(
+                              0,
+                              Number(workHoursDraft.overtimeRatePercent ?? 40)
+                            );
+                            const mult = Number((1 + safePct / 100).toFixed(4));
+                            const baseNormal = Math.max(0, workHoursDraft.normalHourlyRate ?? 0);
+                            setWorkHoursDraft({
+                              ...workHoursDraft,
+                              overtimeRateEntryMode: nextMode,
+                              overtimeMultiplier: mult,
+                              overtimeHourlyRate:
+                                nextMode === 'percent'
+                                  ? Math.round(baseNormal * mult)
+                                  : workHoursDraft.overtimeHourlyRate ?? Math.round(baseNormal * mult),
+                            });
+                          }}
+                          className={`text-[10px] font-black px-1.5 py-0.5 rounded border cursor-pointer transition-colors ${
+                            workHoursDraft.overtimeRateEntryMode === 'direct_rate'
+                              ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-200'
+                              : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-200'
+                          }`}
+                        >
+                          {workHoursDraft.overtimeRateEntryMode === 'direct_rate'
+                            ? 'بازگشت به محاسبه از درصد'
+                            : 'ورود مستقیم نرخ'}
+                        </button>
+                      )}
+                    </div>
+                    <NumericInput
+                      value={workHoursDraft.overtimeHourlyRate ?? 0}
+                      disabled={
+                        workHoursDraft.mode === 'labor_law' ||
+                        workHoursDraft.overtimeRateEntryMode !== 'direct_rate'
+                      }
+                      onChange={(val) =>
+                        setWorkHoursDraft({
+                          ...workHoursDraft,
+                          overtimeRateEntryMode: 'direct_rate',
+                          overtimeHourlyRate: val,
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-black disabled:opacity-75"
+                    />
+                    <div className="mt-1 flex items-center justify-between gap-1 text-[10px]">
+                      {workHoursDraft.mode === 'labor_law' ? (
+                        <span className="text-emerald-700 dark:text-emerald-300 font-bold">
+                          محاسبه خودکار طبق قانون کار ({toPersianDigits(workHoursDraft.overtimeRatePercent ?? 40)}٪)
+                        </span>
+                      ) : workHoursDraft.overtimeRateEntryMode === 'direct_rate' ? (
+                        <span className="text-amber-700 dark:text-amber-300 font-bold">
+                          ورود مستقیم دستی (مستقل از درصد)
+                        </span>
+                      ) : (
+                        <span className="text-emerald-700 dark:text-emerald-300 font-bold">
+                          محاسبه خودکار: {formatToman(workHoursDraft.normalHourlyRate ?? 0)} ×{' '}
+                          {toPersianDigits(
+                            Number((1 + (workHoursDraft.overtimeRatePercent ?? 40) / 100).toFixed(2))
+                          )}
+                        </span>
+                      )}
                     </div>
                   </div>
 
                   <div>
                     <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                      نرخ یک ساعت کسر کار (تومان)
+                      نرخ یک ساعت کسر کار (ت)
                     </label>
                     <NumericInput
                       value={workHoursDraft.undertimeHourlyRate ?? 0}
@@ -2629,7 +2818,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
 
                   <div>
                     <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                      نرخ مأموریت (تومان)
+                      نرخ مأموریت (ت)
                     </label>
                     <NumericInput
                       value={workHoursDraft.missionRate ?? 0}
@@ -2643,7 +2832,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
 
                   <div>
                     <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                      نرخ کار در روز تعطیل / جمعه (تومان/ساعت)
+                      نرخ کار در روز تعطیل / جمعه (ت/ساعت)
                     </label>
                     <NumericInput
                       value={workHoursDraft.fridayWorkHourlyRate ?? 0}
@@ -2661,7 +2850,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
 
                   <div>
                     <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                      مرخصی استحقاقی سالانه (بر حسب ساعت)
+                      مرخصی استحقاقی سالانه (ساعت)
                     </label>
                     <NumericInput
                       value={workHoursDraft.annualLeaveHours ?? 190.67}
@@ -2814,6 +3003,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
               <button
                 type="button"
                 onClick={() => {
+                  setConfirmSwitchToLaborLaw(false);
                   setEditingWorkHoursEmp(null);
                   setWorkHoursDraft(null);
                 }}
@@ -2827,7 +3017,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                 className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-black bg-emerald-700 hover:bg-emerald-800 text-white shadow-sm cursor-pointer"
               >
                 <Save className="w-4 h-4" />
-                <span>ذخیره تنظیمات ساعت کار {editingWorkHoursEmp.fullName}</span>
+                <span>ذخیره تنظیمات ساعت کار</span>
               </button>
             </div>
           </div>
@@ -2865,7 +3055,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    مبلغ اختصاصی برای این کارمند (تومان)
+                    مبلغ اختصاصی برای این کارمند (ت)
                   </label>
                   <NumericInput
                     value={editingPersonItem.effectiveAmount}
@@ -2875,8 +3065,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                     className="w-full px-3 py-2 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50/50 dark:bg-amber-950/30 font-black"
                   />
                   <div className="text-[10px] text-slate-400 mt-1">
-                    مبلغ عمومی تب اول: {formatToman(editingPersonItem.baseConfig.defaultAmount)}{' '}
-                    تومان
+                    مبلغ عمومی تب اول: {formatToman(editingPersonItem.baseConfig.defaultAmount)} ت
                   </div>
                 </div>
 
