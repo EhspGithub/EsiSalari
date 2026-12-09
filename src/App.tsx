@@ -1478,10 +1478,11 @@ export default function App() {
             </button>
             <div
               className="text-[10px] font-bold text-slate-300/95 pt-1 text-center leading-relaxed space-y-0.5"
-              title="طراحی و توسعه نرم‌افزار: دکتر حسنپور (پزشک و مهندس نرم‌افزار)"
+              title="طراحی و توسعه نرم‌افزار: اسلام حسنپور (پزشک و مهندس نرم‌افزار)"
             >
               <div>طراحی و توسعه نرم‌افزار:</div>
-              <div>دکتر حسنپور (پزشک و مهندس نرم‌افزار)</div>
+              <div className="text-white font-extrabold">اسلام حسنپور</div>
+              <div className="text-slate-300/90">(پزشک و مهندس نرم‌افزار)</div>
             </div>
           </div>
         )}
@@ -2065,7 +2066,8 @@ export default function App() {
               </button>
               <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 text-center leading-relaxed pt-1 space-y-0.5">
                 <div>طراحی و توسعه نرم‌افزار:</div>
-                <div>دکتر حسنپور (پزشک و مهندس نرم‌افزار)</div>
+                <div className="text-slate-800 dark:text-slate-200 font-extrabold">اسلام حسنپور</div>
+                <div>(پزشک و مهندس نرم‌افزار)</div>
               </div>
             </div>
           </div>

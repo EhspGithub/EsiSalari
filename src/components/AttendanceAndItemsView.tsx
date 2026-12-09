@@ -20,6 +20,7 @@ import {
   Wallet,
   Search,
 } from 'lucide-react';
+import { SmartNumberInput } from './SmartNumberInput';
 import {
   AnnualLaw,
   AttendanceInstallmentDeduction,
@@ -233,13 +234,17 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   );
   const [listWorkshopId, setListWorkshopId] = useState<string>('all');
   const [listMonthFilter, setListMonthFilter] = useState<'all' | number>(
-    highlightedTarget ? highlightedTarget.month : 'all'
+    highlightedTarget ? highlightedTarget.month : selectedMonth
   );
   const [listSearchQuery, setListSearchQuery] = useState<string>('');
 
   useEffect(() => {
     setListYearFilter((prev) => (prev === 'all' ? 'all' : selectedYear));
   }, [selectedYear]);
+
+  useEffect(() => {
+    setListMonthFilter((prev) => (prev === 'all' ? 'all' : selectedMonth));
+  }, [selectedMonth]);
 
   useEffect(() => {
     if (highlightedTarget) {
@@ -263,11 +268,11 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
       if (!highlightedTarget) {
         setListYearFilter(selectedYear);
         setListWorkshopId('all');
-        setListMonthFilter('all');
+        setListMonthFilter(selectedMonth);
         setListSearchQuery('');
       }
     }
-  }, [resetListSignal, highlightedTarget, selectedYear]);
+  }, [resetListSignal, highlightedTarget, selectedYear, selectedMonth]);
 
   useEffect(() => {
     if (viewStep === 'list' && highlightedTarget) {
@@ -1731,16 +1736,14 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                   روزهای اشتغال تقویمی
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
                   max={attDraft.standardMonthDays}
+                  allowDecimal={false}
                   disabled={isLocked}
                   value={attDraft.actualWorkDays}
-                  onChange={(e) =>
-                    handlePeriodCalendarChange('actualWorkDays', Number(e.target.value))
-                  }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
+                  onChange={(val) => handlePeriodCalendarChange('actualWorkDays', val)}
+                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
                 />
                 <span className="block text-[10px] text-slate-500 mt-0.5 truncate">
                   با احتساب جمعه‌های با مزد
@@ -1751,16 +1754,14 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                   جمعه‌های با مزد (ماده ۶۲)
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
                   max={5}
+                  allowDecimal={false}
                   disabled={isLocked}
                   value={attDraft.weeklyPaidFridays}
-                  onChange={(e) =>
-                    handlePeriodCalendarChange('weeklyPaidFridays', Number(e.target.value))
-                  }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
+                  onChange={(val) => handlePeriodCalendarChange('weeklyPaidFridays', val)}
+                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
                 />
                 <span className="block text-[10px] text-slate-500 mt-0.5 truncate">
                   تقویم {getMonthName(selectedMonth)}:{' '}
@@ -1773,16 +1774,14 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                   تعطیلات رسمی در روز کاری
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
                   max={10}
+                  allowDecimal={false}
                   disabled={isLocked}
                   value={attDraft.officialHolidayDays}
-                  onChange={(e) =>
-                    handlePeriodCalendarChange('officialHolidayDays', Number(e.target.value))
-                  }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
+                  onChange={(val) => handlePeriodCalendarChange('officialHolidayDays', val)}
+                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
                 />
                 <span className="block text-[10px] text-slate-500 mt-0.5 truncate">
                   کسر از موظفی بدون غیبت
@@ -1812,20 +1811,19 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                     </button>
                   )}
                 </div>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
-                  step="0.1"
+                  allowDecimal={true}
                   disabled={isLocked}
                   value={attDraft.monthlyDutyHours ?? autoCalendarDutyHours}
-                  onChange={(e) => {
+                  onChange={(val) => {
                     setDutyAutoSync(false);
                     updateDraft((prev) => ({
                       ...prev,
-                      monthlyDutyHours: Math.max(0, Number(e.target.value)),
+                      monthlyDutyHours: Math.max(0, val),
                     }));
                   }}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50/50 dark:bg-slate-800 text-xs font-extrabold tabular-nums disabled:opacity-60"
+                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50/50 dark:bg-slate-800 text-xs font-extrabold tabular-nums disabled:opacity-60"
                 />
                 <div className="text-[10px] text-slate-600 dark:text-slate-400 mt-1 leading-relaxed tabular-nums">
                   <span className="font-bold text-[#163B6D] dark:text-sky-300">تقاطع تقویم و قرارداد: </span>
@@ -1857,19 +1855,18 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                       </button>
                     )}
                 </div>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
-                  step="0.1"
+                  allowDecimal={true}
                   disabled={isLocked}
                   value={attDraft.scheduledWorkHours ?? deficitBreakdown.monthlyDutyHours}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     updateDraft((prev) => ({
                       ...prev,
-                      scheduledWorkHours: Math.max(0, Number(e.target.value)),
+                      scheduledWorkHours: Math.max(0, val),
                     }))
                   }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/40 dark:bg-slate-800 text-xs font-extrabold tabular-nums disabled:opacity-60"
+                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50/40 dark:bg-slate-800 text-xs font-extrabold tabular-nums disabled:opacity-60"
                 />
                 {deficitBreakdown.employerCausedDeficitHours > 0 ? (
                   <div className="text-[10px] text-emerald-700 dark:text-emerald-300 font-bold mt-1 leading-relaxed tabular-nums">
@@ -1902,19 +1899,18 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                   حضور واقعی (ساعت)
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
-                  step="0.1"
+                  allowDecimal={true}
                   disabled={isLocked}
                   value={attDraft.actualWorkHours}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     updateDraft((prev) => ({
                       ...prev,
-                      actualWorkHours: Math.max(0, Number(e.target.value)),
+                      actualWorkHours: Math.max(0, val),
                     }))
                   }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-extrabold tabular-nums disabled:opacity-60"
+                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-extrabold tabular-nums disabled:opacity-60"
                 />
               </div>
 
@@ -1936,19 +1932,18 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                       )}٪`}
                   )
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
-                  step="0.1"
+                  allowDecimal={true}
                   disabled={isLocked}
                   value={attDraft.overtimeHours}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     updateDraft((prev) => ({
                       ...prev,
-                      overtimeHours: Math.max(0, Number(e.target.value)),
+                      overtimeHours: Math.max(0, val),
                     }))
                   }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
+                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
                 />
               </div>
 
@@ -1956,19 +1951,18 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                   شب‌کاری ({toPersianDigits(currentLaw.nightShiftRatePercent)}٪)
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
-                  step="0.5"
+                  allowDecimal={true}
                   disabled={isLocked}
                   value={attDraft.nightWorkHours}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     updateDraft((prev) => ({
                       ...prev,
-                      nightWorkHours: Math.max(0, Number(e.target.value)),
+                      nightWorkHours: Math.max(0, val),
                     }))
                   }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
+                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
                 />
               </div>
 
@@ -1976,21 +1970,21 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                   روزهای جمعه‌کاری
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
                   max={5}
+                  allowDecimal={true}
                   disabled={isLocked}
                   value={attDraft.fridayWorkDays}
-                  onChange={(e) => {
-                    const fDays = Math.max(0, Number(e.target.value));
+                  onChange={(val) => {
+                    const fDays = Math.max(0, val);
                     updateDraft((prev) => ({
                       ...prev,
                       fridayWorkDays: fDays,
                       fridayWorkHours: Number((fDays * contractDailyHours).toFixed(2)),
                     }));
                   }}
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
+                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
                 />
               </div>
 
@@ -1998,19 +1992,18 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                   ساعات جمعه‌کاری ({toPersianDigits(currentLaw.fridayWorkRatePercent)}٪)
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
-                  step="0.1"
+                  allowDecimal={true}
                   disabled={isLocked}
                   value={attDraft.fridayWorkHours}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     updateDraft((prev) => ({
                       ...prev,
-                      fridayWorkHours: Math.max(0, Number(e.target.value)),
+                      fridayWorkHours: Math.max(0, val),
                     }))
                   }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
+                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
                 />
               </div>
 
@@ -2059,34 +2052,32 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                   </div>
                 </div>
                 {(attDraft.missionType || 'daily') === 'daily' ? (
-                  <input
-                    type="number"
+                  <SmartNumberInput
                     min={0}
-                    step="0.5"
+                    allowDecimal={true}
                     disabled={isLocked}
                     value={attDraft.missionDays}
-                    onChange={(e) =>
+                    onChange={(val) =>
                       updateDraft((prev) => ({
                         ...prev,
-                        missionDays: Math.max(0, Number(e.target.value)),
+                        missionDays: Math.max(0, val),
                       }))
                     }
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
+                    className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
                   />
                 ) : (
-                  <input
-                    type="number"
+                  <SmartNumberInput
                     min={0}
-                    step="0.5"
+                    allowDecimal={true}
                     disabled={isLocked}
                     value={attDraft.missionHours}
-                    onChange={(e) =>
+                    onChange={(val) =>
                       updateDraft((prev) => ({
                         ...prev,
-                        missionHours: Math.max(0, Number(e.target.value)),
+                        missionHours: Math.max(0, val),
                       }))
                     }
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
+                    className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
                   />
                 )}
               </div>
@@ -2095,19 +2086,18 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                   مرخصی استحقاقی (ساعت)
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
-                  step="0.5"
+                  allowDecimal={true}
                   disabled={isLocked}
                   value={attDraft.paidLeaveHours ?? 0}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     updateDraft((prev) => ({
                       ...prev,
-                      paidLeaveHours: Math.max(0, Number(e.target.value)),
+                      paidLeaveHours: Math.max(0, val),
                     }))
                   }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
+                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
                 />
               </div>
 
@@ -2115,19 +2105,18 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                   مرخصی استعلاجی (ساعت)
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
-                  step="0.5"
+                  allowDecimal={true}
                   disabled={isLocked}
                   value={attDraft.sickLeaveHours ?? 0}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     updateDraft((prev) => ({
                       ...prev,
-                      sickLeaveHours: Math.max(0, Number(e.target.value)),
+                      sickLeaveHours: Math.max(0, val),
                     }))
                   }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
+                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
                 />
               </div>
 
@@ -2135,19 +2124,18 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 <label className="block text-[11px] font-bold text-rose-700 dark:text-rose-300 mb-1">
                   مرخصی بدون حقوق (ساعت)
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
-                  step="0.5"
+                  allowDecimal={true}
                   disabled={isLocked}
                   value={attDraft.unpaidLeaveHours ?? 0}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     updateDraft((prev) => ({
                       ...prev,
-                      unpaidLeaveHours: Math.max(0, Number(e.target.value)),
+                      unpaidLeaveHours: Math.max(0, val),
                     }))
                   }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50/40 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
+                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50/40 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
                 />
               </div>
 
@@ -2155,19 +2143,18 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 <label className="block text-[11px] font-bold text-rose-700 dark:text-rose-300 mb-1">
                   غیبت غیرمجاز (ساعت)
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
-                  step="0.5"
+                  allowDecimal={true}
                   disabled={isLocked}
                   value={attDraft.absenceHours ?? 0}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     updateDraft((prev) => ({
                       ...prev,
-                      absenceHours: Math.max(0, Number(e.target.value)),
+                      absenceHours: Math.max(0, val),
                     }))
                   }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50/40 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
+                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50/40 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
                 />
               </div>
 
@@ -2175,18 +2162,18 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                   پاداش ماهانه (تومان)
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
+                  allowDecimal={false}
                   disabled={isLocked}
                   value={attDraft.agreedBonus}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     updateDraft((prev) => ({
                       ...prev,
-                      agreedBonus: Math.max(0, Number(e.target.value)),
+                      agreedBonus: Math.max(0, val),
                     }))
                   }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
+                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
                 />
               </div>
 
@@ -2194,18 +2181,18 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                   سایر مزایا (تومان)
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
+                  allowDecimal={false}
                   disabled={isLocked}
                   value={attDraft.otherBenefits}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     updateDraft((prev) => ({
                       ...prev,
-                      otherBenefits: Math.max(0, Number(e.target.value)),
+                      otherBenefits: Math.max(0, val),
                     }))
                   }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
+                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
                 />
               </div>
 
@@ -2213,18 +2200,18 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                   مساعده ماه (تومان)
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
+                  allowDecimal={false}
                   disabled={isLocked}
                   value={attDraft.advancePayment}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     updateDraft((prev) => ({
                       ...prev,
-                      advancePayment: Math.max(0, Number(e.target.value)),
+                      advancePayment: Math.max(0, val),
                     }))
                   }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
+                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
                 />
               </div>
 
@@ -2232,18 +2219,18 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                   سایر کسورات (تومان)
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
+                  allowDecimal={false}
                   disabled={isLocked}
                   value={attDraft.otherDeductions}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     updateDraft((prev) => ({
                       ...prev,
-                      otherDeductions: Math.max(0, Number(e.target.value)),
+                      otherDeductions: Math.max(0, val),
                     }))
                   }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
+                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
                 />
               </div>
             </div>
@@ -2581,24 +2568,20 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                                 </button>
                               )}
                           </div>
-                          <input
-                            type="text"
-                            inputMode="numeric"
+                          <SmartNumberInput
+                            min={0}
+                            max={sel.availableBalanceBeforeDeduction}
+                            allowDecimal={false}
                             disabled={isLocked || !sel.enabled}
-                            value={sel.enabled ? (sel.deductionAmount === 0 ? '' : String(sel.deductionAmount)) : '0'}
-                            onChange={(e) => {
-                              const cleaned = String(e.target.value)
-                                .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 1776))
-                                .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632))
-                                .replace(/[^0-9]/g, '');
-                              const parsed = cleaned ? Math.max(0, Number(cleaned)) : 0;
+                            value={sel.enabled ? sel.deductionAmount : 0}
+                            onChange={(val) =>
                               handleChangeInstallmentDeductionAmount(
                                 sel.loanId,
                                 sel.installmentId,
-                                Math.min(sel.availableBalanceBeforeDeduction, parsed)
-                              );
-                            }}
-                            className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-extrabold tabular-nums text-slate-900 dark:text-white disabled:bg-slate-100 dark:disabled:bg-slate-800/60 disabled:opacity-60"
+                                Math.min(sel.availableBalanceBeforeDeduction, Math.max(0, val))
+                              )
+                            }
+                            className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-extrabold tabular-nums text-slate-900 dark:text-white disabled:bg-slate-100 dark:disabled:bg-slate-800/60 disabled:opacity-60"
                           />
                         </div>
 
@@ -2678,24 +2661,23 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300">
                   ۳. کسری مجاز / تأییدشده (ساعت)
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
-                  step="0.5"
+                  allowDecimal={true}
                   disabled={isLocked}
                   value={attDraft.approvedDeficitHours ?? 0}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     updateDraft((prev) => ({
                       ...prev,
-                      approvedDeficitHours: Math.max(0, Number(e.target.value)),
+                      approvedDeficitHours: Math.max(0, val),
                     }))
                   }
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
+                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
                 />
               </div>
 
               <div className="p-2.5 rounded-xl bg-rose-50/40 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/70 space-y-1 sm:col-span-2">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-[11px] font-bold text-rose-800 dark:text-rose-200">
                     ۴. کسری قابل کسر از حقوق (ساعت)
                   </label>
@@ -2722,23 +2704,22 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                   )}
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
-                  <input
-                    type="number"
+                  <SmartNumberInput
                     min={0}
-                    step="0.5"
+                    allowDecimal={true}
                     disabled={isLocked}
                     value={
                       attDraft.deductibleDeficitHours !== undefined
                         ? attDraft.deductibleDeficitHours
                         : deficitBreakdown.deductibleDeficitHours
                     }
-                    onChange={(e) =>
+                    onChange={(val) =>
                       updateDraft((prev) => ({
                         ...prev,
-                        deductibleDeficitHours: Math.max(0, Number(e.target.value)),
+                        deductibleDeficitHours: Math.max(0, val),
                       }))
                     }
-                    className="w-28 px-2.5 py-1.5 rounded-lg border border-rose-300 dark:border-rose-800 bg-white dark:bg-slate-900 text-xs font-extrabold tabular-nums text-rose-800 dark:text-rose-200 disabled:opacity-60"
+                    className="w-28 px-2.5 py-2 sm:py-1.5 rounded-lg border border-rose-300 dark:border-rose-800 bg-white dark:bg-slate-900 text-xs font-extrabold tabular-nums text-rose-800 dark:text-rose-200 disabled:opacity-60"
                   />
                   <div className="text-[11px] text-rose-700 dark:text-rose-300 font-bold tabular-nums">
                     مبلغ کسر کار: {formatToman(livePayroll.workDeficitDeduction)} تومان
@@ -2764,6 +2745,61 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               </div>
             )}
 
+            {/* توضیحات شفاف و ساختاریافته محاسبات دوره (فرم H) */}
+            {livePayroll.structuredExplanations && livePayroll.structuredExplanations.length > 0 && (
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/40 p-3 sm:p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 pb-1.5 border-b border-slate-200/80 dark:border-slate-700/80">
+                  <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-extrabold text-[#163B6D] dark:text-sky-300">
+                    <Info className="w-3.5 h-3.5 shrink-0" />
+                    <span>گزارش شفاف توضیحات محاسباتی دوره</span>
+                  </div>
+                  <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                    به‌روزرسانی زنده بر اساس اطلاعات کارکرد و قرارداد
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {livePayroll.structuredExplanations.map((exp) => {
+                    const isGreen = exp.tone === 'green' || exp.category === 'friday_rest';
+                    const isWarning = exp.tone === 'warning';
+                    const isInfo = exp.tone === 'info';
+                    return (
+                      <div
+                        key={exp.key}
+                        className={`rounded-lg px-3 py-2 text-[11px] sm:text-xs leading-relaxed break-words ${
+                          isGreen
+                            ? 'bg-emerald-50/95 dark:bg-emerald-950/45 border border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
+                            : isWarning
+                            ? 'bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 text-amber-950 dark:text-amber-200'
+                            : isInfo
+                            ? 'bg-white dark:bg-slate-900/70 border border-blue-200/80 dark:border-blue-900/70 text-slate-800 dark:text-slate-200'
+                            : 'bg-white dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-700/70 text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        {exp.category === 'attendance' || exp.category === 'part_time' ? (
+                          <p className="font-semibold tabular-nums">{exp.text}</p>
+                        ) : (
+                          <p className="tabular-nums">
+                            <strong
+                              className={
+                                isGreen
+                                  ? 'text-emerald-800 dark:text-emerald-300 font-extrabold'
+                                  : isWarning
+                                  ? 'text-amber-900 dark:text-amber-300 font-extrabold'
+                                  : 'text-[#163B6D] dark:text-sky-300 font-extrabold'
+                              }
+                            >
+                              {exp.title}:
+                            </strong>{' '}
+                            <span className={isGreen ? 'font-semibold' : ''}>{exp.text}</span>
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* علت اصلاح و توضیحات گسترده‌تر برای فیش حقوقی */}
             <div className="space-y-2.5 pt-1">
               <div>
@@ -2784,7 +2820,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                     }))
                   }
                   placeholder="مثلاً: تأیید کمبود شیفت کارفرما یا اصلاح ساعات اضافه‌کاری"
-                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold disabled:opacity-60"
+                  className="w-full px-3 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold disabled:opacity-60"
                 />
               </div>
 
