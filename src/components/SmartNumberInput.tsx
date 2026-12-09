@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 
 interface SmartNumberInputProps {
+  id?: string;
   value: number;
   onChange: (value: number) => void;
   min?: number;
   max?: number;
   allowDecimal?: boolean;
   disabled?: boolean;
+  required?: boolean;
   className?: string;
   placeholder?: string;
   ariaLabel?: string;
@@ -79,12 +81,14 @@ function formatNumericValue(num: number): string {
  * - پاک کردن موقت مقدار هنگام تایپ بدون بروز NaN یا اختلال در محاسبات زنده انجام می‌گیرد.
  */
 export const SmartNumberInput: React.FC<SmartNumberInputProps> = ({
+  id,
   value,
   onChange,
   min = 0,
   max,
   allowDecimal = true,
   disabled = false,
+  required = false,
   className = '',
   placeholder = '0',
   ariaLabel,
@@ -167,11 +171,13 @@ export const SmartNumberInput: React.FC<SmartNumberInputProps> = ({
 
   return (
     <input
+      id={id}
       type="text"
       inputMode={allowDecimal ? 'decimal' : 'numeric'}
       dir="ltr"
       aria-label={ariaLabel}
       disabled={disabled}
+      required={required}
       placeholder={placeholder}
       value={isFocused ? rawText : formatNumericValue(value)}
       onFocus={handleFocus}

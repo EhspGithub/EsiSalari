@@ -28,6 +28,7 @@ import {
   AnnualLaw,
   AttendanceRecord,
   CalculatedPayrollResult,
+  ContractInsuranceOptions,
   DemoCleanupOptions,
   DemoCleanupReport,
   Employee,
@@ -59,6 +60,7 @@ import {
   getDefaultWorkingDaysList,
   getShiftRotationPercent,
   LEGAL_WEEKLY_HOURS,
+  resolveContractAssignmentForPeriod,
   resolveContractForPeriod,
 } from './utils/payrollEngine';
 import { formatToman, getMonthName, toPersianDigits } from './utils/numberToPersianWords';
@@ -72,6 +74,7 @@ import { SalaryItemsSettingsView } from './components/SalaryItemsSettingsView';
 import { SeveranceAndSettlementView } from './components/SeveranceAndSettlementView';
 import { ReportsAndTestsView, SettingsTabId } from './components/ReportsAndTestsView';
 import { ContractsView } from './components/ContractsView';
+import { SmartNumberInput } from './components/SmartNumberInput';
 import {
   AppRuntimeVersionInfo,
   getInitialAppRuntimeInfo,
@@ -320,6 +323,11 @@ export default function App() {
       const finalizedId = `${emp.id}-${selectedYear}-${selectedMonth}`;
       const finalizedRecord = db.finalizedPayslips.find((fp) => fp.id === finalizedId);
 
+      const resolvedAssignment = resolveContractAssignmentForPeriod(
+        emp,
+        selectedYear,
+        selectedMonth
+      );
       const resolvedContract = resolveContractForPeriod(
         emp,
         db.contracts,
@@ -346,8 +354,8 @@ export default function App() {
         dailyWorkHours: contractDailyHours,
         workingDaysList: contractWorkingDays,
         officialHolidayDays: 0,
-        contractStartDate: emp.contractStartDate || resolvedContract?.validFrom,
-        contractEndDate: emp.contractEndDate || resolvedContract?.validTo,
+        contractStartDate: resolvedAssignment?.startDate || resolvedContract?.validFrom || emp.contractStartDate,
+        contractEndDate: resolvedAssignment?.endDate || resolvedContract?.validTo || emp.contractEndDate,
         hireDate: emp.hireDate || emp.startDate,
       });
 
@@ -391,6 +399,7 @@ export default function App() {
         employee: emp,
         workshop: empWorkshop,
         contract: resolvedContract,
+        contractAssignment: resolvedAssignment,
         attendance: fallbackAtt,
         law: currentLaw,
         itemConfigs: activeSalaryItemConfigs,
@@ -436,6 +445,11 @@ export default function App() {
       for (const month of sortedMonths) {
         const finalizedId = `${emp.id}-${selectedYear}-${month}`;
         const finalizedRecord = db.finalizedPayslips.find((fp) => fp.id === finalizedId);
+        const resolvedAssignment = resolveContractAssignmentForPeriod(
+          emp,
+          selectedYear,
+          month
+        );
         const resolvedContract = resolveContractForPeriod(
           emp,
           db.contracts,
@@ -457,8 +471,8 @@ export default function App() {
           dailyWorkHours: contractDailyHours,
           workingDaysList: contractWorkingDays,
           officialHolidayDays: 0,
-          contractStartDate: emp.contractStartDate || resolvedContract?.validFrom,
-          contractEndDate: emp.contractEndDate || resolvedContract?.validTo,
+          contractStartDate: resolvedAssignment?.startDate || resolvedContract?.validFrom || emp.contractStartDate,
+          contractEndDate: resolvedAssignment?.endDate || resolvedContract?.validTo || emp.contractEndDate,
           hireDate: emp.hireDate || emp.startDate,
         });
 
@@ -500,6 +514,7 @@ export default function App() {
             employee: emp,
             workshop: empWorkshop,
             contract: resolvedContract,
+            contractAssignment: resolvedAssignment,
             attendance: attForCalc,
             law: currentLaw,
             itemConfigs: activeSalaryItemConfigs,
@@ -804,7 +819,8 @@ export default function App() {
     newContractId: string,
     startDate: string,
     endDate: string,
-    note: string
+    note: string,
+    insuranceOptions?: ContractInsuranceOptions
   ) => {
     setDb((prev) => {
       const targetContract = prev.contracts.find((c) => c.id === newContractId);
@@ -819,6 +835,14 @@ export default function App() {
       const partTimeCoeff = Number(
         calculateContractPartTimeCoefficient(targetContract.weeklyWorkHours).toFixed(4)
       );
+      const effectiveInsuranceApplied =
+        insuranceOptions !== undefined ? insuranceOptions.insuranceApplied : true;
+      const effectiveInsuranceBasis = effectiveInsuranceApplied
+        ? 'statutory'
+        : insuranceOptions?.insuranceBasis || 'statutory_exemption';
+      const effectiveInsuranceReason = effectiveInsuranceApplied
+        ? undefined
+        : (insuranceOptions?.insuranceReason || '').trim() || undefined;
 
       return {
         ...prev,
@@ -840,6 +864,15 @@ export default function App() {
             startDate: resolvedStart,
             endDate: resolvedEnd,
             status: 'active',
+            insuranceApplied: effectiveInsuranceApplied,
+            insuranceBasis: effectiveInsuranceBasis,
+            insuranceReason: effectiveInsuranceReason,
+            itemRulesSnapshot: targetContract.itemRules
+              ? targetContract.itemRules.map((r) => ({ ...r }))
+              : undefined,
+            workHoursConfigSnapshot: emp.workHoursConfig
+              ? { ...emp.workHoursConfig }
+              : undefined,
             baseMonthlySnapshot: targetContract.baseMonthlySalary,
             weeklyWorkHoursSnapshot: targetContract.weeklyWorkHours,
             dailyWorkHoursSnapshot: targetContract.dailyWorkHours,
@@ -1930,30 +1963,14 @@ export default function App() {
                   فاصله زمانی پشتیبان‌گیری (دقیقه)
                 </label>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <input
+                  <SmartNumberInput
                     id="popup-auto-backup-interval"
-                    type="number"
+                    allowDecimal={false}
                     min={1}
                     max={1440}
-                    value={popupIntervalInput}
-                    onChange={(e) => {
-                      const raw = e.target.value
-                        .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
-                        .replace(/[^0-9]/g, '');
-                      setPopupIntervalInput(raw);
-                      if (raw !== '') {
-                        const parsed = Math.max(1, Math.min(1440, Number(raw) || 15));
-                        handleUpdateAutoBackupSettings({
-                          ...autoBackupSettings,
-                          intervalMinutes: parsed,
-                        });
-                      }
-                    }}
-                    onBlur={() => {
-                      const parsed = Math.max(
-                        1,
-                        Math.min(1440, Number(popupIntervalInput) || autoBackupSettings.intervalMinutes || 15)
-                      );
+                    value={Number(popupIntervalInput) || autoBackupSettings.intervalMinutes || 15}
+                    onChange={(val) => {
+                      const parsed = Math.max(1, Math.min(1440, Math.round(val) || 1));
                       setPopupIntervalInput(String(parsed));
                       if (parsed !== autoBackupSettings.intervalMinutes) {
                         handleUpdateAutoBackupSettings({

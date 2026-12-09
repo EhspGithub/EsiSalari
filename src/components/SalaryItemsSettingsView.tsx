@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Download,
   Edit3,
@@ -495,6 +496,9 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
   const [tab3WorkshopFilter, setTab3WorkshopFilter] = useState<string>('ALL');
   const [tab3EmployeeSearch, setTab3EmployeeSearch] = useState<string>('');
   const [selectedPersonId, setSelectedPersonId] = useState<string>('');
+  const [tab3ComboOpen, setTab3ComboOpen] = useState<boolean>(false);
+  const tab3ComboRef = useRef<HTMLDivElement | null>(null);
+  const tab3ComboInputRef = useRef<HTMLInputElement | null>(null);
   const [editingPersonItem, setEditingPersonItem] = useState<{
     baseConfig: SalaryItemConfig;
     effectiveAmount: number;
@@ -506,6 +510,16 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
     effectiveShowInPayslip: boolean;
     note: string;
   } | null>(null);
+
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (tab3ComboRef.current && !tab3ComboRef.current.contains(event.target as Node)) {
+        setTab3ComboOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
 
   const formatItemAmountWithShortCurrency = (
     calcType: SalaryItemConfig['calcType'],
@@ -532,29 +546,45 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
     return shortUnit && shortUnit !== 'ت' ? `بر اساس کارکرد (${shortUnit})` : 'بر اساس کارکرد';
   };
 
+  const workshopScopedTab3Employees = useMemo(() => {
+    return employees.filter((emp) =>
+      tab3WorkshopFilter === 'ALL' ? true : emp.workshopId === tab3WorkshopFilter
+    );
+  }, [employees, tab3WorkshopFilter]);
+
   const filteredTab3Employees = useMemo(() => {
-    const q = tab3EmployeeSearch.trim();
-    return employees.filter((emp) => {
-      if (tab3WorkshopFilter !== 'ALL' && emp.workshopId !== tab3WorkshopFilter) {
-        return false;
-      }
-      if (!q) return true;
+    const normalizeQuery = (str: string) =>
+      str
+        .trim()
+        .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 1776))
+        .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632))
+        .replace(/ي/g, 'ی')
+        .replace(/ك/g, 'ک')
+        .toLowerCase();
+
+    const q = normalizeQuery(tab3EmployeeSearch);
+    if (!q) return workshopScopedTab3Employees;
+    return workshopScopedTab3Employees.filter((emp) => {
+      const wsName = workshops.find((w) => w.id === emp.workshopId)?.name || '';
       return (
-        emp.fullName.includes(q) ||
-        emp.personnelCode.includes(q) ||
-        (emp.nationalCode && emp.nationalCode.includes(q))
+        normalizeQuery(emp.fullName).includes(q) ||
+        normalizeQuery(emp.personnelCode).includes(q) ||
+        (emp.nationalCode && normalizeQuery(emp.nationalCode).includes(q)) ||
+        normalizeQuery(emp.jobTitle || '').includes(q) ||
+        normalizeQuery(wsName).includes(q)
       );
     });
-  }, [employees, tab3WorkshopFilter, tab3EmployeeSearch]);
+  }, [workshopScopedTab3Employees, tab3EmployeeSearch, workshops]);
 
   useEffect(() => {
     if (
       selectedPersonId &&
-      !filteredTab3Employees.some((e) => e.id === selectedPersonId)
+      !workshopScopedTab3Employees.some((e) => e.id === selectedPersonId)
     ) {
       setSelectedPersonId('');
+      setTab3EmployeeSearch('');
     }
-  }, [filteredTab3Employees, selectedPersonId]);
+  }, [workshopScopedTab3Employees, selectedPersonId]);
 
   const selectedPerson = useMemo(
     () => employees.find((e) => e.id === selectedPersonId) || null,
@@ -722,17 +752,14 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
       {/* هدر منوی شماره ۷ («تنظیم حقوق و ساعات کار») و ساختار ۳ تب متمایز با پس‌زمینه آبی تیره سازمانی */}
       <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white border border-[#1E4F8A]/40 rounded-2xl p-4 shadow-sm">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-          <div className="flex items-start gap-3">
-            <div className="w-11 h-11 rounded-xl bg-white/15 border border-white/20 text-amber-300 flex items-center justify-center shrink-0 shadow-xs">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/20 text-amber-300 flex items-center justify-center shrink-0 shadow-xs">
               <Sliders className="w-5 h-5" />
             </div>
             <div>
               <h2 className="text-base sm:text-lg font-black text-white">
                 تنظیم حقوق و ساعات کار
               </h2>
-              <p className="text-xs text-sky-100/90 mt-0.5 leading-relaxed">
-                مدیریت پارامترهای حقوق و مزایای عمومی، نحوه ساعت کار و تنظیمات اختصاصی افراد
-              </p>
             </div>
           </div>
 
@@ -1444,7 +1471,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
           <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
               {/* ۱. فیلتر کارگاه */}
-              <div className="md:col-span-4 flex items-center gap-2 bg-slate-100 dark:bg-slate-800 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700">
+              <div className="md:col-span-5 flex items-center gap-2 bg-slate-100 dark:bg-slate-800 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700">
                 <Building2 className="w-4 h-4 text-slate-500 shrink-0" />
                 <span className="text-xs font-bold text-slate-600 dark:text-slate-300 shrink-0">
                   کارگاه:
@@ -1465,38 +1492,130 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                 </select>
               </div>
 
-              {/* جستجوی سریع پرسنل */}
-              <div className="md:col-span-3 relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={tab3EmployeeSearch}
-                  onChange={(e) => setTab3EmployeeSearch(e.target.value)}
-                  placeholder="فیلتر نام یا کد پرسنلی..."
-                  className="w-full pr-8 pl-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500"
-                />
-              </div>
-
-              {/* ۲. انتخاب پرسنل */}
-              <div className="md:col-span-5 flex items-center gap-2 bg-amber-50/80 dark:bg-amber-950/30 px-3 py-2 rounded-xl border border-amber-200 dark:border-amber-800">
-                <Users className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
-                <span className="text-xs font-bold text-amber-900 dark:text-amber-200 shrink-0">
-                  انتخاب پرسنل:
-                </span>
-                <select
-                  value={selectedPersonId}
-                  onChange={(e) => setSelectedPersonId(e.target.value)}
-                  className="w-full bg-transparent text-xs font-black text-slate-900 dark:text-white focus:outline-none cursor-pointer"
+              {/* ۲. انتخاب پرسنل (Searchable Combobox یکپارچه با جستجوی زنده نام، کد پرسنلی و کد ملی) */}
+              <div ref={tab3ComboRef} className="md:col-span-7 relative">
+                <div
+                  className={`flex items-center gap-2 px-3 py-2 rounded-xl border transition-colors ${
+                    tab3ComboOpen
+                      ? 'bg-white dark:bg-slate-900 border-amber-500 ring-2 ring-amber-500/25'
+                      : 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800'
+                  }`}
                 >
-                  <option value="" className="bg-white text-slate-900">
-                    نام پرسنل را انتخاب کنید
-                  </option>
-                  {filteredTab3Employees.map((emp) => (
-                    <option key={emp.id} value={emp.id} className="bg-white text-slate-900">
-                      {emp.fullName} — کد پرسنلی: {toPersianDigits(emp.personnelCode)}
-                    </option>
-                  ))}
-                </select>
+                  <Search className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
+                  <span className="text-xs font-bold text-amber-900 dark:text-amber-200 shrink-0 hidden sm:inline">
+                    انتخاب پرسنل:
+                  </span>
+                  <input
+                    ref={tab3ComboInputRef}
+                    type="text"
+                    role="combobox"
+                    aria-expanded={tab3ComboOpen}
+                    aria-autocomplete="list"
+                    aria-label="جستجو و انتخاب پرسنل"
+                    value={tab3EmployeeSearch}
+                    onFocus={() => setTab3ComboOpen(true)}
+                    onClick={() => setTab3ComboOpen(true)}
+                    onChange={(e) => {
+                      const nextText = e.target.value;
+                      setTab3EmployeeSearch(nextText);
+                      setTab3ComboOpen(true);
+                      if (selectedPersonId) {
+                        setSelectedPersonId('');
+                      }
+                    }}
+                    placeholder="نام پرسنل را انتخاب کنید (جستجو با نام، کد پرسنلی یا کد ملی)..."
+                    className="w-full min-w-0 bg-transparent text-xs font-black text-slate-900 dark:text-white placeholder:font-semibold placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none py-0.5"
+                  />
+                  {(tab3EmployeeSearch || selectedPersonId) && (
+                    <button
+                      type="button"
+                      aria-label="پاک کردن انتخاب پرسنل"
+                      onClick={() => {
+                        setSelectedPersonId('');
+                        setTab3EmployeeSearch('');
+                        setTab3ComboOpen(true);
+                        tab3ComboInputRef.current?.focus();
+                      }}
+                      className="w-6 h-6 rounded-lg hover:bg-amber-200/60 dark:hover:bg-amber-900/50 text-slate-500 hover:text-slate-800 dark:text-slate-300 flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="باز یا بسته کردن لیست پرسنل"
+                    onClick={() => setTab3ComboOpen((prev) => !prev)}
+                    className="w-6 h-6 rounded-lg hover:bg-amber-200/60 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-300 flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <ChevronDown
+                      className={`w-4 h-4 transition-transform ${
+                        tab3ComboOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {tab3ComboOpen && (
+                  <div
+                    role="listbox"
+                    className="absolute right-0 left-0 top-full mt-1.5 z-30 max-h-64 overflow-y-auto rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-lg divide-y divide-slate-100 dark:divide-slate-800"
+                  >
+                    {filteredTab3Employees.length === 0 ? (
+                      <div className="px-4 py-4 text-center text-xs font-bold text-slate-500 dark:text-slate-400">
+                        پرسنلی با این مشخصات در کارگاه انتخاب‌شده یافت نشد.
+                      </div>
+                    ) : (
+                      filteredTab3Employees.map((emp) => {
+                        const empWs = workshops.find((w) => w.id === emp.workshopId);
+                        const isSelected = emp.id === selectedPersonId;
+                        return (
+                          <button
+                            key={emp.id}
+                            type="button"
+                            role="option"
+                            aria-selected={isSelected}
+                            onClick={() => {
+                              setSelectedPersonId(emp.id);
+                              setTab3EmployeeSearch(emp.fullName);
+                              setTab3ComboOpen(false);
+                            }}
+                            className={`w-full text-right px-3.5 py-2.5 flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                              isSelected
+                                ? 'bg-amber-50 dark:bg-amber-950/40'
+                                : 'hover:bg-slate-50 dark:hover:bg-slate-800/70'
+                            }`}
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5 truncate">
+                                <span>{emp.fullName}</span>
+                                {!emp.isActive && (
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[10px] font-bold">
+                                    غیرفعال
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                                <span className="tabular-nums font-bold text-slate-700 dark:text-slate-300">
+                                  کد پرسنلی: {toPersianDigits(emp.personnelCode)}
+                                </span>
+                                {empWs && <span>· کارگاه: {empWs.name}</span>}
+                                {emp.jobTitle && <span>· سمت: {emp.jobTitle}</span>}
+                                {emp.nationalCode && (
+                                  <span className="tabular-nums">
+                                    · کدملی: {toPersianDigits(emp.nationalCode)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            {isSelected && (
+                              <Check className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                            )}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 

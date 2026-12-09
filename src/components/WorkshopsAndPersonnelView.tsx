@@ -21,14 +21,19 @@ import {
   ArrowRight,
   Save,
   RotateCcw,
+  ChevronDown,
+  ChevronUp,
+  ShieldCheck,
 } from 'lucide-react';
 import { validateAndReadImageFile } from '../utils/imageUpload';
 import {
   AnnualLaw,
+  ContractInsuranceOptions,
   Employee,
   EmployeeContractAssignment,
   EmploymentContractTemplate,
   FinalizedPayslipRecord,
+  PerContractInsuranceBasis,
   Workshop,
 } from '../types/payroll';
 import {
@@ -37,6 +42,7 @@ import {
   getContractDailyWorkHours,
   getContractWorkingDaysPerWeek,
   getDefaultWorkingDaysList,
+  getPerContractInsuranceBasisLabel,
   getShiftPatternLabel,
   getShiftRotationLabel,
   splitPersianFullName,
@@ -44,6 +50,7 @@ import {
 import { generatePopulatedHistoricalContractDocument } from '../utils/db';
 import { formatToman, toPersianDigits } from '../utils/numberToPersianWords';
 import { PersianDatePicker } from './PersianDatePicker';
+import { SmartNumberInput } from './SmartNumberInput';
 
 interface WorkshopsAndPersonnelViewProps {
   mode?: 'personnel' | 'workshops';
@@ -64,7 +71,8 @@ interface WorkshopsAndPersonnelViewProps {
     newContractId: string,
     startDate: string,
     endDate: string,
-    note: string
+    note: string,
+    insuranceOptions?: ContractInsuranceOptions
   ) => void;
   onToggleEmployeeActive: (empId: string) => void;
   onDeleteEmployeeWithoutHistory: (empId: string) => void;
@@ -121,14 +129,20 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   } | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // فرم تغییر / تمدید قرارداد در تب قراردادهای پرسنل
+  // فرم تغییر / تمدید قرارداد و وضعیت بیمه اختصاصی همان قرارداد در تب قراردادهای پرسنل
   const [renewContractId, setRenewContractId] = useState<string>('');
   const [renewNote, setRenewNote] = useState<string>('تمدید یا تغییر شرایط قرارداد کاری');
+  const [renewInsuranceApplied, setRenewInsuranceApplied] = useState<boolean>(true);
+  const [renewInsuranceBasis, setRenewInsuranceBasis] =
+    useState<PerContractInsuranceBasis>('retired_exempt');
+  const [renewInsuranceReason, setRenewInsuranceReason] = useState<string>('');
+  const [renewInsuranceError, setRenewInsuranceError] = useState<string | null>(null);
 
-  // مشاهده و ویرایش مستقیم متن کامل قرارداد اختصاصی همین پرسنل در تب قراردادهای پرسنل
+  // مشاهده و ویرایش مستقیم متن کامل قرارداد اختصاصی همین پرسنل در تب قراردادهای پرسنل (آکاردئون بسته به‌صورت پیش‌فرض)
   const [selectedInlineHistoryId, setSelectedInlineHistoryId] = useState<string | null>(null);
   const [isEditingInlineContract, setIsEditingInlineContract] = useState(false);
   const [inlineContractDraftText, setInlineContractDraftText] = useState('');
+  const [isContractAccordionOpen, setIsContractAccordionOpen] = useState(false);
 
   // مودال‌های کارگاه
   const [editingWorkshop, setEditingWorkshop] = useState<Workshop | null>(null);
@@ -260,6 +274,10 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
       contracts[0];
     setRenewContractId(defaultNextContract?.id || emp.currentContractId || '');
     setRenewNote('تغییر یا تمدید قرارداد کاری با حفظ سوابق قبلی');
+    setRenewInsuranceApplied(true);
+    setRenewInsuranceBasis('retired_exempt');
+    setRenewInsuranceReason('');
+    setRenewInsuranceError(null);
   };
 
   const openEditEmployeeForm = (emp: Employee, initialTab: 'info' | 'contracts' = 'info') => {
@@ -271,6 +289,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     setSelectedInlineHistoryId(activeHis ? activeHis.id : null);
     setIsEditingInlineContract(false);
     setInlineContractDraftText('');
+    setIsContractAccordionOpen(false);
     setEmpModalTab(initialTab);
     const split = splitPersianFullName(emp);
     setEmpForm({
@@ -373,6 +392,8 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
         workshopNationalIdSnapshot: ws?.nationalId || '',
         workshopAddressSnapshot: ws?.address || '',
         workshopPhoneSnapshot: ws?.phone || '',
+        insuranceApplied: true,
+        insuranceBasis: 'statutory',
         note: noteText,
         assignedAt: cnt.validFrom,
       };
@@ -448,9 +469,30 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
 
   const handleRenewContractSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setRenewInsuranceError(null);
     const targetEmpId = editingEmployee?.id || detailEmployeeId;
     const chosenCnt = contracts.find((c) => c.id === renewContractId);
     if (!targetEmpId || !chosenCnt) return;
+
+    if (!renewInsuranceApplied && !renewInsuranceReason.trim()) {
+      setRenewInsuranceError(
+        'در صورت انتخاب «اعمال نشود» برای بیمه این قرارداد، درج دلیل و مستندات الزامی است.'
+      );
+      return;
+    }
+
+    const insuranceOptions: ContractInsuranceOptions = renewInsuranceApplied
+      ? {
+          insuranceApplied: true,
+          insuranceBasis: 'statutory',
+          insuranceReason: undefined,
+        }
+      : {
+          insuranceApplied: false,
+          insuranceBasis: renewInsuranceBasis,
+          insuranceReason: renewInsuranceReason.trim(),
+        };
+
     const startFromContract = chosenCnt.validFrom;
     const endFromContract = chosenCnt.validTo;
     onChangeEmployeeContract(
@@ -458,7 +500,8 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
       chosenCnt.id,
       startFromContract,
       endFromContract,
-      renewNote.trim()
+      renewNote.trim(),
+      insuranceOptions
     );
     setEmpForm((prev) => ({
       ...prev,
@@ -469,9 +512,17 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     }));
     setSelectedInlineHistoryId(null);
     setIsEditingInlineContract(false);
+    setRenewInsuranceApplied(true);
+    setRenewInsuranceBasis('retired_exempt');
+    setRenewInsuranceReason('');
+    setRenewInsuranceError(null);
     showNotice(
       'success',
-      `قرارداد «${chosenCnt.title}» به‌عنوان قرارداد فعال متصل شد و تاریخ استخدام کارمند بدون تغییر محفوظ ماند.`
+      `قرارداد «${chosenCnt.title}» با وضعیت بیمه «${
+        renewInsuranceApplied
+          ? 'اعمال بیمه (مشمول)'
+          : `عدم اعمال بیمه — ${getPerContractInsuranceBasisLabel(renewInsuranceBasis)}`
+      }» متصل شد و قراردادها و سوابق قبلی بدون هیچ تغییری محفوظ ماندند.`
     );
   };
 
@@ -662,6 +713,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
 
   const handleStartEditInlineContract = () => {
     if (!inlinePopulatedContract) return;
+    setIsContractAccordionOpen(true);
     setInlineContractDraftText(inlinePopulatedContract.bodyText);
     setIsEditingInlineContract(true);
   };
@@ -857,26 +909,8 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                       ? `پرونده پرسنلی: ${liveEditingEmployee.fullName}`
                       : `ثبت کارمند جدید (کد پرسنلی: ${toPersianDigits(empForm.personnelCode)})`}
                   </h2>
-                  {liveEditingEmployee && (
-                    <p className="text-[11px] text-sky-100/85 truncate">
-                      کد پرسنلی: {toPersianDigits(liveEditingEmployee.personnelCode)} · سمت:{' '}
-                      {liveEditingEmployee.jobTitle} · کارگاه:{' '}
-                      {workshops.find((w) => w.id === liveEditingEmployee.workshopId)?.name || '—'}
-                    </p>
-                  )}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowAddModal(false);
-                  setPrintingHistoryItem(null);
-                }}
-                className="inline-flex items-center justify-center gap-1.5 px-3.5 sm:px-4 h-9 rounded-xl bg-rose-600 hover:bg-rose-700 text-white border border-rose-400/40 text-xs font-extrabold shadow-xs transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-              >
-                <ArrowRight className="w-4 h-4" />
-                <span>بازگشت به لیست پرسنل</span>
-              </button>
             </>
           ) : (
             <>
@@ -1264,16 +1298,18 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                   </div>
                   <div>
                     <label className="block text-xs font-bold mb-1">تعداد فرزندان</label>
-                    <input
-                      type="number"
+                    <SmartNumberInput
+                      allowDecimal={false}
                       min={0}
+                      max={20}
                       value={empForm.childrenCount}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         setEmpForm({
                           ...empForm,
-                          childrenCount: Math.max(0, Number(e.target.value)),
+                          childrenCount: Math.max(0, Math.round(val)),
                         })
                       }
+                      ariaLabel="تعداد فرزندان"
                       className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
                     />
                   </div>
@@ -1289,17 +1325,18 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                   </div>
                   <div>
                     <label className="block text-xs font-bold mb-1">سابقه کار قبلی (سال)</label>
-                    <input
-                      type="number"
+                    <SmartNumberInput
+                      allowDecimal={true}
                       min={0}
-                      step="0.5"
+                      max={60}
                       value={empForm.previousYearsExperience}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         setEmpForm({
                           ...empForm,
-                          previousYearsExperience: Math.max(0, Number(e.target.value)),
+                          previousYearsExperience: Math.max(0, val),
                         })
                       }
+                      ariaLabel="سابقه کار قبلی (سال)"
                       className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
                     />
                   </div>
@@ -1518,166 +1555,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                     </div>
                   </div>
 
-                  {/* ۲. نمایش و ویرایش مستقیم متن کامل قرارداد اختصاصی همین پرسنل */}
-                  {activeInlineHistoryEntry && inlinePopulatedContract && (
-                    <div className="rounded-xl border border-[#163B6D]/25 dark:border-sky-900/60 bg-white dark:bg-slate-900 shadow-xs overflow-hidden">
-                      <div className="bg-slate-100/90 dark:bg-slate-800/80 px-3.5 sm:px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex flex-col gap-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="min-w-0 space-y-0.5">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <FileSignature className="w-4 h-4 text-[#163B6D] dark:text-sky-300 shrink-0" />
-                              <h4 className="text-xs sm:text-sm font-extrabold text-[#163B6D] dark:text-sky-300">
-                                متن کامل قرارداد اختصاصی «{liveEditingEmployee.fullName}»
-                              </h4>
-                              {inlinePopulatedContract.isCustomized ? (
-                                <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 text-[10px] font-extrabold">
-                                  ویرایش اختصاصی ذخیره‌شده
-                                </span>
-                              ) : (
-                                <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 text-[10px] font-bold">
-                                  هماهنگ با اطلاعات واقعی پرسنل
-                                </span>
-                              )}
-                            </div>
-                            <p className="text-[11px] text-slate-600 dark:text-slate-400 tabular-nums break-words">
-                              {activeInlineHistoryEntry.contractTitle} ({activeInlineHistoryEntry.contractCode}) · بازه:{' '}
-                              {toPersianDigits(activeInlineHistoryEntry.startDate)} تا{' '}
-                              {toPersianDigits(activeInlineHistoryEntry.endDate || '—')} ·{' '}
-                              {toPersianDigits(inlinePopulatedContract.weeklyWorkHours)} ساعت/هفته (ضریب{' '}
-                              {inlinePopulatedContract.partTimePercentLabel})
-                            </p>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-                            {!isEditingInlineContract ? (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={handleStartEditInlineContract}
-                                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 h-9 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold cursor-pointer shadow-xs"
-                                >
-                                  <Edit3 className="w-3.5 h-3.5 shrink-0" />
-                                  <span>ویرایش متن قرارداد</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handlePrintHistoricalContract(
-                                      activeInlineHistoryEntry,
-                                      liveEditingEmployee
-                                    )
-                                  }
-                                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 h-9 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-extrabold cursor-pointer shadow-xs"
-                                >
-                                  <Printer className="w-3.5 h-3.5 shrink-0" />
-                                  <span>چاپ قرارداد (A4)</span>
-                                </button>
-                                {inlinePopulatedContract.isCustomized && (
-                                  <button
-                                    type="button"
-                                    onClick={handleResetInlineContractText}
-                                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 h-9 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
-                                    title="بازگشت به متن تولیدشده خودکار از روی مشخصات پرونده"
-                                  >
-                                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                                    <span>بازنشانی به متن خودکار</span>
-                                  </button>
-                                )}
-                              </>
-                            ) : (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={handleSaveInlineContractText}
-                                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer shadow-xs"
-                                >
-                                  <Save className="w-3.5 h-3.5 shrink-0" />
-                                  <span>ذخیره و تأیید تغییرات</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setIsEditingInlineContract(false)}
-                                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 h-9 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
-                                >
-                                  <X className="w-3.5 h-3.5 shrink-0" />
-                                  <span>انصراف</span>
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        </div>
-
-                        {liveEditingEmployee.contractHistory.length > 1 && (
-                          <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-slate-200/80 dark:border-slate-700/80 text-[11px]">
-                            <span className="font-bold text-slate-600 dark:text-slate-300 shrink-0">
-                              انتخاب قرارداد برای مشاهده/ویرایش:
-                            </span>
-                            <select
-                              value={activeInlineHistoryEntry.id}
-                              onChange={(e) => {
-                                setSelectedInlineHistoryId(e.target.value);
-                                setIsEditingInlineContract(false);
-                              }}
-                              className="flex-1 min-w-[200px] sm:max-w-md px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-800 dark:text-slate-100"
-                            >
-                              {liveEditingEmployee.contractHistory.map((his) => (
-                                <option key={his.id} value={his.id}>
-                                  {his.contractTitle} ({toPersianDigits(his.startDate)} تا{' '}
-                                  {toPersianDigits(his.endDate || '—')})
-                                  {his.status === 'active' ? ' — قرارداد فعال' : ''}
-                                  {his.customFullContractText ? ' ★ ویرایش‌شده' : ''}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="p-3.5 sm:p-4 space-y-2.5">
-                        {isEditingInlineContract ? (
-                          <>
-                            <div className="px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800 text-[11px] font-semibold text-amber-900 dark:text-amber-200 leading-relaxed">
-                              تغییرات شما صرفاً روی قرارداد اختصاصی «{liveEditingEmployee.fullName}» ذخیره می‌شود و هیچ اثری بر قالب‌های پایه یا قرارداد سایر پرسنل نخواهد داشت.
-                            </div>
-                            <textarea
-                              rows={18}
-                              value={inlineContractDraftText}
-                              onChange={(e) => setInlineContractDraftText(e.target.value)}
-                              className="w-full min-h-[320px] sm:min-h-[400px] px-3.5 py-3 rounded-xl border-2 border-[#163B6D]/40 dark:border-sky-700 bg-white dark:bg-slate-950 text-xs sm:text-[13px] leading-7 text-slate-900 dark:text-slate-100 font-medium resize-y focus:outline-none focus:border-[#163B6D]"
-                            />
-                            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                              <button
-                                type="button"
-                                onClick={() => setIsEditingInlineContract(false)}
-                                className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 h-10 sm:h-9 rounded-xl border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
-                              >
-                                انصراف
-                              </button>
-                              <button
-                                type="button"
-                                onClick={handleSaveInlineContractText}
-                                className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-5 h-10 sm:h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer shadow-xs"
-                              >
-                                <Save className="w-4 h-4 shrink-0" />
-                                <span>ذخیره و تأیید نسخه نهایی قرارداد</span>
-                              </button>
-                            </div>
-                          </>
-                        ) : (
-                          <>
-                            <div className="p-3.5 sm:p-5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 text-xs sm:text-[13px] leading-7 text-slate-800 dark:text-slate-200 whitespace-pre-wrap break-words font-medium overflow-x-hidden">
-                              {inlinePopulatedContract.bodyText}
-                            </div>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                              این متن نسخه نهایی قرارداد اختصاصی «{liveEditingEmployee.fullName}» است و دقیقاً همین متن هنگام چاپ (A4) تولید می‌شود. برای اصلاح هر ماده، روی «ویرایش متن قرارداد» کلیک کنید.
-                            </p>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* ۳. تاریخچه کامل قراردادهای کاری (جدول دسکتاپ + کارت موبایل با تمایز واضح قرارداد فعال) */}
+                  {/* ۲. تاریخچه کامل قراردادهای کاری (جدول دسکتاپ + کارت موبایل با نمایش وضعیت بیمه اختصاصی هر قرارداد) */}
                   <div className="space-y-2.5">
                     <h4 className="text-xs font-extrabold text-slate-800 dark:text-slate-200">
                       تاریخچه کامل قراردادهای کاری ({toPersianDigits(liveEditingEmployee.contractHistory.length)} سابقه)
@@ -1692,7 +1570,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                             <th className="py-2.5 px-3 text-center">تاریخ شروع</th>
                             <th className="py-2.5 px-3 text-center">تاریخ پایان</th>
                             <th className="py-2.5 px-3 text-center">نوع و روش قرارداد</th>
-                            <th className="py-2.5 px-3 text-center">وضعیت قرارداد</th>
+                            <th className="py-2.5 px-3 text-center">وضعیت قرارداد و بیمه</th>
                             <th className="py-2.5 px-3 text-right">سایر اطلاعات مهم و علت</th>
                             <th className="py-2.5 px-3 text-center">عملیات</th>
                           </tr>
@@ -1713,6 +1591,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                 : 'تمام‌وقت';
                             const methodLabel = methodVal === 'labor_law' ? 'قانون کار' : 'سفارشی';
                             const isActiveEntry = his.status === 'active';
+                            const isInsuranceExempt = his.insuranceApplied === false;
                             return (
                               <tr
                                 key={his.id}
@@ -1754,23 +1633,36 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                   </div>
                                 </td>
                                 <td className="py-2.5 px-3 text-center">
-                                  <span
-                                    className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
-                                      isActiveEntry
-                                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                                        : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                                    }`}
-                                  >
-                                    {isActiveEntry
-                                      ? 'فعال'
-                                      : his.status === 'replaced'
-                                      ? 'جایگزین‌شده (محفوظ)'
-                                      : his.status === 'expired'
-                                      ? 'منقضی'
-                                      : 'خاتمه‌یافته'}
-                                  </span>
+                                  <div className="flex flex-col items-center gap-1">
+                                    <span
+                                      className={`px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                                        isActiveEntry
+                                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                          : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      {isActiveEntry
+                                        ? 'فعال'
+                                        : his.status === 'replaced'
+                                        ? 'جایگزین‌شده (محفوظ)'
+                                        : his.status === 'expired'
+                                        ? 'منقضی'
+                                        : 'خاتمه‌یافته'}
+                                    </span>
+                                    {isInsuranceExempt ? (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 text-[10px] font-extrabold">
+                                        <ShieldAlert className="w-3 h-3 shrink-0" />
+                                        <span>بدون بیمه ({getPerContractInsuranceBasisLabel(his.insuranceBasis)})</span>
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-100 text-sky-900 dark:bg-sky-950/60 dark:text-sky-300 text-[10px] font-bold">
+                                        <ShieldCheck className="w-3 h-3 shrink-0" />
+                                        <span>بیمه: اعمال شود</span>
+                                      </span>
+                                    )}
+                                  </div>
                                 </td>
-                                <td className="py-2.5 px-3 text-[11px] text-slate-600 dark:text-slate-300">
+                                <td className="py-2.5 px-3 text-[11px] text-slate-600 dark:text-slate-300 space-y-0.5">
                                   <div>
                                     <strong>کارگاه:</strong> {his.workshopName || 'تعیین نشده'}
                                   </div>
@@ -1781,6 +1673,11 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                       ? ` · حق مبنا: ${formatToman(his.baseMonthlySnapshot)} تومان`
                                       : ''}
                                   </div>
+                                  {isInsuranceExempt && his.insuranceReason && (
+                                    <div className="text-amber-800 dark:text-amber-300 font-semibold">
+                                      <strong>مستند عدم بیمه:</strong> {his.insuranceReason}
+                                    </div>
+                                  )}
                                   {his.note && <div className="text-slate-400">{his.note}</div>}
                                 </td>
                                 <td className="py-2.5 px-3 text-center">
@@ -1823,6 +1720,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                             : 'تمام‌وقت';
                         const methodLabel = methodVal === 'labor_law' ? 'قانون کار' : 'سفارشی';
                         const isActiveEntry = his.status === 'active';
+                        const isInsuranceExempt = his.insuranceApplied === false;
                         return (
                           <div
                             key={his.id}
@@ -1841,19 +1739,32 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                   {his.contractCode}
                                 </div>
                               </div>
-                              <span
-                                className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
-                                  isActiveEntry
-                                    ? 'bg-emerald-600 text-white'
-                                    : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                                }`}
-                              >
-                                {isActiveEntry
-                                  ? 'قرارداد فعال'
-                                  : his.status === 'replaced'
-                                  ? 'جایگزین‌شده'
-                                  : 'خاتمه‌یافته'}
-                              </span>
+                              <div className="flex flex-col items-end gap-1 shrink-0">
+                                <span
+                                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                    isActiveEntry
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {isActiveEntry
+                                    ? 'قرارداد فعال'
+                                    : his.status === 'replaced'
+                                    ? 'جایگزین‌شده'
+                                    : 'خاتمه‌یافته'}
+                                </span>
+                                {isInsuranceExempt ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 text-[10px] font-extrabold">
+                                    <ShieldAlert className="w-3 h-3 shrink-0" />
+                                    <span>بدون بیمه</span>
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-100 text-sky-900 dark:bg-sky-950/60 dark:text-sky-300 text-[10px] font-bold">
+                                    <ShieldCheck className="w-3 h-3 shrink-0" />
+                                    <span>مشمول بیمه</span>
+                                  </span>
+                                )}
+                              </div>
                             </div>
                             <div className="grid grid-cols-2 gap-1.5 text-[11px] pt-1.5 border-t border-slate-200 dark:border-slate-700">
                               <div>
@@ -1881,6 +1792,19 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                 <span className="text-slate-400">کارگاه:</span>{' '}
                                 <strong>{his.workshopName || 'تعیین نشده'}</strong>
                               </div>
+                              {isInsuranceExempt && (
+                                <div className="col-span-2 text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/35 px-2.5 py-1.5 rounded-lg border border-amber-200 dark:border-amber-800">
+                                  <div>
+                                    <strong>مبنای عدم بیمه:</strong>{' '}
+                                    {getPerContractInsuranceBasisLabel(his.insuranceBasis)}
+                                  </div>
+                                  {his.insuranceReason && (
+                                    <div>
+                                      <strong>مستندات:</strong> {his.insuranceReason}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                               {his.note && (
                                 <div className="col-span-2 text-slate-500">
                                   <span className="text-slate-400">علت/توضیح:</span> {his.note}
@@ -1908,16 +1832,16 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                     </div>
                   </div>
 
-                  {/* ۳. فرم تغییر یا تمدید قرارداد همراه با خواندن خودکار تاریخ شروع و پایان از قرارداد */}
+                  {/* ۳. فرم تغییر یا تمدید قرارداد همراه با مدیریت وضعیت بیمه اختصاصی همان قرارداد */}
                   <form
                     onSubmit={handleRenewContractSubmit}
-                    className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3"
+                    className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3.5"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h4 className="text-xs font-extrabold text-[#163B6D] dark:text-sky-300 flex items-center gap-1.5">
                         <RefreshCw className="w-4 h-4 shrink-0" />
                         <span>
-                          تغییر یا تمدید قرارداد کاری (قراردادهای قبلی در تاریخچه محفوظ می‌مانند و تاریخ استخدام تغییر نمی‌کند)
+                          تغییر یا تمدید قرارداد کاری (قراردادهای قبلی و سوابق تاریخی بدون تغییر محفوظ می‌مانند)
                         </span>
                       </h4>
                       {onNavigateToContracts && (
@@ -1937,68 +1861,380 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                     {(() => {
                       const selectedRenewContract = contracts.find((c) => c.id === renewContractId);
                       return (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
-                          <div className="sm:col-span-2">
-                            <label className="block text-xs font-bold mb-1">قرارداد جدید</label>
-                            <select
-                              value={renewContractId}
-                              onChange={(e) => setRenewContractId(e.target.value)}
-                              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
-                              required
-                            >
-                              <option value="">انتخاب قرارداد</option>
-                              {activeContracts.map((cnt) => (
-                                <option key={cnt.id} value={cnt.id}>
-                                  {cnt.title} ({cnt.code}) — {toPersianDigits(cnt.weeklyWorkHours)} ساعت
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          <div>
-                            <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-300">
-                              تاریخ شروع قرارداد
-                            </label>
-                            <div className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-bold tabular-nums">
-                              {selectedRenewContract
-                                ? toPersianDigits(selectedRenewContract.validFrom)
-                                : '—'}
+                        <div className="space-y-3.5">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                            <div className="sm:col-span-2">
+                              <label className="block text-xs font-bold mb-1">قرارداد جدید</label>
+                              <select
+                                value={renewContractId}
+                                onChange={(e) => {
+                                  setRenewContractId(e.target.value);
+                                  setRenewInsuranceError(null);
+                                }}
+                                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                                required
+                              >
+                                <option value="">انتخاب قرارداد</option>
+                                {activeContracts.map((cnt) => (
+                                  <option key={cnt.id} value={cnt.id}>
+                                    {cnt.title} ({cnt.code}) — {toPersianDigits(cnt.weeklyWorkHours)} ساعت
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-300">
+                                تاریخ شروع قرارداد
+                              </label>
+                              <div className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-bold tabular-nums">
+                                {selectedRenewContract
+                                  ? toPersianDigits(selectedRenewContract.validFrom)
+                                  : '—'}
+                              </div>
+                            </div>
+                            <div>
+                              <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-300">
+                                تاریخ پایان قرارداد
+                              </label>
+                              <div className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-bold tabular-nums">
+                                {selectedRenewContract
+                                  ? toPersianDigits(selectedRenewContract.validTo)
+                                  : '—'}
+                              </div>
                             </div>
                           </div>
-                          <div>
-                            <label className="block text-xs font-bold mb-1 text-slate-600 dark:text-slate-300">
-                              تاریخ پایان قرارداد
-                            </label>
-                            <div className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-xs font-bold tabular-nums">
-                              {selectedRenewContract
-                                ? toPersianDigits(selectedRenewContract.validTo)
-                                : '—'}
+
+                          {/* وضعیت بیمه اختصاصی همین قرارداد (پس از انتخاب قرارداد نمایش داده می‌شود) */}
+                          {selectedRenewContract && (
+                            <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-3">
+                              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                                <div className="flex items-center gap-1.5">
+                                  <ShieldCheck className="w-4 h-4 text-[#163B6D] dark:text-sky-300 shrink-0" />
+                                  <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+                                    وضعیت بیمه این قرارداد
+                                  </span>
+                                </div>
+                                <div className="grid grid-cols-2 gap-1.5 sm:w-72">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRenewInsuranceApplied(true);
+                                      setRenewInsuranceError(null);
+                                    }}
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold border transition-colors cursor-pointer ${
+                                      renewInsuranceApplied
+                                        ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
+                                        : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
+                                    }`}
+                                  >
+                                    اعمال شود (پیش‌فرض)
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRenewInsuranceApplied(false);
+                                      setRenewInsuranceError(null);
+                                    }}
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold border transition-colors cursor-pointer ${
+                                      !renewInsuranceApplied
+                                        ? 'bg-amber-600 border-amber-600 text-white shadow-xs'
+                                        : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
+                                    }`}
+                                  >
+                                    اعمال نشود
+                                  </button>
+                                </div>
+                              </div>
+
+                              {!renewInsuranceApplied ? (
+                                <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+                                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                    <div>
+                                      <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
+                                        مبنای عدم اعمال بیمه در این قرارداد *
+                                      </label>
+                                      <select
+                                        value={renewInsuranceBasis}
+                                        onChange={(e) => {
+                                          setRenewInsuranceBasis(
+                                            e.target.value as PerContractInsuranceBasis
+                                          );
+                                          setRenewInsuranceError(null);
+                                        }}
+                                        className="w-full px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50/40 dark:bg-slate-800 text-xs font-bold"
+                                      >
+                                        <option value="retired_exempt">
+                                          بازنشسته / مستمری‌بگیر
+                                        </option>
+                                        <option value="statutory_exemption">
+                                          دارای مستند قانونی معافیت / بیمه‌پردازی هم‌زمان
+                                        </option>
+                                        <option value="by_agreement">
+                                          بنا به توافق (عدم کسر بیمه در این قرارداد)
+                                        </option>
+                                      </select>
+                                    </div>
+                                    <div>
+                                      <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
+                                        دلیل و مستندات (الزامی برای ثبت در پرونده و فیش) *
+                                      </label>
+                                      <input
+                                        type="text"
+                                        value={renewInsuranceReason}
+                                        onChange={(e) => {
+                                          setRenewInsuranceReason(e.target.value);
+                                          if (renewInsuranceError) setRenewInsuranceError(null);
+                                        }}
+                                        placeholder="مثلاً: حکم بازنشستگی شماره ... / گواهی بیمه‌پردازی هم‌زمان کارگاه دیگر / توافق‌نامه ..."
+                                        className="w-full px-3 py-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs"
+                                      />
+                                    </div>
+                                  </div>
+
+                                  {renewInsuranceBasis === 'by_agreement' && (
+                                    <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-[11px] font-bold text-rose-800 dark:text-rose-200 flex items-start gap-2 leading-relaxed">
+                                      <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                                      <span>
+                                        تذکر قانونی: صرف توافق طرفین رافع تکلیف قانونی ماده ۱۴۸ قانون کار و قانون تأمین اجتماعی نیست و مسئولیت حقوقی و بیمه‌ای بر عهده کارفرما خواهد بود.
+                                      </span>
+                                    </div>
+                                  )}
+
+                                  {renewInsuranceError && (
+                                    <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-300 text-rose-800 dark:text-rose-200 text-xs font-bold">
+                                      {renewInsuranceError}
+                                    </div>
+                                  )}
+
+                                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                                    عدم اعمال بیمه صرفاً روی همین قرارداد جدید ثبت می‌شود؛ قراردادهای قبلی، فیش‌های گذشته و سایر قراردادهای این پرسنل بدون هیچ تغییری مستقل باقی می‌مانند.
+                                  </p>
+                                </div>
+                              ) : (
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  بیمه تأمین اجتماعی (سهم کارگر، سهم کارفرما و بیمه بیکاری) طبق قوانین سال در دوره اعتبار این قرارداد به‌صورت کامل محاسبه و اعمال می‌شود.
+                                </p>
+                              )}
                             </div>
-                          </div>
-                          <div className="sm:col-span-2 md:col-span-3">
-                            <label className="block text-xs font-bold mb-1">
-                              علت تغییر / تمدید قرارداد (ثبت در تاریخچه)
-                            </label>
-                            <input
-                              type="text"
-                              value={renewNote}
-                              onChange={(e) => setRenewNote(e.target.value)}
-                              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
-                              required
-                            />
-                          </div>
-                          <div className="flex items-end">
-                            <button
-                              type="submit"
-                              disabled={!selectedRenewContract}
-                              className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
-                            >
-                              ثبت و تمدید قرارداد
-                            </button>
+                          )}
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+                            <div className="sm:col-span-2 md:col-span-3">
+                              <label className="block text-xs font-bold mb-1">
+                                علت تغییر / تمدید قرارداد (ثبت در تاریخچه)
+                              </label>
+                              <input
+                                type="text"
+                                value={renewNote}
+                                onChange={(e) => setRenewNote(e.target.value)}
+                                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"
+                                required
+                              />
+                            </div>
+                            <div className="flex items-end">
+                              <button
+                                type="submit"
+                                disabled={!selectedRenewContract}
+                                className="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                              >
+                                ثبت و تمدید قرارداد
+                              </button>
+                            </div>
                           </div>
                         </div>
                       );
                     })()}
                   </form>
+
+                  {/* ۴. متن قرارداد (آکاردئون در پایین صفحه — بسته به‌صورت پیش‌فرض و با دکمه‌های ویرایش و چاپ همیشه در دسترس در هدر) */}
+                  {activeInlineHistoryEntry && inlinePopulatedContract && (
+                    <div className="rounded-xl border border-[#163B6D]/25 dark:border-sky-900/60 bg-white dark:bg-slate-900 shadow-xs overflow-hidden">
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        aria-expanded={isContractAccordionOpen}
+                        onClick={() => setIsContractAccordionOpen((prev) => !prev)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setIsContractAccordionOpen((prev) => !prev);
+                          }
+                        }}
+                        className="bg-slate-100/90 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 px-3.5 sm:px-4 py-3 flex flex-col gap-2.5 cursor-pointer select-none transition-colors"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2.5">
+                          <div className="min-w-0 flex items-start gap-2.5 flex-1">
+                            <div className="w-7 h-7 rounded-lg bg-[#163B6D]/10 dark:bg-sky-900/50 text-[#163B6D] dark:text-sky-300 flex items-center justify-center shrink-0 mt-0.5">
+                              {isContractAccordionOpen ? (
+                                <ChevronUp className="w-4 h-4" />
+                              ) : (
+                                <ChevronDown className="w-4 h-4" />
+                              )}
+                            </div>
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <FileSignature className="w-4 h-4 text-[#163B6D] dark:text-sky-300 shrink-0" />
+                                <h4 className="text-xs sm:text-sm font-extrabold text-[#163B6D] dark:text-sky-300">
+                                  متن قرارداد اختصاصی «{liveEditingEmployee.fullName}»
+                                </h4>
+                                <span className="px-2 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-[10px] font-bold">
+                                  {isContractAccordionOpen ? 'بستن متن' : 'مشاهده متن'}
+                                </span>
+                                {inlinePopulatedContract.isCustomized ? (
+                                  <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 text-[10px] font-extrabold">
+                                    ویرایش اختصاصی ذخیره‌شده
+                                  </span>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 text-[10px] font-bold">
+                                    هماهنگ با اطلاعات واقعی پرسنل
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[11px] text-slate-600 dark:text-slate-400 tabular-nums break-words">
+                                {activeInlineHistoryEntry.contractTitle} ({activeInlineHistoryEntry.contractCode}) · بازه:{' '}
+                                {toPersianDigits(activeInlineHistoryEntry.startDate)} تا{' '}
+                                {toPersianDigits(activeInlineHistoryEntry.endDate || '—')} ·{' '}
+                                {toPersianDigits(inlinePopulatedContract.weeklyWorkHours)} ساعت/هفته (ضریب{' '}
+                                {inlinePopulatedContract.partTimePercentLabel})
+                              </p>
+                            </div>
+                          </div>
+
+                          <div
+                            className="flex flex-wrap items-center gap-2 w-full sm:w-auto"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {!isEditingInlineContract ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={handleStartEditInlineContract}
+                                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 h-9 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                                  <span>ویرایش متن قرارداد</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handlePrintHistoricalContract(
+                                      activeInlineHistoryEntry,
+                                      liveEditingEmployee
+                                    )
+                                  }
+                                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 h-9 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                                >
+                                  <Printer className="w-3.5 h-3.5 shrink-0" />
+                                  <span>چاپ قرارداد (A4)</span>
+                                </button>
+                                {inlinePopulatedContract.isCustomized && isContractAccordionOpen && (
+                                  <button
+                                    type="button"
+                                    onClick={handleResetInlineContractText}
+                                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 h-9 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                                    title="بازگشت به متن تولیدشده خودکار از روی مشخصات پرونده"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                                    <span>بازنشانی به متن خودکار</span>
+                                  </button>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={handleSaveInlineContractText}
+                                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                                >
+                                  <Save className="w-3.5 h-3.5 shrink-0" />
+                                  <span>ذخیره و تأیید تغییرات</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setIsEditingInlineContract(false)}
+                                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 h-9 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5 shrink-0" />
+                                  <span>انصراف</span>
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {isContractAccordionOpen && (
+                        <div className="border-t border-slate-200 dark:border-slate-700">
+                          {liveEditingEmployee.contractHistory.length > 1 && (
+                            <div className="px-3.5 sm:px-4 py-2.5 bg-slate-50/70 dark:bg-slate-800/40 border-b border-slate-200/80 dark:border-slate-700/80 flex flex-wrap items-center gap-2 text-[11px]">
+                              <span className="font-bold text-slate-600 dark:text-slate-300 shrink-0">
+                                انتخاب قرارداد برای مشاهده/ویرایش:
+                              </span>
+                              <select
+                                value={activeInlineHistoryEntry.id}
+                                onChange={(e) => {
+                                  setSelectedInlineHistoryId(e.target.value);
+                                  setIsEditingInlineContract(false);
+                                }}
+                                className="flex-1 min-w-[200px] sm:max-w-md px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-800 dark:text-slate-100"
+                              >
+                                {liveEditingEmployee.contractHistory.map((his) => (
+                                  <option key={his.id} value={his.id}>
+                                    {his.contractTitle} ({toPersianDigits(his.startDate)} تا{' '}
+                                    {toPersianDigits(his.endDate || '—')})
+                                    {his.status === 'active' ? ' — قرارداد فعال' : ''}
+                                    {his.customFullContractText ? ' ★ ویرایش‌شده' : ''}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
+
+                          <div className="p-3.5 sm:p-4 space-y-2.5">
+                            {isEditingInlineContract ? (
+                              <>
+                                <div className="px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800 text-[11px] font-semibold text-amber-900 dark:text-amber-200 leading-relaxed">
+                                  تغییرات شما صرفاً روی قرارداد اختصاصی «{liveEditingEmployee.fullName}» ذخیره می‌شود و هیچ اثری بر قالب‌های پایه یا قرارداد سایر پرسنل نخواهد داشت.
+                                </div>
+                                <textarea
+                                  rows={18}
+                                  value={inlineContractDraftText}
+                                  onChange={(e) => setInlineContractDraftText(e.target.value)}
+                                  className="w-full min-h-[320px] sm:min-h-[400px] px-3.5 py-3 rounded-xl border-2 border-[#163B6D]/40 dark:border-sky-700 bg-white dark:bg-slate-950 text-xs sm:text-[13px] leading-7 text-slate-900 dark:text-slate-100 font-medium resize-y focus:outline-none focus:border-[#163B6D]"
+                                />
+                                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => setIsEditingInlineContract(false)}
+                                    className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 h-10 sm:h-9 rounded-xl border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                                  >
+                                    انصراف
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={handleSaveInlineContractText}
+                                    className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-5 h-10 sm:h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                                  >
+                                    <Save className="w-4 h-4 shrink-0" />
+                                    <span>ذخیره و تأیید نسخه نهایی قرارداد</span>
+                                  </button>
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <div className="p-3.5 sm:p-5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 text-xs sm:text-[13px] leading-7 text-slate-800 dark:text-slate-200 whitespace-pre-wrap break-words font-medium overflow-x-hidden">
+                                  {inlinePopulatedContract.bodyText}
+                                </div>
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                                  این متن نسخه نهایی قرارداد اختصاصی «{liveEditingEmployee.fullName}» است و دقیقاً همین متن هنگام چاپ (A4) تولید می‌شود. برای اصلاح هر ماده، روی «ویرایش متن قرارداد» کلیک کنید.
+                                </p>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )
             ) : (

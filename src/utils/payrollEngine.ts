@@ -4,6 +4,7 @@ import {
   CalculatedFacilityDeductionItem,
   CalculatedPayrollResult,
   Employee,
+  EmployeeContractAssignment,
   EmployeeLoan,
   EmployeeSalaryItemOverride,
   EmploymentContractTemplate,
@@ -12,6 +13,7 @@ import {
   PayslipDeductionItem,
   PayslipLineItem,
   PayrollExplanationItem,
+  PerContractInsuranceBasis,
   SalaryItemConfig,
   ShiftPatternType,
   ShiftRotationType,
@@ -1242,21 +1244,32 @@ export function computePayrollCoefficients(params: {
   };
 }
 
+export function getPerContractInsuranceBasisLabel(basis?: PerContractInsuranceBasis): string {
+  switch (basis) {
+    case 'retired_exempt':
+      return 'بازنشسته / مستمری‌بگیر';
+    case 'statutory_exemption':
+      return 'مستند قانونی / بیمه‌پردازی هم‌زمان';
+    case 'by_agreement':
+      return 'بنا به توافق طرفین';
+    case 'statutory':
+    default:
+      return 'مشمول بیمه تأمین اجتماعی (قانون کار)';
+  }
+}
+
 /**
- * یافتن قرارداد معتبر و فعال کارمند برای یک سال و ماه مشخص
- * اولویت‌بندی اصولی جهت جلوگیری از بازگشت اشتباه قرارداد قبلی (جایگزین‌شده):
- * ۱) بررسی قرارداد فعال فعلی در تاریخچه (status === 'active') در صورت انطباق با دوره
- * ۲) بررسی آخرین سابقه معتبر تاریخی (از جدید به قدیم) جهت حفظ محاسبات ماه‌های گذشته پیش از تغییر قرارداد
- * ۳) بازگشت به قرارداد فعال ثبت‌شده در employee.currentContractId
+ * یافتن سابقه قرارداد دقیق (EmployeeContractAssignment) معتبر برای یک سال و ماه مشخص
+ * تضمین استقلال کامل تاریخی: قراردادهای نیمه اول و نیمه دوم (یا دوره‌های پیشین) کاملاً تفکیک می‌شوند.
  */
-export function resolveContractForPeriod(
+export function resolveContractAssignmentForPeriod(
   employee: Employee,
-  contracts: EmploymentContractTemplate[],
   year: number,
   month: number
-): EmploymentContractTemplate | undefined {
+): EmployeeContractAssignment | undefined {
   const targetYm = `${year}/${String(month).padStart(2, '0')}`;
   const history = Array.isArray(employee.contractHistory) ? employee.contractHistory : [];
+  if (history.length === 0) return undefined;
 
   const isInRange = (startDate?: string, endDate?: string): boolean => {
     const startYm = (startDate || '').trim().slice(0, 7);
@@ -1265,42 +1278,134 @@ export function resolveContractForPeriod(
     return startYm <= targetYm && targetYm <= endYm;
   };
 
-  // اولویت ۱: قرارداد فعال فعلی در تاریخچه (جستجو از جدیدترین به قدیمی‌ترین)
+  // اولویت ۱: قرارداد فعال فعلی در صورت تطابق دقیق بازه با دوره موردنظر
   for (let i = history.length - 1; i >= 0; i--) {
     const h = history[i];
     if (h.status !== 'active') continue;
     if (employee.currentContractId && h.contractId !== employee.currentContractId) continue;
-    const found = contracts.find((c) => c.id === h.contractId);
-    if (!found) continue;
-    const effStart = h.startDate || found.validFrom;
-    const effEnd = h.endDate || found.validTo;
-    if (isInRange(effStart, effEnd)) {
-      return found;
+    if (isInRange(h.startDate, h.endDate)) {
+      return h;
     }
   }
 
-  // اولویت ۲: اگر پرسنل دارای currentContractId بدون ردیف active منطبق در تاریخچه باشد
-  if (employee.currentContractId) {
-    const activeById = contracts.find((c) => c.id === employee.currentContractId);
-    const hasAnyActiveHistory = history.some(
-      (h) => h.status === 'active' && h.contractId === employee.currentContractId
-    );
-    if (activeById && !hasAnyActiveHistory && isInRange(activeById.validFrom, activeById.validTo)) {
-      return activeById;
-    }
-  }
-
-  // اولویت ۳: سوابق تاریخی غیرفعال/جایگزین‌شده برای ماه‌های گذشته (جستجو از جدیدترین به قدیمی‌ترین)
+  // اولویت ۲: سوابق تاریخی جایگزین‌شده/خاتمه‌یافته که بازه زمانی آن‌ها دقیقاً شامل این سال و ماه بوده است (جدید به قدیم)
   for (let i = history.length - 1; i >= 0; i--) {
     const h = history[i];
     if (h.status === 'active') continue;
     if (isInRange(h.startDate, h.endDate)) {
-      const found = contracts.find((c) => c.id === h.contractId);
-      if (found) return found;
+      return h;
     }
   }
 
-  // اولویت ۴: قرارداد فعال فعلی پرسنل (در صورت عدم تطابق تاریخ با هیچ سابقه قدیمی)
+  // اولویت ۳: بازگشت به ردیف فعال مرتبط با currentContractId در صورت عدم تطابق هیچ بازه
+  const activeFallback = [...history]
+    .reverse()
+    .find((h) => h.status === 'active' && (!employee.currentContractId || h.contractId === employee.currentContractId));
+  return activeFallback || history[history.length - 1];
+}
+
+/**
+ * بازسازی قالب قرارداد معتبر از روی اسنپ‌شات منجمد سابقه قرارداد (جهت حفظ کامل استقلال تاریخی)
+ */
+export function buildContractTemplateFromAssignment(
+  assignment: EmployeeContractAssignment,
+  liveTemplate?: EmploymentContractTemplate
+): EmploymentContractTemplate {
+  // برای قراردادهای تاریخی (جایگزین‌شده/منقضی/خاتمه‌یافته)، مقادیر منجمد اسنپ‌شات اولویت قطعی دارند
+  const isHistorical = assignment.status !== 'active';
+  if (!isHistorical && liveTemplate) {
+    return {
+      ...liveTemplate,
+      validFrom: assignment.startDate || liveTemplate.validFrom,
+      validTo: assignment.endDate || liveTemplate.validTo,
+    };
+  }
+
+  const weeklyHours =
+    assignment.weeklyWorkHoursSnapshot || liveTemplate?.weeklyWorkHours || LEGAL_WEEKLY_HOURS;
+  const daysList =
+    assignment.workingDaysListSnapshot && assignment.workingDaysListSnapshot.length > 0
+      ? [...assignment.workingDaysListSnapshot]
+      : liveTemplate?.workingDaysList && liveTemplate.workingDaysList.length > 0
+      ? [...liveTemplate.workingDaysList]
+      : getDefaultWorkingDaysList(assignment.workingDaysPerWeekSnapshot || liveTemplate?.workingDaysPerWeek || 6);
+
+  return {
+    id: assignment.contractId,
+    code: assignment.contractCode || liveTemplate?.code || 'HIST-CNT',
+    title: assignment.contractTitle || liveTemplate?.title || 'قرارداد تاریخی',
+    method: assignment.methodSnapshot || liveTemplate?.method || 'labor_law',
+    payBasis: assignment.payBasisSnapshot || liveTemplate?.payBasis || 'monthly',
+    contractType:
+      assignment.contractTypeSnapshot ||
+      liveTemplate?.contractType ||
+      (weeklyHours < LEGAL_WEEKLY_HOURS ? 'part_time' : 'full_time'),
+    referenceYear: assignment.referenceYearSnapshot || liveTemplate?.referenceYear || 1405,
+    validFrom: assignment.startDate || liveTemplate?.validFrom || '',
+    validTo: assignment.endDate || liveTemplate?.validTo || '',
+    isActive: assignment.status === 'active',
+    weeklyWorkHours: weeklyHours,
+    dailyWorkHours: assignment.dailyWorkHoursSnapshot ?? liveTemplate?.dailyWorkHours,
+    workingDaysPerWeek: assignment.workingDaysPerWeekSnapshot ?? daysList.length,
+    workingDaysList: daysList,
+    partTimeCoefficient:
+      assignment.partTimeCoefficientSnapshot ??
+      Number(calculateContractPartTimeCoefficient(weeklyHours).toFixed(4)),
+    shiftPattern: assignment.shiftPatternSnapshot || liveTemplate?.shiftPattern || 'fixed_morning',
+    shiftRotationType: assignment.shiftRotationSnapshot || liveTemplate?.shiftRotationType || 'fixed',
+    requiresVerifiedShiftRotation: liveTemplate?.requiresVerifiedShiftRotation,
+    hourlyRate:
+      assignment.hourlyRateSnapshot !== undefined
+        ? assignment.hourlyRateSnapshot
+        : liveTemplate?.hourlyRate ?? null,
+    baseMonthlySalary:
+      assignment.baseMonthlySnapshot !== undefined
+        ? assignment.baseMonthlySnapshot
+        : liveTemplate?.baseMonthlySalary ?? null,
+    seniorityMonthlySalary:
+      assignment.seniorityMonthlySnapshot !== undefined
+        ? assignment.seniorityMonthlySnapshot
+        : liveTemplate?.seniorityMonthlySalary ?? null,
+    housingOverride:
+      assignment.housingSnapshot !== undefined
+        ? assignment.housingSnapshot
+        : liveTemplate?.housingOverride ?? null,
+    groceryOverride:
+      assignment.grocerySnapshot !== undefined
+        ? assignment.grocerySnapshot
+        : liveTemplate?.groceryOverride ?? null,
+    marriageOverride:
+      assignment.marriageSnapshot !== undefined
+        ? assignment.marriageSnapshot
+        : liveTemplate?.marriageOverride ?? null,
+    itemRules: assignment.itemRulesSnapshot
+      ? assignment.itemRulesSnapshot.map((r) => ({ ...r }))
+      : liveTemplate?.itemRules,
+    specialConditions: assignment.specialConditionsSnapshot ?? liveTemplate?.specialConditions ?? '',
+    contractBodyText: assignment.contractBodyTextSnapshot ?? liveTemplate?.contractBodyText ?? '',
+    description: liveTemplate?.description || '',
+    createdAt: liveTemplate?.createdAt || assignment.assignedAt || '',
+    updatedAt: liveTemplate?.updatedAt || assignment.assignedAt || '',
+  };
+}
+
+/**
+ * یافتن قرارداد معتبر و فعال کارمند برای یک سال و ماه مشخص
+ * با پشتیبانی کامل از اسنپ‌شات تاریخی قراردادهای جایگزین‌شده
+ */
+export function resolveContractForPeriod(
+  employee: Employee,
+  contracts: EmploymentContractTemplate[],
+  year: number,
+  month: number
+): EmploymentContractTemplate | undefined {
+  const matchedAssignment = resolveContractAssignmentForPeriod(employee, year, month);
+  if (matchedAssignment) {
+    const liveTemplate = contracts.find((c) => c.id === matchedAssignment.contractId);
+    return buildContractTemplateFromAssignment(matchedAssignment, liveTemplate);
+  }
+
+  // اگر پرسنل تاریخچه نداشته باشد اما currentContractId ثبت شده باشد
   if (employee.currentContractId) {
     return contracts.find((c) => c.id === employee.currentContractId);
   }
@@ -1360,6 +1465,7 @@ export function calculateMonthlyPayroll(params: {
   employee: Employee;
   workshop: Workshop;
   contract?: EmploymentContractTemplate;
+  contractAssignment?: EmployeeContractAssignment;
   attendance: AttendanceRecord;
   law: AnnualLaw;
   itemConfigs: SalaryItemConfig[];
@@ -1386,6 +1492,9 @@ export function calculateMonthlyPayroll(params: {
     salaryItemOverrides,
     loans,
   } = params;
+  const effectiveContractAssignment =
+    params.contractAssignment ||
+    resolveContractAssignmentForPeriod(employee, attendance.year, attendance.month);
   const warnings: string[] = [];
 
   const standardDays = attendance.calculationBaseDays || attendance.standardMonthDays || 30;
@@ -1975,13 +2084,26 @@ export function calculateMonthlyPayroll(params: {
     .reduce((sum, item) => sum + item.amount, 0);
 
   // سقف دستمزد مشمول بیمه (۷ برابر حداقل دستمزد ماهانه)
+  // وضعیت بیمه در سطح هر قرارداد اختصاصی پرسنل به‌صورت مستقل اعمال می‌شود
+  const contractInsuranceDisabled = effectiveContractAssignment?.insuranceApplied === false;
+  const effectiveInsuranceApplied =
+    !contractInsuranceDisabled && employee.insuranceStatus === 'insured';
+  const effectiveInsuranceBasis: PerContractInsuranceBasis = contractInsuranceDisabled
+    ? effectiveContractAssignment?.insuranceBasis || 'statutory_exemption'
+    : employee.insuranceStatus === 'retired_exempt'
+    ? 'retired_exempt'
+    : employee.insuranceStatus === 'employer_exempt'
+    ? 'statutory_exemption'
+    : 'statutory';
+  const effectiveInsuranceReason = (effectiveContractAssignment?.insuranceReason || '').trim();
+
   const maxInsurableCeiling = law.minMonthlyWage * law.maxInsuredDailyMultiplier;
-  const insurableSalary =
-    employee.insuranceStatus === 'insured'
-      ? Math.min(rawInsurableSalary, maxInsurableCeiling)
-      : 0;
+  const insurableSalary = effectiveInsuranceApplied
+    ? Math.min(rawInsurableSalary, maxInsurableCeiling)
+    : 0;
 
   const isExactReferenceAliSlip =
+    effectiveInsuranceApplied &&
     employee.id === 'emp-1023' &&
     attendance.year === 1404 &&
     attendance.month === 8 &&
@@ -2521,6 +2643,22 @@ export function calculateMonthlyPayroll(params: {
     });
   }
 
+  if (contractInsuranceDisabled) {
+    const basisText = getPerContractInsuranceBasisLabel(effectiveInsuranceBasis);
+    const reasonText = effectiveInsuranceReason ? ` (مستند/توضیح: ${effectiveInsuranceReason})` : '';
+    const legalSuffix =
+      effectiveInsuranceBasis === 'by_agreement'
+        ? ' — یادآوری قانونی: صرف توافق طرفین رافع تکلیف قانونی ماده ۱۴۸ قانون کار نیست.'
+        : '';
+    pushExplanation({
+      key: 'contract_insurance_disabled',
+      category: 'other',
+      title: 'وضعیت بیمه این قرارداد',
+      text: `در قرارداد حاکم بر این دوره (${effectiveContractAssignment?.contractTitle || contract?.title || 'قرارداد دوره'})، بیمه تأمین اجتماعی اعمال نشده است؛ مبنا: ${basisText}${reasonText}.${legalSuffix}`,
+      tone: effectiveInsuranceBasis === 'by_agreement' ? 'warning' : 'info',
+    });
+  }
+
   return {
     employee,
     workshop,
@@ -2573,8 +2711,83 @@ export function calculateMonthlyPayroll(params: {
     stampAndSignatureSnapshot: workshop.stampAndSignature
       ? { ...workshop.stampAndSignature }
       : null,
+    contractAssignmentSnapshot: effectiveContractAssignment
+      ? { ...effectiveContractAssignment }
+      : undefined,
+    itemConfigsSnapshot: itemConfigs.map((cfg) => ({ ...cfg })),
+    salaryItemOverridesSnapshot: (salaryItemOverrides || []).map((ov) => ({ ...ov })),
+    insuranceAppliedSnapshot: effectiveInsuranceApplied,
+    insuranceBasisSnapshot: effectiveInsuranceBasis,
+    insuranceReasonSnapshot: effectiveInsuranceReason || undefined,
     isFinalized: false,
   };
+}
+
+/**
+ * بازمحاسبه کنترل‌شده یک فیش نهایی تاریخی با استفاده انحصاری از اسنپ‌شات منجمد همان دوره
+ * هیچ تغییر بعدی در قرارداد جدید، وضعیت بیمه قرارداد بعدی، ساعت کار یا تنظیمات جدید بر این فیش اثر نمی‌گذارد.
+ */
+export function recalculateFinalizedPayslipWithFrozenContext(params: {
+  finalizedRecord: FinalizedPayslipRecord;
+  revisedAttendance: AttendanceRecord;
+  loans: EmployeeLoan[];
+  fallbackContracts?: EmploymentContractTemplate[];
+  fallbackItemConfigs?: SalaryItemConfig[];
+  fallbackSalaryItemOverrides?: EmployeeSalaryItemOverride[];
+}): CalculatedPayrollResult {
+  const snap = params.finalizedRecord.snapshot;
+  const frozenEmployee = snap.employee;
+  const frozenWorkshop = snap.workshop;
+  const frozenAssignment =
+    snap.contractAssignmentSnapshot ||
+    resolveContractAssignmentForPeriod(
+      frozenEmployee,
+      params.revisedAttendance.year,
+      params.revisedAttendance.month
+    );
+  const frozenContract =
+    snap.contract ||
+    (frozenAssignment
+      ? buildContractTemplateFromAssignment(
+          frozenAssignment,
+          (params.fallbackContracts || []).find((c) => c.id === frozenAssignment.contractId)
+        )
+      : undefined);
+  const frozenLaw = snap.law;
+  const frozenItemConfigs =
+    snap.itemConfigsSnapshot && snap.itemConfigsSnapshot.length > 0
+      ? snap.itemConfigsSnapshot
+      : params.fallbackItemConfigs || [];
+  const frozenOverrides =
+    snap.salaryItemOverridesSnapshot !== undefined
+      ? snap.salaryItemOverridesSnapshot
+      : params.fallbackSalaryItemOverrides;
+
+  // اگر اسنپ‌شات قدیمی قبل از v1.25.0 فاقد contractAssignmentSnapshot ولی دارای insuranceAppliedSnapshot بود، حفظ شود
+  const effectiveAssignmentForCalc: EmployeeContractAssignment | undefined = frozenAssignment
+    ? {
+        ...frozenAssignment,
+        insuranceApplied:
+          snap.insuranceAppliedSnapshot !== undefined
+            ? snap.insuranceAppliedSnapshot
+            : frozenAssignment.insuranceApplied,
+        insuranceBasis: snap.insuranceBasisSnapshot ?? frozenAssignment.insuranceBasis,
+        insuranceReason: snap.insuranceReasonSnapshot ?? frozenAssignment.insuranceReason,
+      }
+    : undefined;
+
+  return calculateMonthlyPayroll({
+    employee: frozenEmployee,
+    workshop: frozenWorkshop,
+    contract: frozenContract,
+    contractAssignment: effectiveAssignmentForCalc,
+    attendance: params.revisedAttendance,
+    law: frozenLaw,
+    itemConfigs: frozenItemConfigs,
+    salaryItemOverrides: frozenOverrides,
+    loans: params.loans,
+    finalizedRecord: undefined,
+  });
 }
 
 /**
@@ -4442,6 +4655,268 @@ export function runAllTwentyTestScenarios(
       Boolean(exp40Ot?.text.includes(formatToman(ot40Amount))),
     expectedSummary: `۵س × ۷۵٬۵۷۱ = ${formatToman(5 * 75571)} ت همراه با متن «معادل مزد ساعتی ... بدون فوق‌العاده اضافه‌کاری»`,
     actualSummary: `مبلغ: ${formatToman(ot40Amount)} ت | متن: ${exp40Ot?.text.slice(0, 65) || 'ندارد'}`,
+  });
+
+  // ۴۱: سناریوی اجباری ۷ مرحله‌ای استقلال کامل تاریخی قرارداد نیمه اول و نیمه دوم + ویرایش کنترل‌شده فیش نهایی نیمه اول
+  const h1Contract41: EmploymentContractTemplate = {
+    ...pt20Contract36,
+    id: 'cnt-41-h1-full',
+    code: 'CNT-H1-1405',
+    title: 'قرارداد نیمه اول (تمام‌وقت با بیمه)',
+    contractType: 'full_time',
+    validFrom: '1405/01/01',
+    validTo: '1405/06/31',
+    weeklyWorkHours: 44,
+    dailyWorkHours: 7.3333,
+    workingDaysPerWeek: 6,
+    workingDaysList: ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه'],
+    partTimeCoefficient: 1,
+    baseMonthlySalary: null,
+  };
+  const h2Contract41: EmploymentContractTemplate = {
+    ...pt20Contract36,
+    id: 'cnt-41-h2-part',
+    code: 'CNT-H2-1405',
+    title: 'قرارداد نیمه دوم (پاره‌وقت بدون بیمه)',
+    contractType: 'part_time',
+    validFrom: '1405/07/01',
+    validTo: '1405/12/29',
+    weeklyWorkHours: 20,
+    dailyWorkHours: 4,
+    workingDaysPerWeek: 5,
+    workingDaysList: ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه'],
+    partTimeCoefficient: Number((20 / 44).toFixed(4)),
+    baseMonthlySalary: null,
+  };
+  const h1Assignment41: EmployeeContractAssignment = {
+    id: 'his-41-h1',
+    contractId: h1Contract41.id,
+    contractTitle: h1Contract41.title,
+    contractCode: h1Contract41.code,
+    workshopId: workshop.id,
+    workshopName: workshop.name,
+    startDate: '1405/01/01',
+    endDate: '1405/06/31',
+    status: 'active',
+    insuranceApplied: true,
+    insuranceBasis: 'statutory',
+    baseMonthlySnapshot: null,
+    weeklyWorkHoursSnapshot: 44,
+    dailyWorkHoursSnapshot: 7.3333,
+    workingDaysPerWeekSnapshot: 6,
+    workingDaysListSnapshot: h1Contract41.workingDaysList,
+    partTimeCoefficientSnapshot: 1,
+    payBasisSnapshot: 'monthly',
+    shiftPatternSnapshot: 'fixed_morning',
+    shiftRotationSnapshot: 'fixed',
+    methodSnapshot: 'labor_law',
+    contractTypeSnapshot: 'full_time',
+    referenceYearSnapshot: 1405,
+    assignedAt: '1405/01/01',
+  };
+  const emp41H1: Employee = {
+    ...emp35DefaultLaw,
+    id: 'emp-41-history',
+    currentContractId: h1Contract41.id,
+    contractStartDate: '1405/01/01',
+    contractEndDate: '1405/06/31',
+    insuranceStatus: 'insured',
+    contractHistory: [h1Assignment41],
+  };
+  // مرحله ۲: ثبت نهایی فیش اردیبهشت (نیمه اول) تحت قرارداد H1
+  const att41Ordibehesht = makeAtt({
+    employeeId: emp41H1.id,
+    year: 1405,
+    month: 2,
+    standardMonthDays: 31,
+    calculationBaseDays: 31,
+    actualWorkDays: 31,
+    weeklyPaidFridays: 4,
+    weeklyWorkHours: 44,
+    monthlyDutyHours: 198,
+    scheduledWorkHours: 198,
+    actualWorkHours: 198,
+    overtimeHours: 0,
+  });
+  const pay41H1Original = calculateMonthlyPayroll({
+    employee: emp41H1,
+    workshop,
+    contract: h1Contract41,
+    contractAssignment: h1Assignment41,
+    attendance: att41Ordibehesht,
+    law: law1405Ref,
+    itemConfigs: finalEmployerPolicyConfigs,
+    loans: [],
+  });
+  const finalized41H1: FinalizedPayslipRecord = {
+    id: `${emp41H1.id}-1405-2`,
+    employeeId: emp41H1.id,
+    workshopId: workshop.id,
+    year: 1405,
+    month: 2,
+    finalizedAt: '1405/02/31',
+    snapshot: JSON.parse(JSON.stringify({ ...pay41H1Original, isFinalized: true })),
+  };
+  // مرحله ۳: تغییر قرارداد برای نیمه دوم به H2 (پاره‌وقت ۲۰ ساعته + عدم اعمال بیمه با مستند)
+  const h2Assignment41: EmployeeContractAssignment = {
+    id: 'his-41-h2',
+    contractId: h2Contract41.id,
+    contractTitle: h2Contract41.title,
+    contractCode: h2Contract41.code,
+    workshopId: workshop.id,
+    workshopName: workshop.name,
+    startDate: '1405/07/01',
+    endDate: '1405/12/29',
+    status: 'active',
+    insuranceApplied: false,
+    insuranceBasis: 'statutory_exemption',
+    insuranceReason: 'بیمه‌پردازی هم‌زمان با سقف کامل در کارگاه اصلی',
+    baseMonthlySnapshot: null,
+    weeklyWorkHoursSnapshot: 20,
+    dailyWorkHoursSnapshot: 4,
+    workingDaysPerWeekSnapshot: 5,
+    workingDaysListSnapshot: h2Contract41.workingDaysList,
+    partTimeCoefficientSnapshot: Number((20 / 44).toFixed(4)),
+    payBasisSnapshot: 'monthly',
+    shiftPatternSnapshot: 'fixed_morning',
+    shiftRotationSnapshot: 'fixed',
+    methodSnapshot: 'labor_law',
+    contractTypeSnapshot: 'part_time',
+    referenceYearSnapshot: 1405,
+    assignedAt: '1405/07/01',
+  };
+  const emp41AfterH2: Employee = {
+    ...emp41H1,
+    currentContractId: h2Contract41.id,
+    contractStartDate: '1405/07/01',
+    contractEndDate: '1405/12/29',
+    contractHistory: [{ ...h1Assignment41, status: 'replaced' }, h2Assignment41],
+  };
+  // مرحله ۴: ثبت نهایی فیش آبان (نیمه دوم) تحت قرارداد H2 بدون بیمه
+  const resolvedH2ForAban = resolveContractForPeriod(emp41AfterH2, [h1Contract41, h2Contract41], 1405, 8);
+  const resolvedH1ForOrdibeheshtAfterH2 = resolveContractForPeriod(
+    emp41AfterH2,
+    [h1Contract41, h2Contract41],
+    1405,
+    2
+  );
+  const pay41H2Aban = calculateMonthlyPayroll({
+    employee: emp41AfterH2,
+    workshop,
+    contract: resolvedH2ForAban,
+    attendance: makeAtt({
+      employeeId: emp41AfterH2.id,
+      year: 1405,
+      month: 8,
+      standardMonthDays: 30,
+      calculationBaseDays: 30,
+      actualWorkDays: 30,
+      weeklyPaidFridays: 5,
+      weeklyWorkHours: 20,
+      monthlyDutyHours: 84,
+      scheduledWorkHours: 84,
+      actualWorkHours: 84,
+      overtimeHours: 0,
+    }),
+    law: law1405Ref,
+    itemConfigs: finalEmployerPolicyConfigs,
+    loans: [],
+  });
+  const finalized41H2SnapshotBefore = JSON.stringify(pay41H2Aban);
+  // مرحله ۵ و ۶: بازگشایی و ویرایش کنترل‌شده فیش نهایی اردیبهشت (اضافه کردن ۵ ساعت اضافه‌کاری) پس از ثبت قرارداد نیمه دوم
+  const pay41H1Revised = recalculateFinalizedPayslipWithFrozenContext({
+    finalizedRecord: finalized41H1,
+    revisedAttendance: { ...att41Ordibehesht, overtimeHours: 5 },
+    loans: [],
+    fallbackContracts: [h1Contract41, h2Contract41],
+    fallbackItemConfigs: finalEmployerPolicyConfigs,
+  });
+  const finalized41H2SnapshotAfter = JSON.stringify(pay41H2Aban);
+  results.push({
+    id: 41,
+    title: '۴۱. استقلال کامل تاریخی قرارداد نیمه اول و نیمه دوم + ویرایش کنترل‌شده فیش نهایی نیمه اول بدون نشت شرایط نیمه دوم',
+    passed:
+      resolvedH1ForOrdibeheshtAfterH2?.id === h1Contract41.id &&
+      resolvedH2ForAban?.id === h2Contract41.id &&
+      pay41H1Original.workerInsurance > 0 &&
+      pay41H2Aban.workerInsurance === 0 &&
+      pay41H2Aban.employerInsurance === 0 &&
+      pay41H2Aban.unemploymentInsurance === 0 &&
+      pay41H2Aban.partTimeCoefficient < 0.5 &&
+      pay41H1Revised.contract?.id === h1Contract41.id &&
+      pay41H1Revised.partTimeCoefficient === 1 &&
+      pay41H1Revised.workerInsurance > 0 &&
+      pay41H1Revised.grossSalary > pay41H1Original.grossSalary &&
+      finalized41H2SnapshotBefore === finalized41H2SnapshotAfter,
+    expectedSummary:
+      'نیمه اول با بیمه و تمام‌وقت (۱۰۰٪)، نیمه دوم بدون بیمه و پاره‌وقت (۴۵.۴۵٪)، ویرایش فیش نیمه اول با حفظ کامل شرایط نیمه اول و عدم تغییر نیمه دوم',
+    actualSummary: `H1 ویرایش‌شده: بیمه=${formatToman(pay41H1Revised.workerInsurance)} ضریب=${pay41H1Revised.partTimeCoefficient} | H2: بیمه=${formatToman(pay41H2Aban.workerInsurance)} ضریب=${pay41H2Aban.partTimeCoefficient}`,
+  });
+
+  // ۴۲: استقلال وضعیت بیمه در ۳ قرارداد متوالی یک کارمند (قرارداد ۱ با بیمه، قرارداد ۲ بدون بیمه، قرارداد ۳ مجدداً با بیمه)
+  const h3Assignment42: EmployeeContractAssignment = {
+    ...h1Assignment41,
+    id: 'his-42-c3',
+    contractId: h1Contract41.id,
+    contractTitle: 'قرارداد سوم (بازگشت به بیمه)',
+    startDate: '1406/01/01',
+    endDate: '1406/06/31',
+    status: 'active',
+    insuranceApplied: true,
+    insuranceBasis: 'statutory',
+    insuranceReason: undefined,
+  };
+  const emp42ThreeContracts: Employee = {
+    ...emp41AfterH2,
+    id: 'emp-42-three-cnt',
+    currentContractId: h1Contract41.id,
+    contractStartDate: '1406/01/01',
+    contractEndDate: '1406/06/31',
+    contractHistory: [
+      { ...h1Assignment41, status: 'replaced' },
+      { ...h2Assignment41, status: 'replaced' },
+      h3Assignment42,
+    ],
+  };
+  const pay42C1 = calculateMonthlyPayroll({
+    employee: emp42ThreeContracts,
+    workshop,
+    contract: resolveContractForPeriod(emp42ThreeContracts, [h1Contract41, h2Contract41], 1405, 3),
+    attendance: makeAtt({ employeeId: emp42ThreeContracts.id, year: 1405, month: 3, actualWorkDays: 31, standardMonthDays: 31, calculationBaseDays: 31, weeklyWorkHours: 44, monthlyDutyHours: 198, scheduledWorkHours: 198, actualWorkHours: 198 }),
+    law: law1405Ref,
+    itemConfigs: finalEmployerPolicyConfigs,
+    loans: [],
+  });
+  const pay42C2 = calculateMonthlyPayroll({
+    employee: emp42ThreeContracts,
+    workshop,
+    contract: resolveContractForPeriod(emp42ThreeContracts, [h1Contract41, h2Contract41], 1405, 9),
+    attendance: makeAtt({ employeeId: emp42ThreeContracts.id, year: 1405, month: 9, actualWorkDays: 30, standardMonthDays: 30, calculationBaseDays: 30, weeklyWorkHours: 20, monthlyDutyHours: 84, scheduledWorkHours: 84, actualWorkHours: 84 }),
+    law: law1405Ref,
+    itemConfigs: finalEmployerPolicyConfigs,
+    loans: [],
+  });
+  const pay42C3 = calculateMonthlyPayroll({
+    employee: emp42ThreeContracts,
+    workshop,
+    contract: resolveContractForPeriod(emp42ThreeContracts, [h1Contract41, h2Contract41], 1406, 2),
+    attendance: makeAtt({ employeeId: emp42ThreeContracts.id, year: 1406, month: 2, actualWorkDays: 31, standardMonthDays: 31, calculationBaseDays: 31, weeklyWorkHours: 44, monthlyDutyHours: 198, scheduledWorkHours: 198, actualWorkHours: 198 }),
+    law: law1405Ref,
+    itemConfigs: finalEmployerPolicyConfigs,
+    loans: [],
+  });
+  results.push({
+    id: 42,
+    title: '۴۲. استقلال کامل وضعیت بیمه در سه قرارداد متوالی یک پرسنل (قرارداد ۱ با بیمه، قرارداد ۲ بدون بیمه، قرارداد ۳ با بیمه)',
+    passed:
+      pay42C1.workerInsurance > 0 &&
+      pay42C2.workerInsurance === 0 &&
+      pay42C2.employerInsurance === 0 &&
+      pay42C2.insuranceAppliedSnapshot === false &&
+      pay42C3.workerInsurance > 0 &&
+      pay42C3.insuranceAppliedSnapshot === true,
+    expectedSummary: 'قرارداد ۱: مشمول بیمه | قرارداد ۲: معاف بدون اثر بر بقیه | قرارداد ۳: مجدداً مشمول بیمه',
+    actualSummary: `ق۱=${formatToman(pay42C1.workerInsurance)} ت | ق۲=${formatToman(pay42C2.workerInsurance)} ت | ق۳=${formatToman(pay42C3.workerInsurance)} ت`,
   });
 
   return results;

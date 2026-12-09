@@ -50,6 +50,7 @@ import {
 } from '../utils/payrollEngine';
 import { formatToman, toPersianDigits } from '../utils/numberToPersianWords';
 import { PersianDatePicker } from './PersianDatePicker';
+import { SmartNumberInput } from './SmartNumberInput';
 
 interface ContractsViewProps {
   contracts: EmploymentContractTemplate[];
@@ -486,13 +487,10 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
             <h2 className="text-sm sm:text-base font-extrabold text-white whitespace-nowrap truncate">
               مدیریت قراردادهای کاری
             </h2>
-            <p className="hidden md:block text-xs text-sky-100/85 mt-0.5">
-              انواع قراردادهای تمام‌وقت، پاره‌وقت و نوبت‌کاری را یک‌بار تعریف کنید و هنگام تعریف یا ویرایش پرسنل به آن‌ها اختصاص دهید.
-            </p>
           </div>
         </div>
 
-        {!showFormModal && !previewContract && !connectedContract ? (
+        {!showFormModal && !previewContract && !connectedContract && (
           <div className="flex items-center justify-end w-full md:w-auto shrink-0">
             <button
               type="button"
@@ -501,23 +499,6 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
             >
               <Plus className="w-4 h-4 shrink-0" />
               <span>تعریف قرارداد جدید</span>
-            </button>
-          </div>
-        ) : (
-          <div className="flex items-center justify-end w-full md:w-auto shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setShowFormModal(false);
-                setPreviewContract(null);
-                setConnectedContract(null);
-                setDaysDropdownOpen(false);
-                setPendingWeeklyRecalc(null);
-              }}
-              className="inline-flex items-center justify-center gap-1.5 px-4 h-9 rounded-xl bg-rose-600 hover:bg-rose-700 text-white border border-rose-500 text-xs font-extrabold shadow-sm transition-colors cursor-pointer whitespace-nowrap w-full md:w-auto"
-            >
-              <ArrowRight className="w-4 h-4 shrink-0" />
-              <span>بازگشت به لیست قراردادها</span>
             </button>
           </div>
         )}
@@ -1061,15 +1042,14 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
 
                 <div>
                   <label className="block text-xs font-bold mb-1">ساعت کار روزانه قرارداد</label>
-                  <input
-                    type="number"
+                  <SmartNumberInput
                     min={0.5}
                     max={24}
-                    step="0.25"
+                    allowDecimal={true}
                     value={currentDailyHours}
-                    onChange={(e) =>
+                    onChange={(val) =>
                       applyScheduleChange(
-                        Number(e.target.value),
+                        val,
                         currentWorkingDaysList,
                         'تغییر ساعت کار روزانه'
                       )
@@ -1180,13 +1160,12 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                       </span>
                     )}
                   </div>
-                  <input
-                    type="number"
+                  <SmartNumberInput
                     min={1}
                     max={60}
-                    step="0.25"
+                    allowDecimal={true}
                     value={form.weeklyWorkHours}
-                    onChange={(e) => handleManualWeeklyHoursChange(Number(e.target.value))}
+                    onChange={(val) => handleManualWeeklyHoursChange(val)}
                     className={`w-full px-3 py-2 rounded-lg border text-xs font-bold tabular-nums ${
                       form.isWeeklyWorkHoursManual
                         ? 'border-amber-400 dark:border-amber-700 bg-amber-50/50 dark:bg-amber-950/20'
@@ -1359,11 +1338,11 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                     <label className="block text-xs font-bold mb-1 text-blue-700 dark:text-sky-300">
                       نرخ ساعتی قرارداد (تومان) *
                     </label>
-                    <input
-                      type="number"
+                    <SmartNumberInput
                       min={0}
+                      allowDecimal={false}
                       value={form.hourlyRate ?? 0}
-                      onChange={(e) => setForm({ ...form, hourlyRate: Number(e.target.value) })}
+                      onChange={(val) => setForm({ ...form, hourlyRate: Math.round(val) })}
                       className="w-full px-3 py-2 rounded-lg border border-blue-300 dark:border-blue-700 bg-blue-50/40 dark:bg-slate-800 text-xs font-bold tabular-nums"
                     />
                   </div>
@@ -1407,55 +1386,60 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                     <div>
                       <label className="block text-[11px] font-bold mb-1">حقوق پایه ماهانه</label>
-                      <input
-                        type="number"
+                      <SmartNumberInput
+                        min={0}
+                        allowDecimal={false}
                         value={form.baseMonthlySalary ?? 0}
-                        onChange={(e) =>
-                          setForm({ ...form, baseMonthlySalary: Number(e.target.value) })
+                        onChange={(val) =>
+                          setForm({ ...form, baseMonthlySalary: Math.round(val) })
                         }
                         className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold tabular-nums"
                       />
                     </div>
                     <div>
                       <label className="block text-[11px] font-bold mb-1">پایه سنوات ماهانه</label>
-                      <input
-                        type="number"
+                      <SmartNumberInput
+                        min={0}
+                        allowDecimal={false}
                         value={form.seniorityMonthlySalary ?? 0}
-                        onChange={(e) =>
-                          setForm({ ...form, seniorityMonthlySalary: Number(e.target.value) })
+                        onChange={(val) =>
+                          setForm({ ...form, seniorityMonthlySalary: Math.round(val) })
                         }
                         className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold tabular-nums"
                       />
                     </div>
                     <div>
                       <label className="block text-[11px] font-bold mb-1">بن کارگری</label>
-                      <input
-                        type="number"
+                      <SmartNumberInput
+                        min={0}
+                        allowDecimal={false}
                         value={form.groceryOverride ?? 0}
-                        onChange={(e) =>
-                          setForm({ ...form, groceryOverride: Number(e.target.value) })
+                        onChange={(val) =>
+                          setForm({ ...form, groceryOverride: Math.round(val) })
                         }
                         className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold tabular-nums"
                       />
                     </div>
                     <div>
                       <label className="block text-[11px] font-bold mb-1">حق مسکن</label>
-                      <input
-                        type="number"
+                      <SmartNumberInput
+                        min={0}
+                        allowDecimal={false}
                         value={form.housingOverride ?? 0}
-                        onChange={(e) =>
-                          setForm({ ...form, housingOverride: Number(e.target.value) })
+                        onChange={(val) =>
+                          setForm({ ...form, housingOverride: Math.round(val) })
                         }
                         className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold tabular-nums"
                       />
                     </div>
                     <div>
                       <label className="block text-[11px] font-bold mb-1">حق تأهل</label>
-                      <input
-                        type="number"
+                      <SmartNumberInput
+                        min={0}
+                        allowDecimal={false}
                         value={form.marriageOverride ?? 0}
-                        onChange={(e) =>
-                          setForm({ ...form, marriageOverride: Number(e.target.value) })
+                        onChange={(val) =>
+                          setForm({ ...form, marriageOverride: Math.round(val) })
                         }
                         className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold tabular-nums"
                       />

@@ -18,6 +18,7 @@ import { calculateEndOfServiceSettlement } from '../utils/payrollEngine';
 import { createLoanFacility, formatJalaliDateString } from '../utils/loanEngine';
 import { formatToman, numberToPersianWords, toPersianDigits } from '../utils/numberToPersianWords';
 import { PersianDatePicker } from './PersianDatePicker';
+import { SmartNumberInput } from './SmartNumberInput';
 
 interface SeveranceAndSettlementViewProps {
   employees: Employee[];
@@ -332,11 +333,11 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
                 <label className="block text-[11px] sm:text-xs font-bold mb-1 leading-snug">
                   کل روزهای سابقه ({toPersianDigits(livePreviewSettlement.serviceYearsExact)} سال)
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={1}
+                  allowDecimal={false}
                   value={totalServiceDays}
-                  onChange={(e) => setTotalServiceDays(Number(e.target.value))}
+                  onChange={(val) => setTotalServiceDays(Math.max(1, Math.round(val)))}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums"
                 />
               </div>
@@ -345,57 +346,56 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
                 <label className="block text-xs font-bold mb-1">
                   روزهای کارکرد در سال جاری (جهت محاسبه عیدی و پاداش)
                 </label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
                   max={366}
+                  allowDecimal={false}
                   value={currentYearWorkDays}
-                  onChange={(e) => setCurrentYearWorkDays(Number(e.target.value))}
+                  onChange={(val) => setCurrentYearWorkDays(Math.round(val))}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-bold mb-1">مانده مرخصی قابل بازخرید (روز)</label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
-                  step="0.5"
+                  allowDecimal={true}
                   value={unusedLeaveDays}
-                  onChange={(e) => setUnusedLeaveDays(Number(e.target.value))}
+                  onChange={setUnusedLeaveDays}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-bold mb-1">حقوق معوقه / سایر مطالبات (تومان)</label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
+                  allowDecimal={false}
                   value={delayedSalary}
-                  onChange={(e) => setDelayedSalary(Number(e.target.value))}
+                  onChange={(val) => setDelayedSalary(Math.round(val))}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-bold mb-1">سایر مطالبات توافقی (تومان)</label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
+                  allowDecimal={false}
                   value={otherClaims}
-                  onChange={(e) => setOtherClaims(Number(e.target.value))}
+                  onChange={(val) => setOtherClaims(Math.round(val))}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-bold mb-1">کسورات نهایی و تسویه بدهی وام (تومان)</label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={0}
+                  allowDecimal={false}
                   value={finalDeductions}
-                  onChange={(e) => setFinalDeductions(Number(e.target.value))}
+                  onChange={(val) => setFinalDeductions(Math.round(val))}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums"
                 />
               </div>
@@ -579,11 +579,11 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
               </div>
               <div>
                 <label className="block text-xs font-bold mb-1">تعداد اقساط (ماه)</label>
-                <input
-                  type="number"
+                <SmartNumberInput
                   min={1}
+                  allowDecimal={false}
                   value={loanCount}
-                  onChange={(e) => setLoanCount(Number(e.target.value))}
+                  onChange={(val) => setLoanCount(Math.max(1, Math.round(val)))}
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums"
                 />
               </div>

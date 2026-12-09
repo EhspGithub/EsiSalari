@@ -44,6 +44,7 @@ import {
   PERSIAN_MONTHS,
   toPersianDigits,
 } from '../utils/numberToPersianWords';
+import { SmartNumberInput } from './SmartNumberInput';
 import { PersianDatePicker } from './PersianDatePicker';
 import { downloadDataFileCrossPlatform } from '../utils/payslipExport';
 
@@ -2090,15 +2091,14 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
                   <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
                     تعداد اقساط *
                   </label>
-                  <input
-                    type="number"
+                  <SmartNumberInput
                     min={1}
                     max={120}
-                    step={1}
+                    allowDecimal={false}
                     required
                     value={formInstallmentsCount}
-                    onChange={(e) => {
-                      setFormInstallmentsCount(Math.max(1, Math.min(120, Number(e.target.value) || 1)));
+                    onChange={(val) => {
+                      setFormInstallmentsCount(Math.max(1, Math.min(120, Math.round(val) || 1)));
                       setCustomAmountsMap({});
                     }}
                     className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-extrabold tabular-nums"
@@ -2163,14 +2163,13 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
                   <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1 truncate">
                     روز سررسید
                   </label>
-                  <input
-                    type="number"
+                  <SmartNumberInput
                     min={1}
                     max={30}
-                    step={1}
+                    allowDecimal={false}
                     value={formStartDay}
-                    onChange={(e) =>
-                      setFormStartDay(Math.max(1, Math.min(30, Number(e.target.value) || 1)))
+                    onChange={(val) =>
+                      setFormStartDay(Math.max(1, Math.min(30, Math.round(val) || 1)))
                     }
                     className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold tabular-nums"
                   />
@@ -2180,14 +2179,13 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
                   <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1 truncate">
                     فاصله اقساط (ماه)
                   </label>
-                  <input
-                    type="number"
+                  <SmartNumberInput
                     min={1}
                     max={12}
-                    step={1}
+                    allowDecimal={false}
                     value={formIntervalMonths}
-                    onChange={(e) =>
-                      setFormIntervalMonths(Math.max(1, Math.min(12, Number(e.target.value) || 1)))
+                    onChange={(val) =>
+                      setFormIntervalMonths(Math.max(1, Math.min(12, Math.round(val) || 1)))
                     }
                     className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold tabular-nums"
                   />
