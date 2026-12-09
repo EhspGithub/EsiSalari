@@ -49,6 +49,8 @@ import {
   getShiftRotationLabel,
   getShiftRotationPercent,
   LEGAL_WEEKLY_HOURS,
+  recalculateFinalizedPayslipWithFrozenContext,
+  resolveContractAssignmentForPeriod,
   resolveContractForPeriod,
 } from '../utils/payrollEngine';
 import {
@@ -291,22 +293,49 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     [employees, selectedEmployeeId]
   );
 
+  const resolvedContractAssignment = useMemo(() => {
+    if (!selectedEmployee) return undefined;
+    return resolveContractAssignmentForPeriod(selectedEmployee, selectedYear, selectedMonth);
+  }, [selectedEmployee, selectedYear, selectedMonth]);
+
   const resolvedContract = useMemo(() => {
     if (!selectedEmployee) return undefined;
     return resolveContractForPeriod(selectedEmployee, contracts, selectedYear, selectedMonth);
   }, [selectedEmployee, contracts, selectedYear, selectedMonth]);
 
+  // در صورت وجود فیش نهایی، زمینه تاریخی منجمد همان دوره (قرارداد، کارمند، قانون و بیمه همان ماه) مرجع انحصاری محاسبه و ویرایش کنترل‌شده است
+  const effectiveEmployeeForPeriod = useMemo(
+    () => (finalizedRecord ? finalizedRecord.snapshot.employee : selectedEmployee),
+    [finalizedRecord, selectedEmployee]
+  );
+  const effectiveContractForPeriod = useMemo(
+    () => (finalizedRecord ? finalizedRecord.snapshot.contract || resolvedContract : resolvedContract),
+    [finalizedRecord, resolvedContract]
+  );
+  const effectiveAssignmentForPeriod = useMemo(
+    () =>
+      finalizedRecord
+        ? finalizedRecord.snapshot.contractAssignmentSnapshot || resolvedContractAssignment
+        : resolvedContractAssignment,
+    [finalizedRecord, resolvedContractAssignment]
+  );
+  const effectiveLawForPeriod = useMemo(
+    () => (finalizedRecord ? finalizedRecord.snapshot.law : currentLaw),
+    [finalizedRecord, currentLaw]
+  );
+
   const employeeWorkshop = useMemo(() => {
+    if (finalizedRecord) return finalizedRecord.snapshot.workshop;
     if (!selectedEmployee) return workshops[0];
     return workshops.find((w) => w.id === selectedEmployee.workshopId) || workshops[0];
-  }, [selectedEmployee, workshops]);
+  }, [finalizedRecord, selectedEmployee, workshops]);
 
   const sourceRecord = savedAttendance || fallbackAttendance;
-  const periodKey = `${selectedEmployee?.id || ''}-${selectedYear}-${selectedMonth}-${savedAttendance?.submittedAt || savedAttendance?.status || savedAttendance?.id || 'draft'}-${resolvedContract?.id || 'none'}-${resolvedContract?.weeklyWorkHours || 0}-${resolvedContract?.dailyWorkHours || 0}-${resolvedContract?.workingDaysPerWeek || 0}-${(resolvedContract?.workingDaysList || []).join(',')}-${resolvedContract?.shiftRotationType || 'fixed'}-${resolvedContract?.validFrom || ''}-${resolvedContract?.validTo || ''}-${resolvedContract?.updatedAt || ''}`;
+  const periodKey = `${selectedEmployee?.id || ''}-${selectedYear}-${selectedMonth}-${savedAttendance?.submittedAt || savedAttendance?.status || savedAttendance?.id || 'draft'}-${effectiveContractForPeriod?.id || 'none'}-${effectiveContractForPeriod?.weeklyWorkHours || 0}-${effectiveContractForPeriod?.dailyWorkHours || 0}-${effectiveContractForPeriod?.workingDaysPerWeek || 0}-${(effectiveContractForPeriod?.workingDaysList || []).join(',')}-${effectiveContractForPeriod?.shiftRotationType || 'fixed'}-${effectiveAssignmentForPeriod?.startDate || effectiveContractForPeriod?.validFrom || ''}-${effectiveAssignmentForPeriod?.endDate || effectiveContractForPeriod?.validTo || ''}-${effectiveContractForPeriod?.updatedAt || ''}`;
 
   const [attDraft, setAttDraft] = useState<AttendanceRecord | undefined>(() =>
     sourceRecord
-      ? buildInitialDraft(sourceRecord, resolvedContract, currentLaw, selectedEmployee)
+      ? buildInitialDraft(sourceRecord, effectiveContractForPeriod, effectiveLawForPeriod, effectiveEmployeeForPeriod)
       : undefined
   );
   const [dutyAutoSync, setDutyAutoSync] = useState<boolean>(true);
@@ -322,9 +351,9 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     if (sourceRecord) {
       const initialized = buildInitialDraft(
         sourceRecord,
-        resolvedContract,
-        currentLaw,
-        selectedEmployee
+        effectiveContractForPeriod,
+        effectiveLawForPeriod,
+        effectiveEmployeeForPeriod
       );
       setAttDraft(initialized);
       setDutyAutoSync(true);
@@ -339,16 +368,16 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   }, [periodKey]);
 
   const contractDailyHours = useMemo(
-    () => getContractDailyWorkHours(resolvedContract, currentLaw, selectedEmployee),
-    [resolvedContract, currentLaw, selectedEmployee]
+    () => getContractDailyWorkHours(effectiveContractForPeriod, effectiveLawForPeriod, effectiveEmployeeForPeriod),
+    [effectiveContractForPeriod, effectiveLawForPeriod, effectiveEmployeeForPeriod]
   );
   const contractWorkingDaysList = useMemo(
-    () => getContractWorkingDaysList(resolvedContract, selectedEmployee),
-    [resolvedContract, selectedEmployee]
+    () => getContractWorkingDaysList(effectiveContractForPeriod, effectiveEmployeeForPeriod),
+    [effectiveContractForPeriod, effectiveEmployeeForPeriod]
   );
   const contractWorkingDaysPerWeek = useMemo(
-    () => getContractWorkingDaysPerWeek(resolvedContract, selectedEmployee),
-    [resolvedContract, selectedEmployee]
+    () => getContractWorkingDaysPerWeek(effectiveContractForPeriod, effectiveEmployeeForPeriod),
+    [effectiveContractForPeriod, effectiveEmployeeForPeriod]
   );
 
   const calendarDutyBreakdown = useMemo(() => {
@@ -362,17 +391,24 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
       dailyWorkHours: contractDailyHours,
       workingDaysPerWeek: contractWorkingDaysPerWeek,
       workingDaysList: contractWorkingDaysList,
-      contractStartDate: selectedEmployee?.contractStartDate || resolvedContract?.validFrom,
-      contractEndDate: selectedEmployee?.contractEndDate || resolvedContract?.validTo,
-      hireDate: selectedEmployee?.hireDate || selectedEmployee?.startDate,
+      contractStartDate:
+        effectiveAssignmentForPeriod?.startDate ||
+        effectiveContractForPeriod?.validFrom ||
+        effectiveEmployeeForPeriod?.contractStartDate,
+      contractEndDate:
+        effectiveAssignmentForPeriod?.endDate ||
+        effectiveContractForPeriod?.validTo ||
+        effectiveEmployeeForPeriod?.contractEndDate,
+      hireDate: effectiveEmployeeForPeriod?.hireDate || effectiveEmployeeForPeriod?.startDate,
     });
   }, [
     attDraft,
     contractDailyHours,
     contractWorkingDaysPerWeek,
     contractWorkingDaysList,
-    selectedEmployee,
-    resolvedContract,
+    effectiveEmployeeForPeriod,
+    effectiveContractForPeriod,
+    effectiveAssignmentForPeriod,
   ]);
 
   const autoCalendarDutyHours = calendarDutyBreakdown?.monthlyDutyHours ?? 0;
@@ -381,11 +417,11 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     if (!attDraft) return undefined;
     return computeAttendanceDeficitBreakdown({
       attendance: attDraft,
-      contract: resolvedContract,
-      law: currentLaw,
-      employee: selectedEmployee,
+      contract: effectiveContractForPeriod,
+      law: effectiveLawForPeriod,
+      employee: effectiveEmployeeForPeriod,
     });
-  }, [attDraft, resolvedContract, currentLaw, selectedEmployee]);
+  }, [attDraft, effectiveContractForPeriod, effectiveLawForPeriod, effectiveEmployeeForPeriod]);
 
   const hasFinalizedRecord = Boolean(finalizedRecord);
   const isLocked = hasFinalizedRecord && !editingFinalizedUnlocked;
@@ -419,26 +455,39 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     };
   }, [attDraft, reconciledInstallmentSelections]);
 
-  // محاسبه زنده روی پیش‌نویس؛ در حالت ویرایش کنترل‌شده روی دوره نهایی‌شده، محاسبه مجدد زنده انجام می‌شود
+  // محاسبه زنده روی پیش‌نویس؛ در حالت ویرایش کنترل‌شده روی دوره نهایی‌شده، بازمحاسبه انحصاراً با اسنپ‌شات تاریخی همان دوره انجام می‌شود
   const livePayroll = useMemo(() => {
     if (!selectedEmployee || !employeeWorkshop || !effectiveAttDraft) return undefined;
+    if (finalizedRecord && editingFinalizedUnlocked) {
+      return recalculateFinalizedPayslipWithFrozenContext({
+        finalizedRecord,
+        revisedAttendance: effectiveAttDraft,
+        loans,
+        fallbackContracts: contracts,
+        fallbackItemConfigs: salaryItemConfigs,
+        fallbackSalaryItemOverrides: salaryItemOverrides,
+      });
+    }
     return calculateMonthlyPayroll({
       employee: selectedEmployee,
       workshop: employeeWorkshop,
       contract: resolvedContract,
+      contractAssignment: resolvedContractAssignment,
       attendance: effectiveAttDraft,
       law: currentLaw,
       itemConfigs: salaryItemConfigs,
       salaryItemOverrides,
       loans,
-      finalizedRecord: editingFinalizedUnlocked ? undefined : finalizedRecord,
+      finalizedRecord,
     });
   }, [
     selectedEmployee,
     employeeWorkshop,
     resolvedContract,
+    resolvedContractAssignment,
     effectiveAttDraft,
     currentLaw,
+    contracts,
     salaryItemConfigs,
     salaryItemOverrides,
     loans,

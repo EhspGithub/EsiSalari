@@ -131,6 +131,18 @@ export interface EmploymentContractTemplate {
   isSeedData?: boolean;
 }
 
+export type PerContractInsuranceBasis =
+  | 'statutory' // مشمول بیمه تأمین اجتماعی (پیش‌فرض قانونی ماده ۱۴۸ قانون کار)
+  | 'retired_exempt' // بازنشسته / مستمری‌بگیر (معاف از بیمه مجدد)
+  | 'statutory_exemption' // دارای مستند قانونی معافیت یا بیمه‌پردازی هم‌زمان در کارگاه دیگر
+  | 'by_agreement'; // عدم اعمال بیمه بنا به توافق (با ثبت مستند و آگاهی از مسئولیت ماده ۱۴۸)
+
+export interface ContractInsuranceOptions {
+  insuranceApplied: boolean;
+  insuranceBasis: PerContractInsuranceBasis;
+  insuranceReason?: string;
+}
+
 export interface EmployeeContractAssignment {
   id: string;
   contractId: string;
@@ -141,6 +153,13 @@ export interface EmployeeContractAssignment {
   startDate: string; // تاریخ شروع قرارداد (شمسی)
   endDate: string; // تاریخ پایان قرارداد (شمسی)
   status: 'active' | 'expired' | 'replaced' | 'terminated';
+  /** وضعیت مستقل بیمه تأمین اجتماعی مختص همین قرارداد (بدون اثر بر قراردادها و فیش‌های دیگر) */
+  insuranceApplied?: boolean;
+  insuranceBasis?: PerContractInsuranceBasis;
+  insuranceReason?: string;
+  /** اسنپ‌شات قوانین اختصاصی آیتم‌ها و تنظیمات ساعت کار در لحظه انعقاد قرارداد */
+  itemRulesSnapshot?: ContractItemRule[];
+  workHoursConfigSnapshot?: EmployeeWorkHoursConfig;
   baseMonthlySnapshot: number | null;
   weeklyWorkHoursSnapshot: number;
   dailyWorkHoursSnapshot?: number;
@@ -758,6 +777,13 @@ export interface CalculatedPayrollResult {
   workshopLogoSnapshot?: string | null;
   /** نسخه منجمد تنظیمات مهر و امضا در لحظه صدور فیش جهت پایداری فیش‌های تاریخی */
   stampAndSignatureSnapshot?: WorkshopPayslipAppearance | null;
+  /** اسنپ‌شات منجمد قرارداد دوره‌ای، وضعیت بیمه و تنظیمات آیتم‌ها برای استقلال کامل تاریخی هنگام ویرایش کنترل‌شده */
+  contractAssignmentSnapshot?: EmployeeContractAssignment;
+  itemConfigsSnapshot?: SalaryItemConfig[];
+  salaryItemOverridesSnapshot?: EmployeeSalaryItemOverride[];
+  insuranceAppliedSnapshot?: boolean;
+  insuranceBasisSnapshot?: PerContractInsuranceBasis;
+  insuranceReasonSnapshot?: string;
   isFinalized?: boolean;
   finalizedAt?: string;
 }

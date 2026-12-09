@@ -1284,9 +1284,6 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
                   {overallStatusBadge.label}
                 </span>
               </div>
-              <p className="text-xs text-sky-100/90 mt-1">
-                مرجع واحد و نسخه‌بندی‌شده سالانه برای تغذیه خودکار منوی «تنظیم حقوق و ساعات کار»، قراردادها و موتور محاسبه فیش حقوقی
-              </p>
             </div>
           </div>
 
@@ -1320,11 +1317,20 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
               ) : (
                 <div className="flex items-center gap-1">
                   <input
-                    type="number"
+                    type="text"
+                    inputMode="numeric"
+                    dir="ltr"
                     placeholder="۱۴۰۷"
                     value={newYearInput}
-                    onChange={(e) => setNewYearInput(e.target.value)}
-                    className="w-16 px-1.5 py-0.5 text-xs rounded border border-white/30 bg-white text-slate-900"
+                    onChange={(e) => {
+                      const clean = e.target.value
+                        .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 1776))
+                        .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632))
+                        .replace(/[^0-9]/g, '')
+                        .slice(0, 4);
+                      setNewYearInput(clean);
+                    }}
+                    className="w-16 px-1.5 py-0.5 text-xs rounded border border-white/30 bg-white text-slate-900 text-center tabular-nums"
                   />
                   <button
                     type="button"

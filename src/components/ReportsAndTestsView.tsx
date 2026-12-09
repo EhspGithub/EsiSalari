@@ -47,6 +47,7 @@ import {
 } from '../types/payroll';
 import { getDemoDataInventory, PayrollDatabaseSnapshot } from '../utils/db';
 import { PersianDatePicker } from './PersianDatePicker';
+import { SmartNumberInput } from './SmartNumberInput';
 import {
   AppRuntimeVersionInfo,
   getInitialAppRuntimeInfo,
@@ -1736,13 +1737,10 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
             <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
               <BookOpen className="w-4 h-4" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
                 راهنما و آموزش سامانه حقوق و دستمزد نسیم
               </h2>
-              <p className="text-[11px] text-sky-100/85">
-                مستندات جامع گام‌به‌گام کار با منوها، فرمول‌های قانونی محاسبه حقوق، بیمه، مالیات و سنوات
-              </p>
             </div>
           </div>
         </div>
@@ -1917,39 +1915,18 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                         فاصله زمانی پشتیبان‌گیری (دقیقه):
                       </label>
                       <div className="flex items-center gap-2">
-                        <input
-                          type="number"
+                        <SmartNumberInput
                           min={1}
                           max={1440}
-                          value={settingsIntervalInput}
-                          onChange={(e) => {
-                            const raw = e.target.value
-                              .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
-                              .replace(/[^0-9]/g, '');
-                            setSettingsIntervalInput(raw);
-                            if (raw !== '') {
-                              const val = Math.max(1, Math.min(1440, Number(raw) || 15));
-                              onUpdateAutoBackupSettings({
-                                ...autoBackupSettings,
-                                intervalMinutes: val,
-                              });
-                            }
-                          }}
-                          onBlur={() => {
-                            const val = Math.max(
-                              1,
-                              Math.min(
-                                1440,
-                                Number(settingsIntervalInput) || autoBackupSettings.intervalMinutes || 15
-                              )
-                            );
-                            setSettingsIntervalInput(String(val));
-                            if (val !== autoBackupSettings.intervalMinutes) {
-                              onUpdateAutoBackupSettings({
-                                ...autoBackupSettings,
-                                intervalMinutes: val,
-                              });
-                            }
+                          allowDecimal={false}
+                          value={Number(settingsIntervalInput) || autoBackupSettings.intervalMinutes || 15}
+                          onChange={(val) => {
+                            const safeVal = Math.max(1, Math.min(1440, Math.round(val) || 1));
+                            setSettingsIntervalInput(String(safeVal));
+                            onUpdateAutoBackupSettings({
+                              ...autoBackupSettings,
+                              intervalMinutes: safeVal,
+                            });
                           }}
                           className="w-24 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-extrabold text-center tabular-nums"
                         />
@@ -3315,14 +3292,14 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block font-bold mb-1">شماره سال مالی (شمسی) *</label>
-                  <input
-                    type="number"
+                  <SmartNumberInput
                     min={1395}
                     max={1450}
+                    allowDecimal={false}
                     disabled={editingFiscalYear !== null}
                     value={fyForm.year}
-                    onChange={(e) => {
-                      const yr = Number(e.target.value);
+                    onChange={(val) => {
+                      const yr = Math.round(val);
                       setFyForm({
                         ...fyForm,
                         year: yr,

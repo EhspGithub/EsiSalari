@@ -33,6 +33,7 @@ import {
 } from '../utils/payrollEngine';
 import { formatToman, toPersianDigits } from '../utils/numberToPersianWords';
 import { PayslipA4View } from './PayslipA4View';
+import { SmartNumberInput } from './SmartNumberInput';
 
 interface GuideAndEducationViewProps {
   currentLaw: AnnualLaw;
@@ -469,9 +470,6 @@ export const GuideAndEducationView: React.FC<GuideAndEducationViewProps> = ({
                 <h2 className="text-base sm:text-lg font-extrabold text-white">
                   مرکز راهنما، تعاریف شاخص‌ها و آموزش کاربردی حقوق و دستمزد
                 </h2>
-                <p className="text-xs text-sky-100/90 mt-0.5 leading-relaxed">
-                  مرجع کامل تعاریف تقویمی و قانونی، راهنمای گام‌به‌گام کار با نرم‌افزار، پرسش‌وپاسخ‌های کلیدی، مثال عملی آبان ۱۴۰۵ و شبیه‌ساز تعاملی فیش حقوقی.
-                </p>
               </div>
             </div>
           </div>
@@ -841,47 +839,47 @@ export const GuideAndEducationView: React.FC<GuideAndEducationViewProps> = ({
                 <div className="grid grid-cols-2 gap-3 text-xs">
                   <div>
                     <label className="block font-bold mb-1">ساعات کار هفتگی</label>
-                    <input
-                      type="number"
+                    <SmartNumberInput
                       min={1}
                       max={44}
+                      allowDecimal={true}
                       value={simWeeklyHours}
-                      onChange={(e) => setSimWeeklyHours(Number(e.target.value))}
+                      onChange={setSimWeeklyHours}
                       className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold tabular-nums"
                     />
                   </div>
                   <div>
                     <label className="block font-bold mb-1">روز شروع اشتغال (۱ تا ۳۰)</label>
-                    <input
-                      type="number"
+                    <SmartNumberInput
                       min={1}
                       max={30}
+                      allowDecimal={false}
                       value={simStartDay}
-                      onChange={(e) => setSimStartDay(Math.min(30, Math.max(1, Number(e.target.value))))}
+                      onChange={(val) => setSimStartDay(Math.min(30, Math.max(1, Math.round(val))))}
                       className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold tabular-nums"
                     />
                   </div>
 
                   <div>
                     <label className="block font-bold mb-1">ساعات کار روزانه</label>
-                    <input
-                      type="number"
+                    <SmartNumberInput
                       min={1}
                       max={12}
+                      allowDecimal={true}
                       value={simDailyHours}
-                      onChange={(e) => setSimDailyHours(Number(e.target.value))}
+                      onChange={setSimDailyHours}
                       className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold tabular-nums"
                     />
                   </div>
 
                   <div>
                     <label className="block font-bold mb-1">تعداد جمعه‌های بازه</label>
-                    <input
-                      type="number"
+                    <SmartNumberInput
                       min={0}
                       max={5}
+                      allowDecimal={false}
                       value={simFridaysCount}
-                      onChange={(e) => setSimFridaysCount(Number(e.target.value))}
+                      onChange={(val) => setSimFridaysCount(Math.round(val))}
                       className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold tabular-nums"
                     />
                   </div>
@@ -902,30 +900,33 @@ export const GuideAndEducationView: React.FC<GuideAndEducationViewProps> = ({
 
                   <div>
                     <label className="block font-bold mb-1">حقوق پایه تمام‌وقت (تومان)</label>
-                    <input
-                      type="number"
+                    <SmartNumberInput
+                      min={0}
+                      allowDecimal={false}
                       value={simBaseMonthly}
-                      onChange={(e) => setSimBaseMonthly(Number(e.target.value))}
+                      onChange={(val) => setSimBaseMonthly(Math.round(val))}
                       className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold tabular-nums"
                     />
                   </div>
 
                   <div>
                     <label className="block font-bold mb-1">بن کارگری مبنا (تومان)</label>
-                    <input
-                      type="number"
+                    <SmartNumberInput
+                      min={0}
+                      allowDecimal={false}
                       value={simGroceryMonthly}
-                      onChange={(e) => setSimGroceryMonthly(Number(e.target.value))}
+                      onChange={(val) => setSimGroceryMonthly(Math.round(val))}
                       className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold tabular-nums"
                     />
                   </div>
 
                   <div className="col-span-2">
                     <label className="block font-bold mb-1">حق مسکن مبنا (تومان)</label>
-                    <input
-                      type="number"
+                    <SmartNumberInput
+                      min={0}
+                      allowDecimal={false}
                       value={simHousingMonthly}
-                      onChange={(e) => setSimHousingMonthly(Number(e.target.value))}
+                      onChange={(val) => setSimHousingMonthly(Math.round(val))}
                       className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 font-bold tabular-nums"
                     />
                   </div>
