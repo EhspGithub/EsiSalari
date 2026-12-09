@@ -670,6 +670,27 @@ export interface CalculatedFacilityDeductionItem {
   remainingBalanceAfterDeduction?: number;
 }
 
+export interface WeeklyFridayRestBreakdown {
+  normalHourlyRate: number; // نرخ پایه یک ساعت کار عادی (تومان)
+  workingDaysPerWeek: number; // تعداد روزهای کاری هفته (مثلاً ۴، ۵ یا ۶ روز)
+  dailyWorkHours: number; // ساعات کار روزانه قرارداد
+  weeklyWorkHours: number; // ساعات کار هفتگی (مثلاً ۲۰ یا ۱۶ ساعت)
+  weeklyWorkingDaysWage: number; // مجموع مزد روزهای کاری هفته (ساعات هفتگی × نرخ ساعتی)
+  weeklyFridayRestHours: number; // ساعات معادل تعطیل هفتگی جمعه (ساعات هفتگی ÷ ۶)
+  weeklyFridayRestPay: number; // مزد تعطیل هفتگی جمعه طبق تبصره ۲ ماده ۶۲ (مزد روزهای کاری هفته ÷ ۶)
+  weeklyTotalWithFriday: number; // مجموع مزد هفتگی با احتساب تعطیل هفتگی جمعه
+  contractualNonWorkingDaysPerWeek: number; // روزهای استراحت قراردادی بدون مزد کارکرد مستقل (مثلاً پنج‌شنبه در قرارداد ۵ روزه)
+  monthlyDaysBasis: number; // مبنای روز ماه (پیش‌فرض ۳۰)
+  monthlyAverageActualWorkHours: number; // متوسط ساعات کار واقعی در ماه ((ساعات هفتگی × ۳۰) ÷ ۷)
+  monthlyAverageFridayRestHours: number; // متوسط معادل ساعات تعطیل هفتگی جمعه در ماه
+  monthlyPaidEquivalentHours: number; // مجموع ساعات معادل پرداختی ماهانه (مثلاً ۱۰۰ ساعت برای ۲۰ ساعت هفتگی)
+  partTimeMonthlyBase: number; // حقوق پایه ماهانه پس از ضریب پاره‌وقت
+  impliedMonthlyFromHourly: number; // کنترل عددی (ساعات معادل پرداختی × نرخ پایه ساعتی گردشده)
+  roundingDifferenceToman: number; // اختلاف جزئی ناشی از گرد کردن نرخ پایه ساعتی به تومان
+  includedInMonthlyBase: boolean; // آیا مزد جمعه در حقوق پایه ماهانه لحاظ شده است؟ (جلوگیری از محاسبه مضاعف)
+  legalBasisNote: string; // شرح کوتاه مبنای قانونی تبصره ۲ ماده ۶۲
+}
+
 export interface CalculatedPayrollResult {
   employee: Employee;
   workshop: Workshop;
@@ -681,7 +702,8 @@ export interface CalculatedPayrollResult {
   weeklyWorkHours: number;
   contractDailyWorkHours: number;
   workingDaysPerWeek: number;
-  normalHourlyRate: number; // نرخ ساعت عادی مستخرج از قرارداد (مزد روزانه ÷ ساعات روزانه قرارداد)
+  normalHourlyRate: number; // نرخ پایه یک ساعت کار عادی (مزد روزانه مبنای تمام‌وقت ÷ ۷٫۳۳۳۳ ساعت؛ یکسان برای تمام‌وقت و پاره‌وقت)
+  weeklyFridayRest?: WeeklyFridayRestBreakdown; // جزئیات مزد تعطیل هفتگی جمعه (تبصره ۲ ماده ۶۲ قانون کار)
   monthlyDutyHours: number; // ساعات موظفی محاسبه‌شده از تقویم و شیفت ماه
   scheduledWorkHours: number; // ساعات برنامه‌ریزی‌شده کارفرما
   employerCausedDeficitHours: number; // کسری ناشی از کارفرما (بدون کسر از حقوق)
