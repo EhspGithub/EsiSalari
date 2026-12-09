@@ -309,8 +309,32 @@ export type LawEntryStatus = 'official_source' | 'manual_entry' | 'pending_appro
 export interface LawItemMetaEntry {
   status?: LawEntryStatus;
   source?: string;
+  circularNumber?: string;
   effectiveDate?: string;
+  receivedAt?: string;
+  lastManualEditAt?: string;
+  unit?: string;
   updatedAt?: string;
+}
+
+export interface OfficialLawValidationIssue {
+  fieldId: string;
+  fieldTitle: string;
+  severity: 'info' | 'warning' | 'error';
+  code:
+    | 'rial_to_toman_converted'
+    | 'daily_monthly_synced'
+    | 'year_mismatch'
+    | 'abnormal_deviation'
+    | 'manual_override_protected';
+  message: string;
+}
+
+export interface OfficialLawValidationResult {
+  isValid: boolean;
+  normalizedLaw: Partial<AnnualLaw>;
+  issues: OfficialLawValidationIssue[];
+  protectedManualFieldIds: string[];
 }
 
 export interface AnnualLaw {
@@ -474,10 +498,60 @@ export interface AttendanceRevisionEntry {
   editedAt: string;
   editedBy: string;
   reason: string;
+  actionType?: 'edit' | 'refresh_calculations' | 'batch_refresh';
   previousActualWorkHours: number;
   newActualWorkHours: number;
   previousDeductibleDeficitHours: number;
   newDeductibleDeficitHours: number;
+  previousNetPayable?: number;
+  newNetPayable?: number;
+  referenceSummary?: string;
+  changedItemsSummary?: string[];
+}
+
+export interface PayrollRefreshDiffItem {
+  code: string;
+  title: string;
+  category: 'earning' | 'deduction' | 'summary' | 'employer_cost';
+  previousAmount: number;
+  newAmount: number;
+  delta: number;
+  previousFormula?: string;
+  newFormula?: string;
+}
+
+export interface PayrollRefreshComparisonResult {
+  employeeId: string;
+  employeeName: string;
+  personnelCode: string;
+  workshopName: string;
+  year: number;
+  month: number;
+  hasFinalizedPayslip: boolean;
+  hasChanges: boolean;
+  previousResult: CalculatedPayrollResult;
+  refreshedResult: CalculatedPayrollResult;
+  changedItems: PayrollRefreshDiffItem[];
+  allItems: PayrollRefreshDiffItem[];
+  referenceSourcesUsed: string[];
+  referenceSummaryText: string;
+}
+
+export interface AttendanceDeletionAuditLog {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  personnelCode: string;
+  workshopName: string;
+  year: number;
+  month: number;
+  deletedAt: string;
+  deletedBy: string;
+  previousStatus: 'draft' | 'final';
+  hadFinalizedPayslip: boolean;
+  previousNetPayable?: number;
+  reversedLoanDeductionTotal?: number;
+  reason?: string;
 }
 
 export interface AttendanceRecord {

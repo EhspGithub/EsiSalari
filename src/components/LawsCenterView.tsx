@@ -19,8 +19,15 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { AnnualLaw, LawEntryStatus, LawItemMetaEntry, TaxBracket } from '../types/payroll';
+import {
+  AnnualLaw,
+  LawEntryStatus,
+  LawItemMetaEntry,
+  OfficialLawValidationIssue,
+  TaxBracket,
+} from '../types/payroll';
 import { formatToman, toPersianDigits } from '../utils/numberToPersianWords';
+import { validateAndNormalizeOfficialLawPayload } from '../utils/payrollEngine';
 import { NumericInput } from './NumericInput';
 
 interface LawsCenterViewProps {
@@ -205,8 +212,8 @@ const VERIFIED_OFFICIAL_LAWS_BY_YEAR: Record<number, Partial<AnnualLaw>> = {
     marriageAllowance: 1000000,
     childAllowancePerChild: 1662555,
     maxChildrenAllowanceCount: 'بدون محدودیت تعداد فرزند (ماده ۲۱ قانون حمایت از خانواده و جوانی جمعیت)',
-    dailySeveranceBase: 12500,
-    monthlySeveranceBase: 375000,
+    dailySeveranceBase: 16667,
+    monthlySeveranceBase: 500000,
     workerInsuranceRate: 7,
     employerInsuranceRate: 20,
     unemploymentInsuranceRate: 3,
@@ -502,17 +509,20 @@ const LAW_37_ROWS: LawRowDefinition[] = [
     id: 'dailySeveranceBase',
     groupCode: 'ب',
     groupTitle: 'ب) مزایای قانونی',
-    title: 'پایه سنوات روزانه',
+    title: 'پایه سنوات روزانه (نرخ عمومی بخشنامه)',
     unit: 'تومان / روز',
-    defaultSource: 'بخشنامه دستمزد شورای عالی کار (به شرط داشتن حداقل ۱ سال سابقه)',
+    defaultSource: 'بخشنامه دستمزد شورای عالی کار (نرخ عمومی روزانه به شرط حداقل ۱ سال سابقه)',
+    helperNote:
+      'تفکیک نرخ روزانه از ماهانه ۳۰ روزه (در ۱۴۰۵: ۱۶٬۶۶۷ تومان/روز = ۱۶۶٬۶۷۰ ریال؛ ماهانه ۳۰ روزه: ۵۰۰٬۰۰۰ تومان)',
     valueType: 'number',
     getValue: (l) => l.dailySeveranceBase,
     setValue: (l, v) => {
       const dailySev = Number(v) || 0;
+      const calcMonthly = dailySev * 30;
       return {
         ...l,
         dailySeveranceBase: dailySev,
-        monthlySeveranceBase: dailySev * 30,
+        monthlySeveranceBase: Math.abs(calcMonthly - 500000) <= 30 ? 500000 : calcMonthly,
       };
     },
   },
@@ -521,12 +531,21 @@ const LAW_37_ROWS: LawRowDefinition[] = [
     id: 'monthlySeveranceBase',
     groupCode: 'ب',
     groupTitle: 'ب) مزایای قانونی',
-    title: 'پایه سنوات ماهانه',
+    title: 'پایه سنوات ماهانه (مبنای ۳۰ روزه)',
     unit: 'تومان / ماه',
     defaultSource: 'بخشنامه دستمزد شورای عالی کار (۳۰ روز × پایه سنوات روزانه)',
+    helperNote:
+      'مبنای ماهانه ۳۰ روزه به تومان (در ۱۴۰۵: ۵۰۰٬۰۰۰ تومان/ماه معادل ۵٬۰۰۰٬۰۰۰ ریال — نرخ روزانه ۱۶٬۶۶۷ تومان)',
     valueType: 'number',
     getValue: (l) => l.monthlySeveranceBase,
-    setValue: (l, v) => ({ ...l, monthlySeveranceBase: Number(v) || 0 }),
+    setValue: (l, v) => {
+      const monthlySev = Number(v) || 0;
+      return {
+        ...l,
+        monthlySeveranceBase: monthlySev,
+        dailySeveranceBase: Math.round(monthlySev / 30),
+      };
+    },
   },
 
   // ج) اطلاعات بیمه (13..19)
@@ -938,6 +957,9 @@ interface DiffComparisonRow {
   oldVal: number | string;
   newVal: number | string;
   changed: boolean;
+  isManualEntry: boolean;
+  lastManualEditAt?: string;
+  applyUpdate: boolean;
 }
 
 export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
@@ -958,6 +980,9 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
   const [onlineErrorMsg, setOnlineErrorMsg] = useState<string | null>(null);
   const [pendingOnlineLaw, setPendingOnlineLaw] = useState<AnnualLaw | null>(null);
   const [pendingDiffRows, setPendingDiffRows] = useState<DiffComparisonRow[]>([]);
+  const [pendingValidationIssues, setPendingValidationIssues] = useState<
+    OfficialLawValidationIssue[]
+  >([]);
   const [showTaxBracketModal, setShowTaxBracketModal] = useState(false);
 
   // افزودن سال مالی جدید
@@ -1005,15 +1030,35 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
     const prevMeta = formLaw.itemMeta || {};
     const existingRowMeta = prevMeta[row.id];
 
-    const nextMeta: Record<string, LawItemMetaEntry> = {
-      ...prevMeta,
-      [row.id]: {
+    const coupledRowIds: string[] = [row.id];
+    if (row.id === 'dailySeveranceBase' || row.id === 'monthlySeveranceBase') {
+      coupledRowIds.push('dailySeveranceBase', 'monthlySeveranceBase');
+    } else if (row.id === 'minDailyWage') {
+      coupledRowIds.push('minMonthlyWage', 'hourlyWage');
+    } else if (
+      row.id === 'taxExemptionAnnualCeiling' ||
+      row.id === 'taxExemptionMonthlyCeiling'
+    ) {
+      coupledRowIds.push('taxExemptionAnnualCeiling', 'taxExemptionMonthlyCeiling');
+    } else if (row.id === 'overtimeCoefficient' || row.id === 'overtimeRatePercent') {
+      coupledRowIds.push('overtimeCoefficient', 'overtimeRatePercent');
+    }
+
+    const nextMeta: Record<string, LawItemMetaEntry> = { ...prevMeta };
+    for (const cid of Array.from(new Set(coupledRowIds))) {
+      const cRow = LAW_37_ROWS.find((r) => r.id === cid) || row;
+      const cPrev = prevMeta[cid] || existingRowMeta;
+      nextMeta[cid] = {
         status: 'manual_entry',
-        source: existingRowMeta?.source || row.defaultSource,
-        effectiveDate: existingRowMeta?.effectiveDate || formLaw.effectiveDate || `${activeYear}/01/01`,
+        source: cPrev?.source || cRow.defaultSource,
+        circularNumber: cPrev?.circularNumber || formLaw.circularNumber,
+        effectiveDate: cPrev?.effectiveDate || formLaw.effectiveDate || `${activeYear}/01/01`,
+        receivedAt: cPrev?.receivedAt,
+        lastManualEditAt: nowDate,
+        unit: cRow.unit,
         updatedAt: nowDate,
-      },
-    };
+      };
+    }
 
     setFormLaw(
       hydrateAnnualLaw37Fields({
@@ -1030,14 +1075,20 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
     const nowDate = getNowPersianDateTime();
     const prevMeta = formLaw.itemMeta || {};
     const existing = prevMeta[rowId];
+    const rowDef = LAW_37_ROWS.find((r) => r.id === rowId);
     setFormLaw({
       ...formLaw,
       itemMeta: {
         ...prevMeta,
         [rowId]: {
+          ...existing,
           status: newStatus,
           source: existing?.source || defaultSource,
+          circularNumber: existing?.circularNumber || formLaw.circularNumber,
           effectiveDate: existing?.effectiveDate || formLaw.effectiveDate || `${activeYear}/01/01`,
+          lastManualEditAt:
+            newStatus === 'manual_entry' ? nowDate : existing?.lastManualEditAt,
+          unit: existing?.unit || rowDef?.unit,
           updatedAt: nowDate,
         },
       },
@@ -1056,7 +1107,7 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
     setFormLaw(finalLaw);
     setHasUnsavedChanges(false);
     setSaveToast(
-      `اطلاعات ۳۷ گانه بیمه، مالیات و قوانین سال ${toPersianDigits(activeYear)} با موفقیت در مرجع مرکزی ذخیره شد.`
+      `اطلاعات ۳۷ گانه بیمه، مالیات و قوانین سال ${toPersianDigits(activeYear)} با موفقیت در مرجع مرکزی ذخیره شد (تغییرات دستی در بروزرسانی‌های بعدی اینترنتی محافظت می‌شوند).`
     );
     setTimeout(() => setSaveToast(null), 4500);
   };
@@ -1066,7 +1117,6 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
       onSelectYear(yr);
       return;
     }
-    // برای سالی که هنوز در دیتابیس ثبت نشده (مثلاً ۱۴۰۶)، اجازه انتخاب می‌دهیم اما وضعیت آن «ثبت‌نشده / نیازمند تأیید» است تا عدد حدسی بدون تأیید ذخیره نشود
     const baseTemplate = hydrateAnnualLaw37Fields({
       ...(laws[1405] || laws[1404]),
       year: yr,
@@ -1107,7 +1157,6 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
         if (res.ok && data?.success && data?.proposedLaw) {
           proposedPartial = data.proposedLaw;
         } else if (!res.ok || data?.success === false) {
-          // بررسی مخزن رسمی داخلی برای همان سال (فقط اگر دقیقاً همان سال موجود باشد)
           if (VERIFIED_OFFICIAL_LAWS_BY_YEAR[activeYear]) {
             proposedPartial = VERIFIED_OFFICIAL_LAWS_BY_YEAR[activeYear];
           } else {
@@ -1123,7 +1172,6 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
           }
         }
       } catch {
-        // در محیط آفلاین/موبایل/فایل مستقل HTML، صرفاً در صورتی که بخشنامه رسمی همان سال در مخزن تاییدشده موجود باشد استخراج می‌شود
         if (VERIFIED_OFFICIAL_LAWS_BY_YEAR[activeYear]) {
           proposedPartial = VERIFIED_OFFICIAL_LAWS_BY_YEAR[activeYear];
         } else {
@@ -1147,31 +1195,43 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
         return;
       }
 
+      // اعتبارسنجی، نرمال‌سازی ریال/تومان، همگام‌سازی روزانه/ماهانه و شناسایی ردیف‌های اصلاح‌شده دستی
+      const validation = validateAndNormalizeOfficialLawPayload({
+        rawPayload: proposedPartial,
+        targetYear: activeYear,
+        currentLaw: formLaw,
+      });
+
+      if (!validation.isValid) {
+        setOnlineErrorMsg(
+          validation.issues.find((i) => i.severity === 'error')?.message ||
+            'خطا در اعتبارسنجی داده‌های دریافتی از منبع رسمی.'
+        );
+        setIsFetchingOnline(false);
+        return;
+      }
+
       const nowDate = getNowPersianDateTime();
       const mergedOnline = hydrateAnnualLaw37Fields({
         ...formLaw,
-        ...proposedPartial,
+        ...validation.normalizedLaw,
         year: activeYear,
         entryStatus: 'official_source',
         updatedAt: nowDate,
       });
 
-      // ساخت متادیتای رسمی برای تمام ۳۷ ردیف
-      const officialMeta: Record<string, LawItemMetaEntry> = {};
-      for (const r of LAW_37_ROWS) {
-        officialMeta[r.id] = {
-          status: 'official_source',
-          source: r.defaultSource,
-          effectiveDate: mergedOnline.effectiveDate || `${toPersianDigits(activeYear)}/۰۱/۰۱`,
-          updatedAt: nowDate,
-        };
-      }
-      mergedOnline.itemMeta = officialMeta;
-
-      // محاسبه خلاصه تغییرات نسبت به مقادیر فعلی جدول قبل از جایگزینی
+      const currentMeta = formLaw.itemMeta || {};
       const diffs: DiffComparisonRow[] = LAW_37_ROWS.map((r) => {
         const oldVal = r.getValue(formLaw);
         const newVal = r.getValue(mergedOnline);
+        const changed = String(oldVal) !== String(newVal);
+        const rowMeta = currentMeta[r.id];
+        const isManualEntry =
+          rowMeta?.status === 'manual_entry' ||
+          (r.id === 'monthlySeveranceBase' &&
+            currentMeta['dailySeveranceBase']?.status === 'manual_entry') ||
+          (r.id === 'dailySeveranceBase' &&
+            currentMeta['monthlySeveranceBase']?.status === 'manual_entry');
         return {
           rowNumber: r.rowNumber,
           id: r.id,
@@ -1179,10 +1239,15 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
           unit: r.unit,
           oldVal,
           newVal,
-          changed: String(oldVal) !== String(newVal),
+          changed,
+          isManualEntry,
+          lastManualEditAt: rowMeta?.lastManualEditAt || rowMeta?.updatedAt,
+          // حفاظت پیش‌فرض از مقادیر اصلاح‌شده دستی کاربر: ردیف‌های دستی به‌صورت پیش‌فرض تیک نمی‌خورند مگر با انتخاب صریح کاربر
+          applyUpdate: changed && !isManualEntry,
         };
       });
 
+      setPendingValidationIssues(validation.issues);
       setPendingOnlineLaw(mergedOnline);
       setPendingDiffRows(diffs);
     } finally {
@@ -1190,19 +1255,98 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
     }
   };
 
+  const handleToggleDiffRowApply = (rowId: string) => {
+    setPendingDiffRows((prev) =>
+      prev.map((d) => {
+        if (d.id === rowId) {
+          return { ...d, applyUpdate: !d.applyUpdate };
+        }
+        // همگام‌سازی تیک پایه سنوات روزانه و ماهانه برای جلوگیری از ناهماهنگی ۳۰ روزه
+        if (
+          (rowId === 'dailySeveranceBase' && d.id === 'monthlySeveranceBase') ||
+          (rowId === 'monthlySeveranceBase' && d.id === 'dailySeveranceBase')
+        ) {
+          const targetRow = prev.find((x) => x.id === rowId);
+          return targetRow ? { ...d, applyUpdate: !targetRow.applyUpdate } : d;
+        }
+        return d;
+      })
+    );
+  };
+
   const confirmApplyOnlineUpdate = () => {
     if (!pendingOnlineLaw) return;
-    setFormLaw(pendingOnlineLaw);
-    onUpdateLaw(activeYear, pendingOnlineLaw);
+    const nowDate = getNowPersianDateTime();
+    const currentMeta = { ...(formLaw.itemMeta || {}) };
+    const selectedRowIds = new Set(
+      pendingDiffRows.filter((d) => d.applyUpdate || !d.changed).map((d) => d.id)
+    );
+    const preservedManualRows = pendingDiffRows.filter(
+      (d) => d.changed && d.isManualEntry && !d.applyUpdate
+    );
+
+    let resultLaw: AnnualLaw = {
+      ...formLaw,
+      sourceReference: pendingOnlineLaw.sourceReference || formLaw.sourceReference,
+      circularNumber: pendingOnlineLaw.circularNumber || formLaw.circularNumber,
+      effectiveDate: pendingOnlineLaw.effectiveDate || formLaw.effectiveDate,
+      updatedAt: nowDate,
+      entryStatus: preservedManualRows.length > 0 ? 'manual_entry' : 'official_source',
+    };
+
+    const nextMeta: Record<string, LawItemMetaEntry> = { ...currentMeta };
+
+    for (const row of LAW_37_ROWS) {
+      const diffItem = pendingDiffRows.find((d) => d.id === row.id);
+      if (diffItem && diffItem.changed && !diffItem.applyUpdate) {
+        // حفظ مقدار فعلی اصلاح‌شده دستی کاربر و متادیتای manual_entry آن
+        continue;
+      }
+      if (selectedRowIds.has(row.id)) {
+        const officialVal = row.getValue(pendingOnlineLaw);
+        if (row.setValue) {
+          resultLaw = row.setValue(resultLaw, officialVal);
+        }
+        if (row.id === 'taxBracketsSummary' && pendingOnlineLaw.taxBrackets) {
+          resultLaw.taxBrackets = pendingOnlineLaw.taxBrackets;
+        }
+        nextMeta[row.id] = {
+          status: 'official_source',
+          source: row.defaultSource,
+          circularNumber: pendingOnlineLaw.circularNumber,
+          effectiveDate:
+            pendingOnlineLaw.effectiveDate || `${toPersianDigits(activeYear)}/۰۱/۰۱`,
+          receivedAt: nowDate,
+          unit: row.unit,
+          updatedAt: nowDate,
+        };
+      }
+    }
+
+    const hydratedResult = hydrateAnnualLaw37Fields({
+      ...resultLaw,
+      year: activeYear,
+      itemMeta: nextMeta,
+    });
+
+    setFormLaw(hydratedResult);
+    onUpdateLaw(activeYear, hydratedResult);
     setHasUnsavedChanges(false);
     setPendingOnlineLaw(null);
     setPendingDiffRows([]);
+    setPendingValidationIssues([]);
     setSaveToast(
-      `بروزرسانی رسمی سال ${toPersianDigits(
-        activeYear
-      )} از منابع معتبر اعمال و در مرجع مرکزی ذخیره شد.`
+      preservedManualRows.length > 0
+        ? `بروزرسانی رسمی سال ${toPersianDigits(
+            activeYear
+          )} اعمال شد و ${toPersianDigits(
+            preservedManualRows.length
+          )} ردیف اصلاح‌شده دستی شما بدون تغییر محافظت گردید.`
+        : `بروزرسانی رسمی سال ${toPersianDigits(
+            activeYear
+          )} از منابع معتبر اعمال و در مرجع مرکزی ذخیره شد.`
     );
-    setTimeout(() => setSaveToast(null), 4500);
+    setTimeout(() => setSaveToast(null), 5000);
   };
 
   const filteredRows = useMemo(() => {
@@ -1696,19 +1840,19 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
         </div>
       </div>
 
-      {/* مودال نمایش خلاصه تغییرات قبل از جایگزینی مقادیر از اینترنت */}
+      {/* مودال نمایش خلاصه تغییرات قبل از جایگزینی مقادیر از اینترنت با حفاظت از اصلاحات دستی */}
       {pendingOnlineLaw && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-2xl sm:rounded-2xl max-w-3xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-2xl sm:rounded-2xl max-w-4xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
             <div className="px-5 py-4 bg-indigo-950 text-white flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <Globe className="w-5 h-5 text-amber-400" />
                 <div>
                   <h3 className="text-sm font-black">
-                    خلاصه تغییرات دریافت‌شده از منابع رسمی — سال {toPersianDigits(activeYear)}
+                    پیش‌نمایش و اعتبارسنجی داده‌های رسمی — سال {toPersianDigits(activeYear)}
                   </h3>
                   <p className="text-[11px] text-indigo-200 mt-0.5">
-                    لطفاً مقادیر استخراج‌شده از بخشنامه رسمی را بررسی و در صورت تأیید، جایگزین نمایید.
+                    مقادیر اصلاح‌شده دستی شما به‌صورت پیش‌فرض محافظت می‌شوند و بدون تأیید صریح جایگزین نخواهند شد.
                   </p>
                 </div>
               </div>
@@ -1717,6 +1861,7 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
                 onClick={() => {
                   setPendingOnlineLaw(null);
                   setPendingDiffRows([]);
+                  setPendingValidationIssues([]);
                 }}
                 className="text-slate-300 hover:text-white"
               >
@@ -1725,31 +1870,99 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
             </div>
 
             <div className="p-4 overflow-y-auto space-y-3 text-xs">
-              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 flex items-start gap-2">
-                <Info className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                <div>
-                  <div className="font-black">
-                    مرجع: {pendingOnlineLaw.sourceReference} ({pendingOnlineLaw.circularNumber})
-                  </div>
-                  <div className="mt-0.5">
-                    تعداد آیتم‌های دارای تفاوت با جدول فعلی:{' '}
-                    <span className="font-black">
-                      {toPersianDigits(pendingDiffRows.filter((d) => d.changed).length)} ردیف
-                    </span>{' '}
-                    از {toPersianDigits(pendingDiffRows.length)} ردیف قانونی
+              <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 flex flex-wrap items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <Info className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <div>
+                    <div className="font-black">
+                      مرجع: {pendingOnlineLaw.sourceReference} ({pendingOnlineLaw.circularNumber})
+                    </div>
+                    <div className="mt-0.5">
+                      تعداد آیتم‌های دارای تفاوت با جدول فعلی:{' '}
+                      <span className="font-black">
+                        {toPersianDigits(pendingDiffRows.filter((d) => d.changed).length)} ردیف
+                      </span>{' '}
+                      از {toPersianDigits(pendingDiffRows.length)} ردیف قانونی · انتخاب‌شده برای اعمال:{' '}
+                      <span className="font-black text-emerald-700 dark:text-emerald-300">
+                        {toPersianDigits(
+                          pendingDiffRows.filter((d) => d.changed && d.applyUpdate).length
+                        )}{' '}
+                        ردیف
+                      </span>
+                    </div>
                   </div>
                 </div>
+                {pendingDiffRows.some((d) => d.changed && d.isManualEntry) && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingDiffRows((prev) =>
+                          prev.map((d) => ({
+                            ...d,
+                            applyUpdate: d.changed && !d.isManualEntry,
+                          }))
+                        )
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px] cursor-pointer"
+                    >
+                      حفظ همه اصلاحات دستی
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingDiffRows((prev) =>
+                          prev.map((d) => ({
+                            ...d,
+                            applyUpdate: d.changed,
+                          }))
+                        )
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold text-[11px] cursor-pointer"
+                    >
+                      جایگزینی همه با منبع رسمی
+                    </button>
+                  </div>
+                )}
               </div>
+
+              {pendingDiffRows.some((d) => d.changed && d.isManualEntry) && (
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                  <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <div className="leading-relaxed">
+                    <span className="font-black">حفاظت هوشمند از ویرایش‌های دستی کاربر: </span>
+                    {toPersianDigits(
+                      pendingDiffRows.filter((d) => d.changed && d.isManualEntry).length
+                    )}{' '}
+                    ردیف قبلاً توسط شما به‌صورت دستی اصلاح و تأیید شده است. تیک جایگزینی این ردیف‌ها به‌صورت پیش‌فرض غیرفعال است تا مقدار دستی شما حفظ شود. در صورت تمایل به جایگزینی هر ردیف با عدد منبع رسمی، تیک ستون اول آن را فعال کنید.
+                  </div>
+                </div>
+              )}
+
+              {pendingValidationIssues.filter((i) => i.code !== 'manual_override_protected')
+                .length > 0 && (
+                <div className="p-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800 text-sky-900 dark:text-sky-200 space-y-1">
+                  {pendingValidationIssues
+                    .filter((i) => i.code !== 'manual_override_protected')
+                    .map((iss, idx) => (
+                      <div key={idx} className="flex items-center gap-1.5 text-[11px]">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-sky-600 shrink-0" />
+                        <span>{iss.message}</span>
+                      </div>
+                    ))}
+                </div>
+              )}
 
               <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
                 <table className="w-full text-right border-collapse text-xs">
                   <thead>
                     <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-black">
-                      <th className="py-2 px-3 w-12 text-center">ردیف</th>
-                      <th className="py-2 px-3">عنوان آیتم</th>
-                      <th className="py-2 px-3">مقدار فعلی</th>
-                      <th className="py-2 px-3">مقدار رسمی جدید</th>
-                      <th className="py-2 px-3 w-24 text-center">وضعیت</th>
+                      <th className="py-2 px-2.5 w-14 text-center">اعمال؟</th>
+                      <th className="py-2 px-2.5 w-12 text-center">ردیف</th>
+                      <th className="py-2 px-3">عنوان آیتم و واحد</th>
+                      <th className="py-2 px-3">مقدار فعلی جدول</th>
+                      <th className="py-2 px-3">مقدار رسمی بخشنامه</th>
+                      <th className="py-2 px-3 w-40 text-center">وضعیت</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -1757,17 +1970,46 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
                       <tr
                         key={d.id}
                         className={
-                          d.changed
-                            ? 'bg-amber-50/70 dark:bg-amber-950/30 font-bold'
+                          d.changed && d.isManualEntry
+                            ? 'bg-amber-50/90 dark:bg-amber-950/40 font-bold'
+                            : d.changed
+                            ? 'bg-emerald-50/60 dark:bg-emerald-950/25 font-bold'
                             : 'opacity-75'
                         }
                       >
-                        <td className="py-2 px-3 text-center">{toPersianDigits(d.rowNumber)}</td>
-                        <td className="py-2 px-3 text-slate-900 dark:text-slate-100">{d.title}</td>
-                        <td className="py-2 px-3 text-slate-500">
-                          {typeof d.oldVal === 'number'
-                            ? formatToman(d.oldVal)
-                            : toPersianDigits(String(d.oldVal))}
+                        <td className="py-2 px-2.5 text-center">
+                          {d.changed ? (
+                            <input
+                              type="checkbox"
+                              checked={d.applyUpdate}
+                              onChange={() => handleToggleDiffRowApply(d.id)}
+                              className="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+                              title={
+                                d.isManualEntry
+                                  ? 'این ردیف دستی اصلاح شده است؛ با تیک زدن، مقدار رسمی جایگزین مقدار دستی می‌شود'
+                                  : 'اعمال مقدار رسمی جدید'
+                              }
+                            />
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="py-2 px-2.5 text-center">{toPersianDigits(d.rowNumber)}</td>
+                        <td className="py-2 px-3 text-slate-900 dark:text-slate-100">
+                          <div>{d.title}</div>
+                          <div className="text-[10px] text-slate-500 font-normal">واحد: {d.unit}</div>
+                        </td>
+                        <td className="py-2 px-3 text-slate-700 dark:text-slate-300">
+                          <div>
+                            {typeof d.oldVal === 'number'
+                              ? formatToman(d.oldVal)
+                              : toPersianDigits(String(d.oldVal))}
+                          </div>
+                          {d.isManualEntry && (
+                            <div className="text-[10px] text-amber-700 dark:text-amber-300 mt-0.5">
+                              اصلاح دستی ({toPersianDigits(d.lastManualEditAt || formLaw.updatedAt)})
+                            </div>
+                          )}
                         </td>
                         <td className="py-2 px-3 text-emerald-700 dark:text-emerald-300 font-black">
                           {typeof d.newVal === 'number'
@@ -1775,12 +2017,22 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
                             : toPersianDigits(String(d.newVal))}
                         </td>
                         <td className="py-2 px-3 text-center">
-                          {d.changed ? (
-                            <span className="px-2 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-black">
-                              تغییر یافته
+                          {d.changed && d.isManualEntry ? (
+                            d.applyUpdate ? (
+                              <span className="inline-block px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-black">
+                                جایگزینی با منبع رسمی
+                              </span>
+                            ) : (
+                              <span className="inline-block px-2 py-0.5 rounded bg-amber-200/80 text-amber-900 text-[10px] font-black">
+                                اصلاح‌شده دستی (محافظت‌شده)
+                              </span>
+                            )
+                          ) : d.changed ? (
+                            <span className="inline-block px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-black">
+                              بروزرسانی از منبع رسمی
                             </span>
                           ) : (
-                            <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px]">
+                            <span className="inline-block px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px]">
                               همسان
                             </span>
                           )}
@@ -1792,12 +2044,13 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
               </div>
             </div>
 
-            <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/80 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end gap-2.5">
+            <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/80 border-t border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-end gap-2.5">
               <button
                 type="button"
                 onClick={() => {
                   setPendingOnlineLaw(null);
                   setPendingDiffRows([]);
+                  setPendingValidationIssues([]);
                 }}
                 className="px-4 py-2 rounded-xl text-xs font-bold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 cursor-pointer"
               >
@@ -1809,7 +2062,9 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm cursor-pointer"
               >
                 <Check className="w-4 h-4" />
-                <span>تأیید و جایگزینی مقادیر رسمی سال {toPersianDigits(activeYear)}</span>
+                <span>
+                  تأیید و اعمال موارد انتخاب‌شده سال {toPersianDigits(activeYear)}
+                </span>
               </button>
             </div>
           </div>

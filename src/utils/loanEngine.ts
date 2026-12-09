@@ -885,3 +885,54 @@ export function collectPendingDraftInstallmentIds(
   }
   return ids;
 }
+
+/**
+ * برگشت امن و کامل کسورات اقساط وام/مساعده مرتبط با یک کارکرد و فیش نهایی‌شده هنگام حذف کارکرد.
+ * صرفاً کسر ثبت‌شده مربوط به دوره (employeeId, year, month) را به صفر برمی‌گرداند و سایر دوره‌ها،
+ * تسویه‌های دستی یا بخشودگی‌ها را بدون هیچ تغییری حفظ می‌کند.
+ */
+export function reversePayrollFinalizationFromLoans(
+  loans: EmployeeLoan[],
+  params: {
+    employeeId: string;
+    year: number;
+    month: number;
+    payslipId?: string;
+    reason?: string;
+    actor?: string;
+  }
+): { updatedLoans: EmployeeLoan[]; totalReversedAmount: number } {
+  const periodKey = makePeriodKey(params.year, params.month);
+  const payslipId = params.payslipId || `${params.employeeId}-${params.year}-${params.month}`;
+  let totalReversedAmount = 0;
+
+  for (const rawLoan of loans) {
+    if (rawLoan.employeeId !== params.employeeId) continue;
+    for (const inst of rawLoan.installments || []) {
+      const eff = getEffectivePeriodDeductionForInstallment(inst, periodKey);
+      if (eff > 0) {
+        totalReversedAmount += eff;
+      }
+    }
+  }
+
+  if (totalReversedAmount <= 0) {
+    return { updatedLoans: loans, totalReversedAmount: 0 };
+  }
+
+  const updatedLoans = applyPayrollFinalizationToLoans(loans, {
+    employeeId: params.employeeId,
+    year: params.year,
+    month: params.month,
+    payslipId,
+    approvedDeductions: [],
+    isRevision: true,
+    revisionReason:
+      params.reason?.trim() ||
+      `برگشت خودکار کسر قسط به دلیل حذف کارکرد ${getMonthName(params.month)} ${toPersianDigits(params.year)}`,
+    actor: params.actor || 'مدیر سیستم',
+  });
+
+  return { updatedLoans, totalReversedAmount };
+}
+

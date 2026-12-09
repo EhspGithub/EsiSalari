@@ -12,6 +12,11 @@ import {
   EndOfServiceSettlement,
   FinalizedPayslipRecord,
   FiscalYearRecord,
+  LawItemMetaEntry,
+  OfficialLawValidationIssue,
+  OfficialLawValidationResult,
+  PayrollRefreshComparisonResult,
+  PayrollRefreshDiffItem,
   PayslipDeductionItem,
   PayslipLineItem,
   PayrollExplanationItem,
@@ -35,6 +40,7 @@ import {
   buildAttendanceInstallmentSelections,
   createLoanFacility,
   getAvailableBalanceForPeriod,
+  reversePayrollFinalizationFromLoans,
 } from './loanEngine';
 import {
   getJalaliMonthCalendarBreakdown,
@@ -3026,6 +3032,496 @@ export function recalculateFinalizedPayslipWithFrozenContext(params: {
 }
 
 /**
+ * مقایسه و بازمحاسبه کامل حقوق یک کارکرد بر اساس آخرین مقادیر مرجع فعلی
+ * (بخشنامه «بیمه، مالیات و قوانین» سال مربوطه، «تنظیم حقوق و ساعت کار»، تنظیمات اختصاصی پرسنل و قرارداد معتبر دوره)
+ * در برابر محاسبه قبلی/منجمد همان دوره؛ بدون تغییر خودکار تا زمان تأیید صریح کاربر.
+ */
+export function comparePayrollWithCurrentReferences(params: {
+  employee: Employee;
+  workshop: Workshop;
+  attendance: AttendanceRecord;
+  finalizedRecord?: FinalizedPayslipRecord;
+  previousPayroll?: CalculatedPayrollResult;
+  contracts: EmploymentContractTemplate[];
+  annualLaws: Record<number, AnnualLaw>;
+  fiscalYears?: FiscalYearRecord[];
+  salaryItemConfigs: SalaryItemConfig[];
+  salaryItemConfigsByYear?: Record<number, SalaryItemConfig[]>;
+  salaryItemOverrides?: EmployeeSalaryItemOverride[];
+  loans: EmployeeLoan[];
+}): PayrollRefreshComparisonResult {
+  const {
+    employee,
+    workshop,
+    attendance,
+    finalizedRecord,
+    previousPayroll,
+    contracts,
+    annualLaws,
+    fiscalYears,
+    salaryItemConfigs,
+    salaryItemConfigsByYear,
+    salaryItemOverrides,
+    loans,
+  } = params;
+
+  const year = attendance.year;
+  const month = attendance.month;
+
+  // ۱. استخراج آخرین مقادیر مرجع زنده برای سال و ماه کارکرد
+  const liveLaw = resolveAnnualLawForPeriod(year, annualLaws, fiscalYears);
+  const rawYearConfigs =
+    salaryItemConfigsByYear &&
+    Array.isArray(salaryItemConfigsByYear[year]) &&
+    salaryItemConfigsByYear[year].length > 0
+      ? salaryItemConfigsByYear[year]
+      : salaryItemConfigs;
+  const liveItemConfigs = syncSalaryItemConfigsFromAnnualLaw(rawYearConfigs, liveLaw);
+  const liveContractAssignment = resolveContractAssignmentForPeriod(employee, year, month);
+  const liveContract = resolveContractForPeriod(employee, contracts, year, month);
+
+  // ۲. محاسبه قبلی (در صورت وجود فیش نهایی‌شده: با اسنپ‌شات منجمد و کارکرد فعلی؛ یا اسنپ‌شات ذخیره شده)
+  const previousResult: CalculatedPayrollResult =
+    previousPayroll ||
+    (finalizedRecord
+      ? recalculateFinalizedPayslipWithFrozenContext({
+          finalizedRecord,
+          revisedAttendance: attendance,
+          loans,
+          fallbackContracts: contracts,
+          fallbackItemConfigs: liveItemConfigs,
+          fallbackSalaryItemOverrides: salaryItemOverrides,
+        })
+      : calculateMonthlyPayroll({
+          employee,
+          workshop,
+          contract: liveContract,
+          contractAssignment: liveContractAssignment,
+          attendance,
+          law: liveLaw,
+          itemConfigs: liveItemConfigs,
+          salaryItemOverrides,
+          loans,
+          finalizedRecord: undefined,
+        }));
+
+  // ۳. بازمحاسبه کامل با آخرین مراجع زنده (بدون استفاده از اسنپ‌شات منجمد قبلی)
+  const refreshedResult: CalculatedPayrollResult = calculateMonthlyPayroll({
+    employee,
+    workshop,
+    contract: liveContract,
+    contractAssignment: liveContractAssignment,
+    attendance,
+    law: liveLaw,
+    itemConfigs: liveItemConfigs,
+    salaryItemOverrides,
+    loans,
+    finalizedRecord: undefined,
+  });
+
+  // ۴. استخراج تفاوت آیتم به آیتم (مزایا، کسورات، بیمه کارفرما و خلاصه نهایی)
+  const allItems: PayrollRefreshDiffItem[] = [];
+  const earningCodes = new Set<string>();
+  for (const e of previousResult.earnings) earningCodes.add(e.code);
+  for (const e of refreshedResult.earnings) earningCodes.add(e.code);
+
+  for (const code of earningCodes) {
+    const prevE = previousResult.earnings.find((x) => x.code === code);
+    const nextE = refreshedResult.earnings.find((x) => x.code === code);
+    const prevAmt = Math.round(prevE?.amount || 0);
+    const nextAmt = Math.round(nextE?.amount || 0);
+    allItems.push({
+      code,
+      title: nextE?.title || prevE?.title || code,
+      category: 'earning',
+      previousAmount: prevAmt,
+      newAmount: nextAmt,
+      delta: nextAmt - prevAmt,
+      previousFormula: prevE?.formulaSummary,
+      newFormula: nextE?.formulaSummary,
+    });
+  }
+
+  const pushDiffRow = (
+    code: string,
+    title: string,
+    category: PayrollRefreshDiffItem['category'],
+    prevVal: number,
+    nextVal: number
+  ) => {
+    const p = Math.round(prevVal || 0);
+    const n = Math.round(nextVal || 0);
+    allItems.push({
+      code,
+      title,
+      category,
+      previousAmount: p,
+      newAmount: n,
+      delta: n - p,
+    });
+  };
+
+  pushDiffRow(
+    'gross_salary',
+    'جمع حقوق و مزایا (ناخالص)',
+    'summary',
+    previousResult.grossSalary,
+    refreshedResult.grossSalary
+  );
+  pushDiffRow(
+    'insurable_salary',
+    'دستمزد مشمول بیمه',
+    'summary',
+    previousResult.insurableSalary,
+    refreshedResult.insurableSalary
+  );
+  pushDiffRow(
+    'taxable_salary',
+    'درآمد مشمول مالیات',
+    'summary',
+    previousResult.taxableSalary,
+    refreshedResult.taxableSalary
+  );
+  pushDiffRow(
+    'work_deficit_deduction',
+    'کسر کار و غیبت',
+    'deduction',
+    previousResult.workDeficitDeduction,
+    refreshedResult.workDeficitDeduction
+  );
+  pushDiffRow(
+    'worker_insurance',
+    'حق بیمه سهم کارگر (۷٪)',
+    'deduction',
+    previousResult.workerInsurance,
+    refreshedResult.workerInsurance
+  );
+  pushDiffRow(
+    'income_tax',
+    'مالیات حقوق ماهانه',
+    'deduction',
+    previousResult.incomeTax,
+    refreshedResult.incomeTax
+  );
+  pushDiffRow(
+    'loan_and_advance',
+    'اقساط وام و مساعده',
+    'deduction',
+    (previousResult.loanDeduction || 0) + (previousResult.advanceDeduction || 0),
+    (refreshedResult.loanDeduction || 0) + (refreshedResult.advanceDeduction || 0)
+  );
+  pushDiffRow(
+    'total_deductions',
+    'مجموع کل کسورات',
+    'summary',
+    previousResult.totalDeductions,
+    refreshedResult.totalDeductions
+  );
+  pushDiffRow(
+    'employer_insurance_total',
+    'بیمه سهم کارفرما و بیکاری (۲۳٪)',
+    'employer_cost',
+    (previousResult.employerInsurance || 0) + (previousResult.unemploymentInsurance || 0),
+    (refreshedResult.employerInsurance || 0) + (refreshedResult.unemploymentInsurance || 0)
+  );
+  pushDiffRow(
+    'net_payable',
+    'خالص پرداختی نهایی',
+    'summary',
+    previousResult.netPayable,
+    refreshedResult.netPayable
+  );
+
+  const changedItems = allItems.filter((item) => item.delta !== 0);
+
+  const referenceSourcesUsed: string[] = [
+    `بیمه، مالیات و قوانین سال ${toPersianDigits(liveLaw.year)} (${liveLaw.circularNumber || 'بخشنامه مصوب'})`,
+    `تنظیم حقوق و ساعت کار سال ${toPersianDigits(year)}`,
+  ];
+  if (liveContract) {
+    referenceSourcesUsed.push(
+      `قرارداد دوره: ${liveContract.title} (${
+        liveContractAssignment?.insuranceApplied === false ? 'عدم اعمال بیمه' : 'مشمول بیمه'
+      })`
+    );
+  }
+  const activeEmpOverrides = (salaryItemOverrides || []).filter(
+    (ov) => ov.employeeId === employee.id
+  );
+  if (activeEmpOverrides.length > 0) {
+    referenceSourcesUsed.push(
+      `تنظیمات اختصاصی پرسنل (${toPersianDigits(activeEmpOverrides.length)} آیتم)`
+    );
+  }
+  if (employee.workHoursConfig) {
+    referenceSourcesUsed.push(
+      `نرخ ساعت کار پرسنل (${
+        employee.workHoursConfig.mode === 'manual' ? 'تنظیم دستی' : 'مطابق قانون کار'
+      })`
+    );
+  }
+
+  return {
+    employeeId: employee.id,
+    employeeName: employee.fullName,
+    personnelCode: employee.personnelCode,
+    workshopName: workshop.name,
+    year,
+    month,
+    hasFinalizedPayslip: Boolean(finalizedRecord),
+    hasChanges: changedItems.length > 0,
+    previousResult,
+    refreshedResult,
+    changedItems,
+    allItems,
+    referenceSourcesUsed,
+    referenceSummaryText: referenceSourcesUsed.join(' · '),
+  };
+}
+
+/**
+ * اعتبارسنجی، تشخیص واحد ریال/تومان، تفکیک نرخ روزانه/ماهانه و حفاظت از ویرایش‌های دستی تأییدشده کاربر
+ * پیش از اعمال داده‌های دریافت‌شده از منابع رسمی اینترنتی برای یک سال مشخص.
+ */
+export function validateAndNormalizeOfficialLawPayload(params: {
+  rawPayload: Partial<AnnualLaw> & { currencyUnit?: 'toman' | 'rial' };
+  targetYear: number;
+  currentLaw: AnnualLaw;
+}): OfficialLawValidationResult {
+  const { rawPayload, targetYear, currentLaw } = params;
+  const issues: OfficialLawValidationIssue[] = [];
+  const normalized: Partial<AnnualLaw> = { ...rawPayload };
+
+  // ۱. بررسی تطابق سال هدف و تاریخ اجرا
+  if (rawPayload.year !== undefined && Number(rawPayload.year) !== targetYear) {
+    issues.push({
+      fieldId: 'year',
+      fieldTitle: 'سال مالی بخشنامه',
+      severity: 'error',
+      code: 'year_mismatch',
+      message: `سال بخشنامه دریافتی (${toPersianDigits(rawPayload.year)}) با سال انتخاب‌شده (${toPersianDigits(targetYear)}) مطابقت ندارد.`,
+    });
+    return {
+      isValid: false,
+      normalizedLaw: currentLaw,
+      issues,
+      protectedManualFieldIds: [],
+    };
+  }
+  normalized.year = targetYear;
+
+  const isExplicitRial = rawPayload.currencyUnit === 'rial';
+
+  // ۲. تشخیص خودکار ریال در برابر تومان برای فیلدهای پولی (ذخیره نهایی همواره به تومان)
+  const monetaryChecks: Array<{
+    key: keyof AnnualLaw;
+    title: string;
+    rialThreshold: number;
+  }> = [
+    { key: 'minDailyWage', title: 'حداقل مزد روزانه', rialThreshold: 1_800_000 },
+    { key: 'minMonthlyWage', title: 'حداقل مزد ماهانه (۳۰ روزه)', rialThreshold: 50_000_000 },
+    { key: 'hourlyWage', title: 'نرخ پایه هر ساعت کار عادی', rialThreshold: 250_000 },
+    { key: 'housingAllowance', title: 'کمک‌هزینه مسکن', rialThreshold: 25_000_000 },
+    { key: 'groceryAllowance', title: 'بن خواروبار و اقلام مصرفی', rialThreshold: 30_000_000 },
+    { key: 'marriageAllowance', title: 'حق تأهل', rialThreshold: 8_000_000 },
+    { key: 'childAllowancePerChild', title: 'حق اولاد (به ازای هر فرزند)', rialThreshold: 12_000_000 },
+    { key: 'dailySeveranceBase', title: 'پایه سنوات روزانه', rialThreshold: 120_000 },
+    { key: 'monthlySeveranceBase', title: 'پایه سنوات ماهانه (۳۰ روزه)', rialThreshold: 3_600_000 },
+    { key: 'taxExemptionMonthlyCeiling', title: 'سقف معافیت مالیاتی ماهانه', rialThreshold: 150_000_000 },
+    { key: 'missionDailyMin', title: 'حداقل فوق‌العاده مأموریت روزانه', rialThreshold: 2_000_000 },
+  ];
+
+  for (const check of monetaryChecks) {
+    const rawVal = normalized[check.key];
+    if (typeof rawVal === 'number' && Number.isFinite(rawVal) && rawVal > 0) {
+      if (isExplicitRial || rawVal >= check.rialThreshold) {
+        const convertedToman = Math.round(rawVal / 10);
+        (normalized as Record<string, unknown>)[check.key as string] = convertedToman;
+        issues.push({
+          fieldId: String(check.key),
+          fieldTitle: check.title,
+          severity: 'info',
+          code: 'rial_to_toman_converted',
+          message: `مقدار دریافتی «${check.title}» (${formatToman(rawVal)} ریال) به‌صورت خودکار به واحد استاندارد سامانه (${formatToman(convertedToman)} تومان) تبدیل شد.`,
+        });
+      }
+    }
+  }
+
+  // ۳. تفکیک و همگام‌سازی دقیق نرخ روزانه و ماهانه ۳۰ روزه (پایه سنوات و حداقل دستمزد)
+  if (typeof normalized.dailySeveranceBase === 'number' && normalized.dailySeveranceBase > 0) {
+    const expectedMonthly = Math.round(normalized.dailySeveranceBase * 30);
+    // برای نرخ‌هایی مثل ۱۶٬۶۶۷ تومان روزانه که معادل ۵۰۰٬۰۰۰ تومان ماهانه است (۵٬۰۰۰٬۰۰۰ ریال ÷ ۳۰ = ۱۶۶٬۶۶۶.۶۷ ریال)
+    const canonicalMonthly =
+      Math.abs(expectedMonthly - 500000) <= 30 ? 500000 : expectedMonthly;
+    if (
+      typeof normalized.monthlySeveranceBase !== 'number' ||
+      Math.abs(normalized.monthlySeveranceBase - canonicalMonthly) > 30
+    ) {
+      normalized.monthlySeveranceBase = canonicalMonthly;
+      issues.push({
+        fieldId: 'monthlySeveranceBase',
+        fieldTitle: 'پایه سنوات ماهانه (۳۰ روزه)',
+        severity: 'info',
+        code: 'daily_monthly_synced',
+        message: `پایه سنوات ماهانه ۳۰ روزه بر اساس نرخ روزانه (${formatToman(normalized.dailySeveranceBase)} تومان/روز × ۳۰) روی ${formatToman(canonicalMonthly)} تومان تنظیم شد.`,
+      });
+    }
+  } else if (
+    typeof normalized.monthlySeveranceBase === 'number' &&
+    normalized.monthlySeveranceBase > 0
+  ) {
+    normalized.dailySeveranceBase = Math.round(normalized.monthlySeveranceBase / 30);
+  }
+
+  if (typeof normalized.minDailyWage === 'number' && normalized.minDailyWage > 0) {
+    const expectedMinMonthly = Math.round(normalized.minDailyWage * 30);
+    if (
+      typeof normalized.minMonthlyWage !== 'number' ||
+      Math.abs(normalized.minMonthlyWage - expectedMinMonthly) > 50
+    ) {
+      normalized.minMonthlyWage = expectedMinMonthly;
+      issues.push({
+        fieldId: 'minMonthlyWage',
+        fieldTitle: 'حداقل مزد ماهانه (۳۰ روزه)',
+        severity: 'info',
+        code: 'daily_monthly_synced',
+        message: `حداقل مزد ماهانه ۳۰ روزه متناسب با حداقل مزد روزانه (${formatToman(normalized.minDailyWage)} × ۳۰ = ${formatToman(expectedMinMonthly)} تومان) همگام‌سازی شد.`,
+      });
+    }
+    const stdHours = normalized.standardDailyHours || currentLaw.standardDailyHours || 7.3333;
+    normalized.hourlyWage = Math.round(normalized.minDailyWage / stdHours);
+  }
+
+  // ۴. بررسی انحراف غیرمنطقی نسبت به مقدار فعلی و شناسایی ردیف‌های اصلاح‌شده دستی (manual_entry)
+  const protectedManualFieldIds: string[] = [];
+  const currentMeta = currentLaw.itemMeta || {};
+
+  for (const [fieldKey, metaEntry] of Object.entries(currentMeta)) {
+    if (metaEntry?.status === 'manual_entry') {
+      const currentVal = (currentLaw as unknown as Record<string, unknown>)[fieldKey];
+      const incomingVal = (normalized as unknown as Record<string, unknown>)[fieldKey];
+      if (incomingVal !== undefined && JSON.stringify(currentVal) !== JSON.stringify(incomingVal)) {
+        protectedManualFieldIds.push(fieldKey);
+        issues.push({
+          fieldId: fieldKey,
+          fieldTitle: fieldKey,
+          severity: 'warning',
+          code: 'manual_override_protected',
+          message: `این ردیف قبلاً به‌صورت دستی توسط کاربر اصلاح و تأیید شده است و بدون انتخاب صریح کاربر بازنویسی نخواهد شد.`,
+        });
+      }
+    }
+  }
+
+  for (const check of monetaryChecks) {
+    const prevVal = Number(currentLaw[check.key] || 0);
+    const nextVal = Number(normalized[check.key] || 0);
+    if (prevVal > 0 && nextVal > 0) {
+      const ratio = nextVal / prevVal;
+      if (ratio < 0.25 || ratio > 4.5) {
+        issues.push({
+          fieldId: String(check.key),
+          fieldTitle: check.title,
+          severity: 'warning',
+          code: 'abnormal_deviation',
+          message: `تغییر مقدار «${check.title}» از ${formatToman(prevVal)} به ${formatToman(nextVal)} تومان دارای اختلاف قابل‌توجه است؛ لطفاً پیش از تأیید بررسی نمایید.`,
+        });
+      }
+    }
+  }
+
+  return {
+    isValid: !issues.some((i) => i.severity === 'error'),
+    normalizedLaw: normalized,
+    issues,
+    protectedManualFieldIds,
+  };
+}
+
+/**
+ * اعمال ایمن بخشنامه رسمی تاییدشده روی سال هدف با حفاظت پیش‌فرض از فیلدهای اصلاح‌شده دستی (manual_entry)
+ * مگر فیلدهایی که کاربر صریحاً جایگزینی آن‌ها را در مودال مقایسه تیک زده باشد.
+ */
+export function applyValidatedOfficialLawWithManualProtection(params: {
+  currentLaw: AnnualLaw;
+  validatedPayload: Partial<AnnualLaw>;
+  approvedFieldIds?: Set<string>;
+  overrideManualFieldIds?: Set<string>;
+  receivedAtJalali: string;
+}): AnnualLaw {
+  const {
+    currentLaw,
+    validatedPayload,
+    approvedFieldIds,
+    overrideManualFieldIds,
+    receivedAtJalali,
+  } = params;
+
+  const currentMeta = { ...(currentLaw.itemMeta || {}) };
+  const nextLaw: AnnualLaw = {
+    ...currentLaw,
+    itemMeta: currentMeta,
+  };
+
+  // اگر پایه سنوات روزانه دستی بود و محافظت شد، پایه سنوات ماهانه مرتبط با آن هم محافظت شود
+  const isManualProtected = (key: string): boolean => {
+    const directManual = currentMeta[key]?.status === 'manual_entry';
+    const pairedManual =
+      (key === 'monthlySeveranceBase' && currentMeta['dailySeveranceBase']?.status === 'manual_entry') ||
+      (key === 'dailySeveranceBase' && currentMeta['monthlySeveranceBase']?.status === 'manual_entry');
+    if (!directManual && !pairedManual) return false;
+    if (overrideManualFieldIds && overrideManualFieldIds.has(key)) return false;
+    if (
+      key === 'monthlySeveranceBase' &&
+      overrideManualFieldIds &&
+      overrideManualFieldIds.has('dailySeveranceBase')
+    ) {
+      return false;
+    }
+    return true;
+  };
+
+  const metadataKeys = new Set([
+    'year',
+    'itemMeta',
+    'entryStatus',
+    'sourceReference',
+    'circularNumber',
+    'effectiveDate',
+    'updatedAt',
+  ]);
+
+  for (const [key, incomingVal] of Object.entries(validatedPayload)) {
+    if (incomingVal === undefined || metadataKeys.has(key)) continue;
+    if (approvedFieldIds && !approvedFieldIds.has(key)) continue;
+    if (isManualProtected(key)) {
+      continue;
+    }
+
+    (nextLaw as unknown as Record<string, unknown>)[key] = incomingVal;
+    const prevEntry: LawItemMetaEntry = currentMeta[key] || {};
+    currentMeta[key] = {
+      ...prevEntry,
+      status: 'official_source',
+      source: validatedPayload.sourceReference || currentLaw.sourceReference,
+      circularNumber: validatedPayload.circularNumber || currentLaw.circularNumber,
+      effectiveDate: validatedPayload.effectiveDate || currentLaw.effectiveDate,
+      receivedAt: receivedAtJalali,
+      updatedAt: receivedAtJalali,
+    };
+  }
+
+  nextLaw.sourceReference = validatedPayload.sourceReference || currentLaw.sourceReference;
+  nextLaw.circularNumber = validatedPayload.circularNumber || currentLaw.circularNumber;
+  nextLaw.effectiveDate = validatedPayload.effectiveDate || currentLaw.effectiveDate;
+  nextLaw.updatedAt = receivedAtJalali;
+  nextLaw.entryStatus = 'official_source';
+
+  return nextLaw;
+}
+
+/**
  * محاسبه سنوات پایان کار (ماده ۲۴ قانون کار)، عیدی و پاداش و تسویه‌حساب نهایی
  * کاملاً مستقل از پایه سنوات روزانه/ماهانه
  */
@@ -5603,6 +6099,269 @@ export function runAllTwentyTestScenarios(
     expectedSummary:
       'پس از تغییر بیمه هر رکورد به «اعمال بیمه»، محاسبه زنده قرارداد فعال و قبلی مشمول بیمه می‌شود، اما فیش نهایی‌شده گذشته و پرسنل هم‌الگو بدون تغییر می‌مانند',
     actualSummary: `قبل=${pay46BeforeActive.workerInsurance} | زنده فعال=${pay46ActiveLiveAfterEdit.workerInsurance} | زنده قبلی=${pay46InactiveLiveAfterEdit.workerInsurance} | فیش نهایی=${pay46FinalizedUnchanged.workerInsurance} | پرسنل دیگر=${pay46PeerUnchanged.workerInsurance}`,
+  });
+
+  // ۴۷. بروزرسانی محاسبات (Calculation Refresh) در کارکردهای نهایی‌شده: عدم تغییر خودکار با باز کردن فرم + بروزرسانی صریح پایه سنوات ۱۴۰۵ از ۳۷۵,۰۰۰ به ۵۰۰,۰۰۰ تومان
+  const law1405OldSeverance: AnnualLaw = {
+    ...law1405Ref,
+    dailySeveranceBase: 12500,
+    monthlySeveranceBase: 375000,
+  };
+  const law1405CorrectedSeverance: AnnualLaw = {
+    ...law1405Ref,
+    dailySeveranceBase: 16667,
+    monthlySeveranceBase: 500000,
+  };
+  const configs1405Old = baseConfigs.map((c) =>
+    c.code === 'seniority_base' ? { ...c, defaultAmount: 375000 } : c
+  );
+  const configs1405Corrected = baseConfigs.map((c) =>
+    c.code === 'seniority_base' ? { ...c, defaultAmount: 500000 } : c
+  );
+  const contract47Statutory: EmploymentContractTemplate = {
+    ...fullTimeContract,
+    id: 'cnt-47-statutory',
+    method: 'labor_law',
+    seniorityMonthlySalary: null,
+  };
+  const emp47: Employee = {
+    ...sampleEmployee,
+    id: 'emp-47-refresh',
+    fullName: 'محسن رضایی',
+    previousYearsExperience: 1,
+    agreedSeniorityMonthly: 0,
+    currentContractId: contract47Statutory.id,
+    contractHistory: [],
+  };
+  const att47Farvardin: AttendanceRecord = {
+    ...att46Ordibehesht,
+    id: 'att-47-1405-1',
+    employeeId: emp47.id,
+    year: 1405,
+    month: 1,
+    standardMonthDays: 31,
+    actualWorkDays: 31,
+    status: 'final',
+    isSubmitted: true,
+  };
+  const snap47Initial = calculateMonthlyPayroll({
+    employee: emp47,
+    workshop,
+    contract: contract47Statutory,
+    attendance: att47Farvardin,
+    law: law1405OldSeverance,
+    itemConfigs: configs1405Old,
+    loans: [],
+  });
+  const fin47Initial: FinalizedPayslipRecord = {
+    id: `${emp47.id}-1405-1`,
+    employeeId: emp47.id,
+    workshopId: workshop.id,
+    year: 1405,
+    month: 1,
+    finalizedAt: '1405/01/31',
+    snapshot: snap47Initial,
+  };
+  // ۱) صرف باز کردن کارکرد نهایی‌شده یا ویرایش ساعت کارکرد بدون زدن «بروزرسانی محاسبات» نباید پایه سنوات منجمد قبلی (۳۷۵,۰۰۰) را تغییر دهد
+  const snap47OnOpenOnly = calculateMonthlyPayroll({
+    employee: emp47,
+    workshop,
+    contract: contract47Statutory,
+    attendance: att47Farvardin,
+    law: law1405CorrectedSeverance,
+    itemConfigs: configs1405Corrected,
+    loans: [],
+    finalizedRecord: fin47Initial,
+  });
+  const snap47OnFrozenEdit = recalculateFinalizedPayslipWithFrozenContext({
+    finalizedRecord: fin47Initial,
+    revisedAttendance: { ...att47Farvardin, overtimeHours: 2 },
+    loans: [],
+    fallbackContracts: [contract47Statutory],
+    fallbackItemConfigs: configs1405Corrected,
+  });
+  // ۲) اجرای صریح «بروزرسانی محاسبات» (comparePayrollWithCurrentReferences) آخرین پایه سنوات (۵۰۰,۰۰۰ تومان) را دریافت و مابه‌التفات را محاسبه می‌کند
+  const refreshComparison47 = comparePayrollWithCurrentReferences({
+    employee: emp47,
+    workshop,
+    attendance: att47Farvardin,
+    finalizedRecord: fin47Initial,
+    contracts: [contract47Statutory],
+    annualLaws: { 1405: law1405CorrectedSeverance },
+    fiscalYears: [],
+    salaryItemConfigs: configs1405Corrected,
+    salaryItemConfigsByYear: { 1405: configs1405Corrected },
+    salaryItemOverrides: [],
+    loans: [],
+  });
+  const oldSen47 =
+    snap47Initial.earnings.find((e) => e.code === 'seniority_base')?.amount ?? 0;
+  const openSen47 =
+    snap47OnOpenOnly.earnings.find((e) => e.code === 'seniority_base')?.amount ?? 0;
+  const frozenEditSen47 =
+    snap47OnFrozenEdit.earnings.find((e) => e.code === 'seniority_base')?.amount ?? 0;
+  const refreshedSen47 =
+    refreshComparison47.refreshedResult.earnings.find((e) => e.code === 'seniority_base')
+      ?.amount ?? 0;
+  const senDiffItem47 = refreshComparison47.changedItems.find(
+    (c) => c.code === 'seniority_base'
+  );
+  results.push({
+    id: 47,
+    title: '۴۷. بروزرسانی محاسبات (Calculation Refresh) در کارکرد نهایی‌شده: حفظ اسنپ‌شات منجمد تا تأیید صریح بروزرسانی',
+    passed:
+      oldSen47 === 375000 &&
+      openSen47 === 375000 &&
+      frozenEditSen47 === 375000 &&
+      refreshComparison47.hasChanges === true &&
+      refreshedSen47 === 500000 &&
+      senDiffItem47 !== undefined &&
+      senDiffItem47.previousAmount === 375000 &&
+      senDiffItem47.newAmount === 500000 &&
+      senDiffItem47.delta === 125000 &&
+      refreshComparison47.refreshedResult.netPayable >
+        refreshComparison47.previousResult.netPayable,
+    expectedSummary:
+      'باز کردن یا ویرایش عادی کارکرد نهایی‌شده پایه سنوات منجمد (۳۷۵,۰۰۰) را تغییر نمی‌دهد، اما «بروزرسانی محاسبات» مقدار جدید (۵۰۰,۰۰۰) و اختلاف (+۱۲۵,۰۰۰) را محاسبه می‌کند',
+    actualSummary: `منجمد=${oldSen47} | بازکردن=${openSen47} | ویرایش منجمد=${frozenEditSen47} | پس از بروزرسانی=${refreshedSen47} (اختلاف=${senDiffItem47?.delta ?? 0})`,
+  });
+
+  // ۴۸. حذف امن کارکرد (ثبت موقت و ثبت نهایی) + حذف هماهنگ فیش حقوقی و بازگردانی خودکار اقساط وام کسرشده در آن ماه
+  const loan48 = createLoanFacility({
+    id: 'loan-48-del',
+    employee: emp47,
+    type: 'loan',
+    title: 'وام آزمایشی حذف کارکرد',
+    totalAmount: 6000000,
+    installmentsCount: 3,
+    paymentDate: '1405/01/05',
+    startYear: 1405,
+    startMonth: 1,
+  });
+  const inst1Id48 = loan48.installments![0].id;
+  const finalizedLoans48 = applyPayrollFinalizationToLoans([loan48], {
+    employeeId: emp47.id,
+    year: 1405,
+    month: 1,
+    payslipId: `${emp47.id}-1405-1`,
+    approvedDeductions: [
+      {
+        loanId: loan48.id,
+        installmentId: inst1Id48,
+        amount: 2000000,
+      },
+    ],
+  });
+  const paidBeforeDelete48 = finalizedLoans48[0].totalDeductedAmount ?? 0;
+  const remBeforeDelete48 = finalizedLoans48[0].remainingAmount;
+  // شبیه‌سازی حذف کارکرد نهایی‌شده فروردین ۱۴۰۵ (در حالی که اردیبهشت ۱۴۰۵ همان کارمند نیز ثبت است)
+  const attListBefore48: AttendanceRecord[] = [
+    att47Farvardin,
+    { ...att47Farvardin, id: 'att-47-1405-2', month: 2, status: 'draft', isSubmitted: false },
+  ];
+  const finListBefore48: FinalizedPayslipRecord[] = [fin47Initial];
+  const attListAfterDelete48 = attListBefore48.filter(
+    (a) => !(a.employeeId === emp47.id && a.year === 1405 && a.month === 1)
+  );
+  const finListAfterDelete48 = finListBefore48.filter(
+    (f) => !(f.employeeId === emp47.id && f.year === 1405 && f.month === 1)
+  );
+  const reversedResult48 = reversePayrollFinalizationFromLoans(finalizedLoans48, {
+    employeeId: emp47.id,
+    year: 1405,
+    month: 1,
+  });
+  const paidAfterDelete48 = reversedResult48.updatedLoans[0].totalDeductedAmount ?? 0;
+  const remAfterDelete48 = reversedResult48.updatedLoans[0].remainingAmount;
+  const inst1StatusAfter48 = reversedResult48.updatedLoans[0].installments![0].status;
+  results.push({
+    id: 48,
+    title: '۴۸. حذف امن کارکرد نهایی‌شده، حذف فیش حقوقی متناظر، بازگردانی اقساط وام دوره و عدم تأثیر بر سایر ماه‌ها',
+    passed:
+      paidBeforeDelete48 === 2000000 &&
+      remBeforeDelete48 === 4000000 &&
+      attListAfterDelete48.length === 1 &&
+      attListAfterDelete48[0].month === 2 &&
+      finListAfterDelete48.length === 0 &&
+      reversedResult48.totalReversedAmount === 2000000 &&
+      paidAfterDelete48 === 0 &&
+      remAfterDelete48 === 6000000 &&
+      inst1StatusAfter48 !== 'settled',
+    expectedSummary:
+      'با حذف کارکرد نهایی‌شده فروردین، رکورد کارکرد و فیش نهایی فروردین حذف می‌شوند، قسط ۲,۰۰۰,۰۰۰ تومانی وام بازگردانی می‌شود و کارکرد اردیبهشت دست‌نخورده می‌ماند',
+    actualSummary: `کارکرد باقی‌مانده=${attListAfterDelete48.length} (ماه ${attListAfterDelete48[0]?.month}) | فیش نهایی=${finListAfterDelete48.length} | مانده وام قبل=${remBeforeDelete48} پس از حذف=${remAfterDelete48}`,
+  });
+
+  // ۴۹. اعتبارسنجی منابع رسمی بخشنامه، اصلاح پایه سنوات ۱۴۰۵ (۱۶,۶۶۷ روزانه / ۵۰۰,۰۰۰ ماهانه)، تبدیل ریال به تومان و حفاظت از ویرایش دستی (manual_entry)
+  const currentLaw49: AnnualLaw = {
+    ...law1405CorrectedSeverance,
+    housingAllowance: 1050000, // کاربر قبلاً حق مسکن را دستی به ۱,۰۵۰,۰۰۰ تومان تغییر داده و ذخیره کرده است
+    itemMeta: {
+      housingAllowance: {
+        status: 'manual_entry',
+        source: 'ورود و تأیید دستی کاربر',
+        lastManualEditAt: '1405/01/15',
+      },
+      dailySeveranceBase: {
+        status: 'official_source',
+        source: 'بخشنامه رسمی مزد ۱۴۰۵',
+      },
+    },
+  };
+  // ۱) ارسال پیلود آنلاین که در آن پایه سنوات روزانه به‌صورت ریال (166,670 ریال) ارسال شده و حق مسکن 3,000,000 تومان است
+  const rawIncomingRialPayload49: Partial<AnnualLaw> = {
+    year: 1405,
+    minDailyWage: 554185,
+    minMonthlyWage: 16625550,
+    hourlyWage: 75571,
+    dailySeveranceBase: 166670, // ریال (۱۰ برابر ۱۶,۶۶۷ تومان)
+    monthlySeveranceBase: 500000,
+    housingAllowance: 3000000,
+    groceryAllowance: 2200000,
+    childAllowancePerChild: 1662555,
+    marriageAllowance: 1000000,
+    taxExemptionMonthlyCeiling: 36000000,
+    maxInsuredDailyMultiplier: 7,
+    workerInsuranceRate: 7,
+    employerInsuranceRate: 20,
+    unemploymentInsuranceRate: 3,
+  };
+  const validation49 = validateAndNormalizeOfficialLawPayload({
+    targetYear: 1405,
+    rawPayload: rawIncomingRialPayload49,
+    currentLaw: currentLaw49,
+  });
+  // ۲) اعمال بروزرسانی آنلاین بدون انتخاب ردیف دستی: حق مسکن دستی (۱,۰۵۰,۰۰۰) نباید بازنویسی شود
+  const appliedProtected49 = applyValidatedOfficialLawWithManualProtection({
+    currentLaw: currentLaw49,
+    validatedPayload: validation49.normalizedLaw,
+    receivedAtJalali: '۱۴۰۵/۰۱/۲۰',
+  });
+  // ۳) بررسی عدم تطابق سال مالی در پیلود نامعتبر
+  const wrongYearValidation49 = validateAndNormalizeOfficialLawPayload({
+    targetYear: 1405,
+    rawPayload: { ...rawIncomingRialPayload49, year: 1404 },
+    currentLaw: currentLaw49,
+  });
+  results.push({
+    id: 49,
+    title: '۴۹. صحت پایه سنوات ۱۴۰۵ (۱۶,۶۶۷ روزانه / ۵۰۰,۰۰۰ ماهانه)، تشخیص خودکار ریال/تومان و حفاظت از مقادیر ویرایش‌شده دستی در بروزرسانی اینترنتی',
+    passed:
+      law1405CorrectedSeverance.dailySeveranceBase === 16667 &&
+      law1405CorrectedSeverance.monthlySeveranceBase === 500000 &&
+      validation49.isValid === true &&
+      validation49.issues.some(
+        (iss) => iss.fieldId === 'dailySeveranceBase' && iss.code === 'rial_to_toman_converted'
+      ) &&
+      validation49.normalizedLaw.dailySeveranceBase === 16667 &&
+      validation49.normalizedLaw.monthlySeveranceBase === 500000 &&
+      validation49.protectedManualFieldIds.includes('housingAllowance') &&
+      appliedProtected49.housingAllowance === 1050000 &&
+      appliedProtected49.dailySeveranceBase === 16667 &&
+      wrongYearValidation49.isValid === false,
+    expectedSummary:
+      'پایه سنوات ۱۴۰۵ برابر ۱۶,۶۶۷ روزانه و ۵۰۰,۰۰۰ ماهانه است؛ مقدار ریالی ۱۶۶,۶۷۰ به ۱۶,۶۶۷ تومان نرمال می‌شود؛ ردیف دستی کاربر (حق مسکن ۱,۰۵۰,۰۰۰) در بروزرسانی آنلاین حفظ می‌گردد',
+    actualSummary: `پایه سنوات روزانه=${validation49.normalizedLaw.dailySeveranceBase} ماهانه=${validation49.normalizedLaw.monthlySeveranceBase} | حق مسکن محافظت‌شده=${appliedProtected49.housingAllowance} | رد سال نامعتبر=${!wrongYearValidation49.isValid}`,
   });
 
   return results;

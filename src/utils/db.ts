@@ -1,5 +1,6 @@
 import {
   AnnualLaw,
+  AttendanceDeletionAuditLog,
   AttendanceRecord,
   DemoCleanupOptions,
   DemoCleanupReport,
@@ -39,6 +40,7 @@ export interface PayrollDatabaseSnapshot {
   salaryItemConfigsByYear?: Record<number, SalaryItemConfig[]>;
   salaryItemOverrides: EmployeeSalaryItemOverride[];
   salarySettingsAuditLogs: SalarySettingsAuditLog[];
+  attendanceDeletionAuditLogs?: AttendanceDeletionAuditLog[];
   attendanceRecords: AttendanceRecord[];
   loans: EmployeeLoan[];
   settlements: EndOfServiceSettlement[];
@@ -567,8 +569,8 @@ export const INITIAL_LAWS: Record<number, AnnualLaw> = {
     groceryAllowance: 2200000,
     marriageAllowance: 1000000,
     childAllowancePerChild: 1662555,
-    dailySeveranceBase: 12500,
-    monthlySeveranceBase: 375000,
+    dailySeveranceBase: 16667,
+    monthlySeveranceBase: 500000,
     overtimeRatePercent: 40,
     nightShiftRatePercent: 35,
     fridayWorkRatePercent: 40,
@@ -2531,17 +2533,28 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
   const rawAnnualLaws = raw.annualLaws
     ? { ...defaults.annualLaws, ...raw.annualLaws }
     : defaults.annualLaws;
-  // همگام‌سازی خودکار نرخ ساعتی ۱۴۰۵ از ۷۵٬۵۷۰ به ۷۵٬۵۷۱ (گرد کردن دقیق ۵۵۴٬۱۸۵ ÷ ۷٫۳۳۳۳) بدون دست‌زدن به ویرایش‌های سفارشی کاربر
+  // همگام‌سازی خودکار نرخ ساعتی ۱۴۰۵ از ۷۵٬۵۷۰ به ۷۵٬۵۷۱ و پایه سنوات عمومی ۱۴۰۵ (روزانه ۱۶٬۶۶۷ تومان و ماهانه ۳۰ روزه ۵۰۰٬۰۰۰ تومان) بدون دست‌زدن به ویرایش‌های سفارشی کاربر
   const annualLaws: Record<number, AnnualLaw> = { ...rawAnnualLaws };
-  if (
-    annualLaws[1405] &&
-    annualLaws[1405].minDailyWage === 554185 &&
-    annualLaws[1405].hourlyWage === 75570
-  ) {
-    annualLaws[1405] = {
-      ...annualLaws[1405],
-      hourlyWage: 75571,
-    };
+  if (annualLaws[1405]) {
+    let next1405 = { ...annualLaws[1405] };
+    if (next1405.minDailyWage === 554185 && next1405.hourlyWage === 75570) {
+      next1405.hourlyWage = 75571;
+    }
+    const isManualSeverance =
+      next1405.itemMeta?.dailySeveranceBase?.status === 'manual_entry' ||
+      next1405.itemMeta?.monthlySeveranceBase?.status === 'manual_entry';
+    if (
+      !isManualSeverance &&
+      next1405.dailySeveranceBase === 12500 &&
+      next1405.monthlySeveranceBase === 375000
+    ) {
+      next1405 = {
+        ...next1405,
+        dailySeveranceBase: 16667,
+        monthlySeveranceBase: 500000,
+      };
+    }
+    annualLaws[1405] = next1405;
   }
 
   const rawFiscalYears: FiscalYearRecord[] =
@@ -2601,6 +2614,14 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
         migratedConfigs,
         annualLaws[yr]
       );
+    } else if (yr === 1405 && annualLaws[1405]?.monthlySeveranceBase === 500000) {
+      salaryItemConfigsByYear[1405] = salaryItemConfigsByYear[1405].map((cfg) =>
+        cfg.code === 'seniority_base' &&
+        !cfg.useCustomAmountOverride &&
+        cfg.defaultAmount === 375000
+          ? { ...cfg, defaultAmount: 500000, syncedLawYear: 1405 }
+          : cfg
+      );
     }
   }
 
@@ -2618,6 +2639,9 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
     salaryItemOverrides: Array.isArray(raw.salaryItemOverrides) ? raw.salaryItemOverrides : [],
     salarySettingsAuditLogs: Array.isArray(raw.salarySettingsAuditLogs)
       ? raw.salarySettingsAuditLogs
+      : [],
+    attendanceDeletionAuditLogs: Array.isArray(raw.attendanceDeletionAuditLogs)
+      ? raw.attendanceDeletionAuditLogs
       : [],
     attendanceRecords,
     loans,
