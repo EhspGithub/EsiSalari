@@ -928,7 +928,7 @@ export default function App() {
     });
   };
 
-  // ویرایش مستقیم تاریخ شروع، تاریخ پایان و وضعیت یک رکورد در تاریخچه قرارداد پرسنل (صرفاً برای همین پرسنل)
+  // ویرایش مستقیم تاریخ شروع، تاریخ پایان، وضعیت و وضعیت بیمه یک رکورد در تاریخچه قرارداد پرسنل (صرفاً برای همین پرسنل)
   const handleUpdateEmployeeContractAssignment = (
     empId: string,
     assignmentId: string,
@@ -937,6 +937,9 @@ export default function App() {
       endDate: string;
       status: EmployeeContractAssignment['status'];
       note?: string;
+      insuranceApplied?: boolean;
+      insuranceBasis?: EmployeeContractAssignment['insuranceBasis'];
+      insuranceReason?: string;
     }
   ) => {
     setDb((prev) => ({
@@ -946,12 +949,28 @@ export default function App() {
         const nowIso = new Date().toISOString();
         const nextHistory: EmployeeContractAssignment[] = (emp.contractHistory || []).map((h) => {
           if (h.id === assignmentId) {
+            const nextInsuranceApplied =
+              updates.insuranceApplied !== undefined
+                ? updates.insuranceApplied
+                : h.insuranceApplied !== false;
+            const nextInsuranceBasis = nextInsuranceApplied
+              ? 'statutory'
+              : updates.insuranceBasis || h.insuranceBasis || 'statutory_exemption';
+            const nextInsuranceReason = nextInsuranceApplied
+              ? undefined
+              : (updates.insuranceReason !== undefined
+                  ? updates.insuranceReason
+                  : h.insuranceReason || ''
+                ).trim() || undefined;
             return {
               ...h,
               startDate: updates.startDate.trim(),
               endDate: updates.endDate.trim(),
               status: updates.status,
               note: updates.note !== undefined ? updates.note : h.note,
+              insuranceApplied: nextInsuranceApplied,
+              insuranceBasis: nextInsuranceBasis,
+              insuranceReason: nextInsuranceReason,
               updatedAt: nowIso,
             };
           }
@@ -1592,30 +1611,34 @@ export default function App() {
         </nav>
 
         {!sidebarCollapsed && (
-          <div className="px-3 py-3 border-t border-white/10 text-[11px] text-slate-300 space-y-1.5">
-            <div className="font-bold text-slate-100 text-center">اپلیکیشن حقوق و دستمزد نسیم</div>
+          <div className="px-3 py-3 border-t border-white/10 text-[11px] text-slate-300 space-y-2.5">
             <button
               type="button"
               onClick={() => {
                 setRequestedSettingsTab('about');
                 setActiveTab('settings');
               }}
-              className="w-full text-right inline-flex items-center justify-between gap-1.5 px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/15 text-[11px] text-sky-300 font-bold transition-colors cursor-pointer"
+              className="w-full text-right inline-flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-[11px] text-sky-300 font-bold transition-colors cursor-pointer"
               title="مشاهده نسخه نصب‌شده و درباره برنامه"
             >
-              <span>نسخه v{appVersionInfo.versionName}</span>
+              <span className="tabular-nums" dir="ltr">
+                v{appVersionInfo.versionName}
+              </span>
               <span className="inline-flex items-center gap-1 text-[10px] text-sky-200">
                 <Info className="w-3 h-3" />
                 <span>درباره برنامه</span>
               </span>
             </button>
             <div
-              className="text-[10px] font-bold text-slate-300/95 pt-1 text-center leading-relaxed space-y-0.5"
-              title="طراحی و توسعه نرم‌افزار: اسلام حسنپور (پزشک و مهندس نرم‌افزار)"
+              className="px-1 pt-2 border-t border-white/10 text-center space-y-0.5"
+              title="اسلام حسنپور — پزشک و مهندس نرم‌افزار"
             >
-              <div>طراحی و توسعه نرم‌افزار:</div>
-              <div className="text-white font-extrabold">اسلام حسنپور</div>
-              <div className="text-slate-300/90">(پزشک و مهندس نرم‌افزار)</div>
+              <div className="text-[11px] font-bold text-slate-100 tracking-tight">
+                اسلام حسنپور
+              </div>
+              <div className="text-[10px] text-slate-400">
+                پزشک و مهندس نرم‌افزار
+              </div>
             </div>
           </div>
         )}
@@ -2191,10 +2214,13 @@ export default function App() {
                   v{appVersionInfo.versionName}
                 </span>
               </button>
-              <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 text-center leading-relaxed pt-1 space-y-0.5">
-                <div>طراحی و توسعه نرم‌افزار:</div>
-                <div className="text-slate-800 dark:text-slate-200 font-extrabold">اسلام حسنپور</div>
-                <div>(پزشک و مهندس نرم‌افزار)</div>
+              <div className="text-center pt-1.5 border-t border-slate-200 dark:border-slate-800 space-y-0.5">
+                <div className="text-[11px] font-bold text-slate-800 dark:text-slate-200">
+                  اسلام حسنپور
+                </div>
+                <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                  پزشک و مهندس نرم‌افزار
+                </div>
               </div>
             </div>
           </div>

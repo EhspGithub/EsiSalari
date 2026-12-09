@@ -90,6 +90,9 @@ interface WorkshopsAndPersonnelViewProps {
       endDate: string;
       status: ContractAssignmentStatus;
       note?: string;
+      insuranceApplied?: boolean;
+      insuranceBasis?: PerContractInsuranceBasis;
+      insuranceReason?: string;
     }
   ) => void;
   onDeleteOrCancelEmployeeContractAssignment?: (
@@ -169,7 +172,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   const [renewInsuranceReason, setRenewInsuranceReason] = useState<string>('');
   const [renewInsuranceError, setRenewInsuranceError] = useState<string | null>(null);
 
-  // ویرایش مستقیم تاریخ شروع/پایان/وضعیت یک سابقه در تاریخچه قراردادهای پرسنل
+  // ویرایش مستقیم تاریخ شروع/پایان/وضعیت و وضعیت بیمه یک سابقه در تاریخچه قراردادهای پرسنل
   const [editingHistoryItem, setEditingHistoryItem] = useState<{
     employeeId: string;
     assignment: EmployeeContractAssignment;
@@ -178,6 +181,10 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   const [editHisStartDate, setEditHisStartDate] = useState<string>('');
   const [editHisEndDate, setEditHisEndDate] = useState<string>('');
   const [editHisStatus, setEditHisStatus] = useState<ContractAssignmentStatus>('active');
+  const [editHisInsuranceApplied, setEditHisInsuranceApplied] = useState<boolean>(true);
+  const [editHisInsuranceBasis, setEditHisInsuranceBasis] =
+    useState<PerContractInsuranceBasis>('retired_exempt');
+  const [editHisInsuranceReason, setEditHisInsuranceReason] = useState<string>('');
   const [editHisNote, setEditHisNote] = useState<string>('');
   const [editHisError, setEditHisError] = useState<string | null>(null);
 
@@ -654,6 +661,14 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     setEditHisStartDate(assignment.startDate || '');
     setEditHisEndDate(assignment.endDate || '');
     setEditHisStatus(assignment.status);
+    const currentInsApplied = assignment.insuranceApplied !== false;
+    setEditHisInsuranceApplied(currentInsApplied);
+    setEditHisInsuranceBasis(
+      !currentInsApplied && assignment.insuranceBasis && assignment.insuranceBasis !== 'statutory'
+        ? assignment.insuranceBasis
+        : 'retired_exempt'
+    );
+    setEditHisInsuranceReason(!currentInsApplied ? assignment.insuranceReason || '' : '');
     setEditHisNote(assignment.note || '');
     setEditHisError(null);
   };
@@ -673,6 +688,10 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
       setEditHisError('تاریخ پایان قرارداد نمی‌تواند قبل از تاریخ شروع باشد.');
       return;
     }
+    if (!editHisInsuranceApplied && !editHisInsuranceReason.trim()) {
+      setEditHisError('در صورت انتخاب «عدم اعمال بیمه»، درج دلیل یا مستند الزامی است.');
+      return;
+    }
 
     onUpdateEmployeeContractAssignment(
       editingHistoryItem.employeeId,
@@ -682,6 +701,9 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
         endDate: trimmedEnd,
         status: editHisStatus,
         note: editHisNote.trim(),
+        insuranceApplied: editHisInsuranceApplied,
+        insuranceBasis: editHisInsuranceApplied ? 'statutory' : editHisInsuranceBasis,
+        insuranceReason: editHisInsuranceApplied ? undefined : editHisInsuranceReason.trim(),
       }
     );
 
@@ -694,10 +716,14 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
       }));
     }
 
+    const updatedTitle = editingHistoryItem.assignment.contractTitle;
+    const insuranceLabel = editHisInsuranceApplied
+      ? 'اعمال بیمه'
+      : `عدم اعمال بیمه (${getPerContractInsuranceBasisLabel(editHisInsuranceBasis)})`;
     setEditingHistoryItem(null);
     showNotice(
       'success',
-      `تاریخ و وضعیت سابقه قرارداد «${editingHistoryItem.assignment.contractTitle}» صرفاً برای همین پرسنل به‌روزرسانی شد (الگوی قرارداد و سایر پرسنل بدون تغییر ماندند).`
+      `سابقه قرارداد «${updatedTitle}» (با وضعیت ${insuranceLabel}) صرفاً برای همین پرسنل به‌روزرسانی شد.`
     );
   };
 
@@ -1883,12 +1909,12 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                     {isInsuranceExempt ? (
                                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 text-[10px] font-extrabold">
                                         <ShieldAlert className="w-3 h-3 shrink-0" />
-                                        <span>بدون بیمه ({getPerContractInsuranceBasisLabel(his.insuranceBasis)})</span>
+                                        <span>عدم اعمال بیمه ({getPerContractInsuranceBasisLabel(his.insuranceBasis)})</span>
                                       </span>
                                     ) : (
                                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-100 text-sky-900 dark:bg-sky-950/60 dark:text-sky-300 text-[10px] font-bold">
                                         <ShieldCheck className="w-3 h-3 shrink-0" />
-                                        <span>بیمه: اعمال شود</span>
+                                        <span>اعمال بیمه</span>
                                       </span>
                                     )}
                                   </div>
@@ -2017,12 +2043,12 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                 {isInsuranceExempt ? (
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300 text-[10px] font-extrabold">
                                     <ShieldAlert className="w-3 h-3 shrink-0" />
-                                    <span>بدون بیمه</span>
+                                    <span>عدم اعمال بیمه</span>
                                   </span>
                                 ) : (
                                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-100 text-sky-900 dark:bg-sky-950/60 dark:text-sky-300 text-[10px] font-bold">
                                     <ShieldCheck className="w-3 h-3 shrink-0" />
-                                    <span>مشمول بیمه</span>
+                                    <span>اعمال بیمه</span>
                                   </span>
                                 )}
                               </div>
@@ -2145,9 +2171,9 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                       return (
                         <div className="space-y-3.5">
                           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
-                            <div className="sm:col-span-2">
+                            <div className="sm:col-span-2 min-w-0">
                               <label className="block text-xs font-bold mb-1">
-                                الگوی قرارداد برای دوره جدید (پیش‌فرض: قرارداد فعلی همین پرسنل)
+                                الگوی قرارداد دوره جدید
                               </label>
                               <select
                                 value={renewContractId}
@@ -2169,7 +2195,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                   ))}
                               </select>
                             </div>
-                            <div>
+                            <div className="min-w-0">
                               <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
                                 تاریخ شروع دوره جدید *
                               </label>
@@ -2184,7 +2210,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                 required
                               />
                             </div>
-                            <div>
+                            <div className="min-w-0">
                               <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
                                 تاریخ پایان دوره جدید *
                               </label>
@@ -2199,10 +2225,6 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                 required
                               />
                             </div>
-                          </div>
-
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                            بازه زمانی می‌تواند چندساله باشد (مثلاً ۱۴۰۴/۰۷/۰۱ تا ۱۴۰۵/۰۶/۳۱)؛ سامانه در هر ماه به‌صورت خودکار قوانین اداره کار، بیمه و مالیات همان سال را اعمال می‌کند.
                           </div>
 
                           {/* وضعیت بیمه اختصاصی همین قرارداد (پس از انتخاب قرارداد نمایش داده می‌شود) */}
@@ -2306,16 +2328,8 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                       {renewInsuranceError}
                                     </div>
                                   )}
-
-                                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                                    عدم اعمال بیمه صرفاً روی همین قرارداد جدید ثبت می‌شود؛ قراردادهای قبلی، فیش‌های گذشته و سایر قراردادهای این پرسنل بدون هیچ تغییری مستقل باقی می‌مانند.
-                                  </p>
                                 </div>
-                              ) : (
-                                <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                  بیمه تأمین اجتماعی (سهم کارگر، سهم کارفرما و بیمه بیکاری) طبق قوانین سال در دوره اعتبار این قرارداد به‌صورت کامل محاسبه و اعمال می‌شود.
-                                </p>
-                              )}
+                              ) : null}
                             </div>
                           )}
 
@@ -2543,39 +2557,50 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                     </div>
                   )}
 
-                  {/* مودال ویرایش مستقیم تاریخ شروع، تاریخ پایان و وضعیت یک سابقه قرارداد پرسنلی */}
+                  {/* مودال ویرایش مستقیم تاریخ شروع، تاریخ پایان، وضعیت و وضعیت بیمه یک سابقه قرارداد پرسنلی */}
                   {editingHistoryItem && (
-                    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4">
+                    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-2.5 sm:p-4">
                       <form
                         onSubmit={handleSaveEditedHistoryItem}
-                        className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-4 sm:p-5 space-y-4"
+                        className="w-full max-w-lg max-h-[90dvh] overflow-y-auto overflow-x-hidden rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-4 sm:p-5 space-y-3.5"
                       >
                         <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
-                          <div>
+                          <div className="min-w-0">
                             <h4 className="text-sm font-extrabold text-[#163B6D] dark:text-sky-300 flex items-center gap-1.5">
                               <Edit3 className="w-4 h-4 shrink-0" />
                               <span>ویرایش سابقه قرارداد پرسنل</span>
                             </h4>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
                               {editingHistoryItem.assignment.contractTitle} ({editingHistoryItem.assignment.contractCode})
                             </p>
                           </div>
                           <button
                             type="button"
                             onClick={() => setEditingHistoryItem(null)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
                           >
                             <X className="w-4 h-4" />
                           </button>
                         </div>
 
-                        <div className="p-2.5 rounded-xl bg-sky-50 dark:bg-sky-950/35 border border-sky-200 dark:border-sky-800 text-[11px] text-sky-900 dark:text-sky-200 leading-relaxed">
-                          تغییرات تاریخ و وضعیت صرفاً روی همین رکورد در پرونده این پرسنل ذخیره می‌شود و هیچ اثری بر الگوی قرارداد یا سایر پرسنل نخواهد داشت.
-                        </div>
-
-                        {editingHistoryItem.dependency.finalizedPayslipCount > 0 && (
+                        {(editingHistoryItem.dependency.finalizedPayslipCount > 0 ||
+                          editingHistoryItem.dependency.attendanceRecordCount > 0) && (
                           <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800 text-[11px] text-amber-900 dark:text-amber-200 font-semibold leading-relaxed">
-                            توجه: برای این بازه {toPersianDigits(editingHistoryItem.dependency.finalizedPayslipCount)} فیش حقوقی نهایی‌شده ثبت شده است. اصلاح تاریخ یا وضعیت اینجا، فیش‌های نهایی گذشته را تغییر نخواهد داد.
+                            {editingHistoryItem.dependency.finalizedPayslipCount > 0 ? (
+                              <>
+                                توجه: برای این بازه{' '}
+                                {toPersianDigits(editingHistoryItem.dependency.finalizedPayslipCount)} فیش
+                                حقوقی نهایی‌شده ثبت شده است. تغییر تاریخ، وضعیت یا بیمه در اینجا فیش‌های
+                                نهایی گذشته را تغییر نخواهد داد و فقط روی دوره‌های نهایی‌نشده اعمال می‌شود.
+                              </>
+                            ) : (
+                              <>
+                                توجه: برای این بازه{' '}
+                                {toPersianDigits(editingHistoryItem.dependency.attendanceRecordCount)} رکورد
+                                کارکرد ثبت شده است؛ تغییر وضعیت بیمه صرفاً بر محاسبات نهایی‌نشده همین پرسنل
+                                اعمال می‌شود.
+                              </>
+                            )}
                           </div>
                         )}
 
@@ -2586,7 +2611,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                         )}
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                          <div>
+                          <div className="min-w-0">
                             <label className="block text-xs font-bold mb-1">تاریخ شروع قرارداد *</label>
                             <PersianDatePicker
                               value={editHisStartDate}
@@ -2599,7 +2624,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                               required
                             />
                           </div>
-                          <div>
+                          <div className="min-w-0">
                             <label className="block text-xs font-bold mb-1">تاریخ پایان قرارداد *</label>
                             <PersianDatePicker
                               value={editHisEndDate}
@@ -2629,18 +2654,114 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                           </select>
                         </div>
 
+                        {/* وضعیت بیمه قرارداد اختصاصی همین رکورد */}
+                        <div className="p-3 rounded-xl bg-slate-50/80 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
+                          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                              <ShieldCheck className="w-4 h-4 text-[#163B6D] dark:text-sky-300 shrink-0" />
+                              <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+                                وضعیت بیمه قرارداد
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5 w-full sm:w-64">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditHisInsuranceApplied(true);
+                                  if (editHisError) setEditHisError(null);
+                                }}
+                                className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold border transition-colors cursor-pointer ${
+                                  editHisInsuranceApplied
+                                    ? 'bg-emerald-600 border-emerald-600 text-white shadow-xs'
+                                    : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
+                                }`}
+                              >
+                                اعمال بیمه
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditHisInsuranceApplied(false);
+                                  if (editHisError) setEditHisError(null);
+                                }}
+                                className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold border transition-colors cursor-pointer ${
+                                  !editHisInsuranceApplied
+                                    ? 'bg-amber-600 border-amber-600 text-white shadow-xs'
+                                    : 'bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
+                                }`}
+                              >
+                                عدم اعمال بیمه
+                              </button>
+                            </div>
+                          </div>
+
+                          {!editHisInsuranceApplied && (
+                            <div className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-slate-700">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div className="min-w-0">
+                                  <label className="block text-[11px] font-bold mb-1 text-slate-700 dark:text-slate-200">
+                                    مبنای عدم اعمال بیمه *
+                                  </label>
+                                  <select
+                                    value={editHisInsuranceBasis}
+                                    onChange={(e) => {
+                                      setEditHisInsuranceBasis(
+                                        e.target.value as PerContractInsuranceBasis
+                                      );
+                                      if (editHisError) setEditHisError(null);
+                                    }}
+                                    className="w-full px-2.5 py-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs font-bold"
+                                  >
+                                    <option value="retired_exempt">بازنشسته / مستمری‌بگیر</option>
+                                    <option value="statutory_exemption">
+                                      مستند قانونی معافیت / بیمه‌پردازی هم‌زمان
+                                    </option>
+                                    <option value="by_agreement">
+                                      بنا به توافق (عدم کسر بیمه در این قرارداد)
+                                    </option>
+                                  </select>
+                                </div>
+                                <div className="min-w-0">
+                                  <label className="block text-[11px] font-bold mb-1 text-slate-700 dark:text-slate-200">
+                                    دلیل و مستندات *
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={editHisInsuranceReason}
+                                    onChange={(e) => {
+                                      setEditHisInsuranceReason(e.target.value);
+                                      if (editHisError) setEditHisError(null);
+                                    }}
+                                    placeholder="حکم بازنشستگی / گواهی بیمه‌پردازی / توافق..."
+                                    className="w-full px-2.5 py-2 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 text-xs"
+                                  />
+                                </div>
+                              </div>
+
+                              {editHisInsuranceBasis === 'by_agreement' && (
+                                <div className="p-2 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-[11px] font-bold text-rose-800 dark:text-rose-200 flex items-start gap-2 leading-relaxed">
+                                  <ShieldAlert className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                                  <span>
+                                    تذکر قانونی: صرف توافق طرفین رافع تکلیف قانونی ماده ۱۴۸ قانون کار و قانون تأمین اجتماعی نیست و مسئولیت بیمه‌ای بر عهده کارفرما خواهد بود.
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
                         <div>
                           <label className="block text-xs font-bold mb-1">توضیح / علت اصلاح (اختیاری)</label>
                           <input
                             type="text"
                             value={editHisNote}
                             onChange={(e) => setEditHisNote(e.target.value)}
-                            placeholder="مثلاً: اصلاح تاریخ شروع واقعی همکاری یا تمدید توافقی..."
+                            placeholder="مثلاً: اصلاح تاریخ شروع یا تغییر وضعیت بیمه..."
                             className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                           />
                         </div>
 
-                        <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+                        <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
                           <button
                             type="button"
                             onClick={() => setEditingHistoryItem(null)}
@@ -2662,8 +2783,8 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
 
                   {/* مودال تأیید حذف ایمن یا ابطال کنترل‌شده سابقه قرارداد پرسنلی */}
                   {deletingHistoryItem && (
-                    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4">
-                      <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-4 sm:p-5 space-y-4">
+                    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-2.5 sm:p-4">
+                      <div className="w-full max-w-lg max-h-[90dvh] overflow-y-auto overflow-x-hidden rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-4 sm:p-5 space-y-4">
                         <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-200 dark:border-slate-800">
                           <div>
                             <h4 className="text-sm font-extrabold text-rose-700 dark:text-rose-400 flex items-center gap-1.5">

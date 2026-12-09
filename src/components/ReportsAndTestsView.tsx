@@ -3022,10 +3022,10 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
               </div>
               <div className="space-y-1.5">
                 <h4 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                  طراحی و معماری سامانه: دکتر مهندس حسن‌پور
+                  طراحی و توسعه نرم‌افزار: اسلام حسنپور
                 </h4>
                 <p className="text-xs font-bold text-[#163B6D] dark:text-sky-300">
-                  دکتر حسن‌پور، پزشک و مهندس نرم‌افزار
+                  اسلام حسنپور — پزشک و مهندس نرم‌افزار
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                   منطبق بر قانون کار، بخشنامه‌های شورای عالی کار، سازمان تأمین اجتماعی و جدول مالیاتی پلکانی

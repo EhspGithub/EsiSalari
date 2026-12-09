@@ -1602,25 +1602,11 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                 <span>توضیحات فیش و شرح رویدادهای محاسباتی دوره:</span>
               </div>
               <ul className="list-disc list-inside space-y-1 text-[11px] sm:text-xs text-slate-700 leading-relaxed">
-                {unifiedNotes.autoAndSyncedLines.map((line, i) => {
-                  const isFridayRestLine = line.startsWith('مزد تعطیل هفتگی جمعه');
-                  return (
-                    <li
-                      key={`auto-${i}`}
-                      className={
-                        isFridayRestLine
-                          ? 'list-none -mr-4 px-2.5 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 font-semibold leading-relaxed'
-                          : ''
-                      }
-                    >
-                      {line}
-                    </li>
-                  );
-                })}
+                {unifiedNotes.autoAndSyncedLines.map((line, i) => (
+                  <li key={`auto-${i}`}>{line}</li>
+                ))}
                 {unifiedNotes.manualExtraLines.map((line, i) => (
-                  <li key={`manual-${i}`} className="font-semibold text-slate-900">
-                    {line}
-                  </li>
+                  <li key={`manual-${i}`}>{line}</li>
                 ))}
                 {unifiedNotes.autoAndSyncedLines.length === 0 &&
                   unifiedNotes.manualExtraLines.length === 0 && (
