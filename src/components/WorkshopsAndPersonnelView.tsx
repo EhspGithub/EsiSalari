@@ -19,6 +19,8 @@ import {
   Image as ImageIcon,
   Printer,
   ArrowRight,
+  Save,
+  RotateCcw,
 } from 'lucide-react';
 import { validateAndReadImageFile } from '../utils/imageUpload';
 import {
@@ -122,6 +124,11 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   // فرم تغییر / تمدید قرارداد در تب قراردادهای پرسنل
   const [renewContractId, setRenewContractId] = useState<string>('');
   const [renewNote, setRenewNote] = useState<string>('تمدید یا تغییر شرایط قرارداد کاری');
+
+  // مشاهده و ویرایش مستقیم متن کامل قرارداد اختصاصی همین پرسنل در تب قراردادهای پرسنل
+  const [selectedInlineHistoryId, setSelectedInlineHistoryId] = useState<string | null>(null);
+  const [isEditingInlineContract, setIsEditingInlineContract] = useState(false);
+  const [inlineContractDraftText, setInlineContractDraftText] = useState('');
 
   // مودال‌های کارگاه
   const [editingWorkshop, setEditingWorkshop] = useState<Workshop | null>(null);
@@ -259,6 +266,11 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     setFormError(null);
     setEditingEmployee(emp);
     setPrintingHistoryItem(null);
+    const activeHis =
+      emp.contractHistory.find((h) => h.status === 'active') || emp.contractHistory[0] || null;
+    setSelectedInlineHistoryId(activeHis ? activeHis.id : null);
+    setIsEditingInlineContract(false);
+    setInlineContractDraftText('');
     setEmpModalTab(initialTab);
     const split = splitPersianFullName(emp);
     setEmpForm({
@@ -455,6 +467,8 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
       contractStartDate: startFromContract,
       contractEndDate: endFromContract,
     }));
+    setSelectedInlineHistoryId(null);
+    setIsEditingInlineContract(false);
     showNotice(
       'success',
       `قرارداد «${chosenCnt.title}» به‌عنوان قرارداد فعال متصل شد و تاریخ استخدام کارمند بدون تغییر محفوظ ماند.`
@@ -589,6 +603,142 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     ? employees.find((e) => e.id === editingEmployee.id) || editingEmployee
     : null;
   const selectedFormContract = contracts.find((c) => c.id === empForm.currentContractId);
+
+  const activeInlineHistoryEntry: EmployeeContractAssignment | null = useMemo(() => {
+    if (!liveEditingEmployee) return null;
+    if (liveEditingEmployee.contractHistory.length > 0) {
+      const explicit = selectedInlineHistoryId
+        ? liveEditingEmployee.contractHistory.find((h) => h.id === selectedInlineHistoryId)
+        : undefined;
+      if (explicit) return explicit;
+      return (
+        liveEditingEmployee.contractHistory.find((h) => h.status === 'active') ||
+        liveEditingEmployee.contractHistory[0]
+      );
+    }
+    const fallbackCnt = contracts.find((c) => c.id === liveEditingEmployee.currentContractId);
+    if (!fallbackCnt) return null;
+    const empWs = workshops.find((w) => w.id === liveEditingEmployee.workshopId);
+    return {
+      id: `inline-virtual-${liveEditingEmployee.id}-${fallbackCnt.id}`,
+      contractId: fallbackCnt.id,
+      contractTitle: fallbackCnt.title,
+      contractCode: fallbackCnt.code,
+      workshopId: empWs?.id || '',
+      workshopName: empWs?.name || 'تعیین نشده',
+      startDate: liveEditingEmployee.contractStartDate || fallbackCnt.validFrom,
+      endDate: liveEditingEmployee.contractEndDate || fallbackCnt.validTo,
+      status: 'active',
+      baseMonthlySnapshot: fallbackCnt.baseMonthlySalary,
+      weeklyWorkHoursSnapshot: fallbackCnt.weeklyWorkHours,
+      dailyWorkHoursSnapshot: getContractDailyWorkHours(fallbackCnt, currentLaw),
+      workingDaysPerWeekSnapshot: getContractWorkingDaysPerWeek(fallbackCnt),
+      partTimeCoefficientSnapshot: Number(
+        calculateContractPartTimeCoefficient(fallbackCnt.weeklyWorkHours).toFixed(4)
+      ),
+      payBasisSnapshot: fallbackCnt.payBasis,
+      shiftPatternSnapshot: fallbackCnt.shiftPattern,
+      shiftRotationSnapshot: fallbackCnt.shiftRotationType,
+      methodSnapshot: fallbackCnt.method,
+      contractTypeSnapshot: fallbackCnt.contractType,
+      referenceYearSnapshot: fallbackCnt.referenceYear,
+      contractBodyTextSnapshot: fallbackCnt.contractBodyText,
+      assignedAt: liveEditingEmployee.contractStartDate || fallbackCnt.validFrom,
+    };
+  }, [liveEditingEmployee, selectedInlineHistoryId, contracts, workshops, currentLaw]);
+
+  const inlinePopulatedContract = useMemo(() => {
+    if (!liveEditingEmployee || !activeInlineHistoryEntry) return null;
+    return generatePopulatedHistoricalContractDocument({
+      historyEntry: activeInlineHistoryEntry,
+      employee: liveEditingEmployee,
+      contractTemplate: contracts.find((c) => c.id === activeInlineHistoryEntry.contractId),
+      workshop: workshops.find(
+        (w) => w.id === (activeInlineHistoryEntry.workshopId || liveEditingEmployee.workshopId)
+      ),
+      law: currentLaw,
+    });
+  }, [liveEditingEmployee, activeInlineHistoryEntry, contracts, workshops, currentLaw]);
+
+  const handleStartEditInlineContract = () => {
+    if (!inlinePopulatedContract) return;
+    setInlineContractDraftText(inlinePopulatedContract.bodyText);
+    setIsEditingInlineContract(true);
+  };
+
+  const handleSaveInlineContractText = () => {
+    if (!liveEditingEmployee || !activeInlineHistoryEntry) return;
+    const trimmed = inlineContractDraftText.trim();
+    if (!trimmed) {
+      showNotice('error', 'متن قرارداد نمی‌تواند خالی باشد.');
+      return;
+    }
+
+    const existsInHistory = liveEditingEmployee.contractHistory.some(
+      (h) => h.id === activeInlineHistoryEntry.id
+    );
+    const updatedAt = new Date().toISOString();
+    const updatedHistory: EmployeeContractAssignment[] = existsInHistory
+      ? liveEditingEmployee.contractHistory.map((h) =>
+          h.id === activeInlineHistoryEntry.id
+            ? {
+                ...h,
+                customFullContractText: trimmed,
+                customContractTextUpdatedAt: updatedAt,
+              }
+            : h
+        )
+      : [
+          {
+            ...activeInlineHistoryEntry,
+            id: `his-${liveEditingEmployee.id}-${Date.now()}`,
+            customFullContractText: trimmed,
+            customContractTextUpdatedAt: updatedAt,
+          },
+          ...liveEditingEmployee.contractHistory,
+        ];
+
+    const updatedEmployee: Employee = {
+      ...liveEditingEmployee,
+      contractHistory: updatedHistory,
+      isSeedData: false,
+    };
+    onSaveEmployee(updatedEmployee);
+    setEditingEmployee(updatedEmployee);
+    if (!existsInHistory && updatedHistory[0]) {
+      setSelectedInlineHistoryId(updatedHistory[0].id);
+    }
+    setIsEditingInlineContract(false);
+    showNotice(
+      'success',
+      `متن اختصاصی قرارداد «${activeInlineHistoryEntry.contractTitle}» صرفاً برای «${liveEditingEmployee.fullName}» ذخیره و تأیید شد (بدون تغییر در قالب‌ها یا سایر پرسنل).`
+    );
+  };
+
+  const handleResetInlineContractText = () => {
+    if (!liveEditingEmployee || !activeInlineHistoryEntry) return;
+    const updatedHistory = liveEditingEmployee.contractHistory.map((h) =>
+      h.id === activeInlineHistoryEntry.id
+        ? {
+            ...h,
+            customFullContractText: undefined,
+            customContractTextUpdatedAt: undefined,
+          }
+        : h
+    );
+    const updatedEmployee: Employee = {
+      ...liveEditingEmployee,
+      contractHistory: updatedHistory,
+      isSeedData: false,
+    };
+    onSaveEmployee(updatedEmployee);
+    setEditingEmployee(updatedEmployee);
+    setIsEditingInlineContract(false);
+    showNotice(
+      'success',
+      `متن قرارداد «${liveEditingEmployee.fullName}» به نسخه خودکار هماهنگ با مشخصات پرونده بازنشانی شد.`
+    );
+  };
 
   const handlePrintHistoricalContract = (
     assignment: EmployeeContractAssignment,
@@ -1368,7 +1518,166 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                     </div>
                   </div>
 
-                  {/* ۲. تاریخچه کامل قراردادهای کاری (جدول دسکتاپ + کارت موبایل با تمایز واضح قرارداد فعال) */}
+                  {/* ۲. نمایش و ویرایش مستقیم متن کامل قرارداد اختصاصی همین پرسنل */}
+                  {activeInlineHistoryEntry && inlinePopulatedContract && (
+                    <div className="rounded-xl border border-[#163B6D]/25 dark:border-sky-900/60 bg-white dark:bg-slate-900 shadow-xs overflow-hidden">
+                      <div className="bg-slate-100/90 dark:bg-slate-800/80 px-3.5 sm:px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex flex-col gap-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <FileSignature className="w-4 h-4 text-[#163B6D] dark:text-sky-300 shrink-0" />
+                              <h4 className="text-xs sm:text-sm font-extrabold text-[#163B6D] dark:text-sky-300">
+                                متن کامل قرارداد اختصاصی «{liveEditingEmployee.fullName}»
+                              </h4>
+                              {inlinePopulatedContract.isCustomized ? (
+                                <span className="px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 text-[10px] font-extrabold">
+                                  ویرایش اختصاصی ذخیره‌شده
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 text-[10px] font-bold">
+                                  هماهنگ با اطلاعات واقعی پرسنل
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-600 dark:text-slate-400 tabular-nums break-words">
+                              {activeInlineHistoryEntry.contractTitle} ({activeInlineHistoryEntry.contractCode}) · بازه:{' '}
+                              {toPersianDigits(activeInlineHistoryEntry.startDate)} تا{' '}
+                              {toPersianDigits(activeInlineHistoryEntry.endDate || '—')} ·{' '}
+                              {toPersianDigits(inlinePopulatedContract.weeklyWorkHours)} ساعت/هفته (ضریب{' '}
+                              {inlinePopulatedContract.partTimePercentLabel})
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                            {!isEditingInlineContract ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={handleStartEditInlineContract}
+                                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 h-9 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                                  <span>ویرایش متن قرارداد</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handlePrintHistoricalContract(
+                                      activeInlineHistoryEntry,
+                                      liveEditingEmployee
+                                    )
+                                  }
+                                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 h-9 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                                >
+                                  <Printer className="w-3.5 h-3.5 shrink-0" />
+                                  <span>چاپ قرارداد (A4)</span>
+                                </button>
+                                {inlinePopulatedContract.isCustomized && (
+                                  <button
+                                    type="button"
+                                    onClick={handleResetInlineContractText}
+                                    className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-3 h-9 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                                    title="بازگشت به متن تولیدشده خودکار از روی مشخصات پرونده"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                                    <span>بازنشانی به متن خودکار</span>
+                                  </button>
+                                )}
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={handleSaveInlineContractText}
+                                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                                >
+                                  <Save className="w-3.5 h-3.5 shrink-0" />
+                                  <span>ذخیره و تأیید تغییرات</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setIsEditingInlineContract(false)}
+                                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 h-9 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5 shrink-0" />
+                                  <span>انصراف</span>
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        {liveEditingEmployee.contractHistory.length > 1 && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-slate-200/80 dark:border-slate-700/80 text-[11px]">
+                            <span className="font-bold text-slate-600 dark:text-slate-300 shrink-0">
+                              انتخاب قرارداد برای مشاهده/ویرایش:
+                            </span>
+                            <select
+                              value={activeInlineHistoryEntry.id}
+                              onChange={(e) => {
+                                setSelectedInlineHistoryId(e.target.value);
+                                setIsEditingInlineContract(false);
+                              }}
+                              className="flex-1 min-w-[200px] sm:max-w-md px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-800 dark:text-slate-100"
+                            >
+                              {liveEditingEmployee.contractHistory.map((his) => (
+                                <option key={his.id} value={his.id}>
+                                  {his.contractTitle} ({toPersianDigits(his.startDate)} تا{' '}
+                                  {toPersianDigits(his.endDate || '—')})
+                                  {his.status === 'active' ? ' — قرارداد فعال' : ''}
+                                  {his.customFullContractText ? ' ★ ویرایش‌شده' : ''}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="p-3.5 sm:p-4 space-y-2.5">
+                        {isEditingInlineContract ? (
+                          <>
+                            <div className="px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800 text-[11px] font-semibold text-amber-900 dark:text-amber-200 leading-relaxed">
+                              تغییرات شما صرفاً روی قرارداد اختصاصی «{liveEditingEmployee.fullName}» ذخیره می‌شود و هیچ اثری بر قالب‌های پایه یا قرارداد سایر پرسنل نخواهد داشت.
+                            </div>
+                            <textarea
+                              rows={18}
+                              value={inlineContractDraftText}
+                              onChange={(e) => setInlineContractDraftText(e.target.value)}
+                              className="w-full min-h-[320px] sm:min-h-[400px] px-3.5 py-3 rounded-xl border-2 border-[#163B6D]/40 dark:border-sky-700 bg-white dark:bg-slate-950 text-xs sm:text-[13px] leading-7 text-slate-900 dark:text-slate-100 font-medium resize-y focus:outline-none focus:border-[#163B6D]"
+                            />
+                            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => setIsEditingInlineContract(false)}
+                                className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 h-10 sm:h-9 rounded-xl border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                              >
+                                انصراف
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleSaveInlineContractText}
+                                className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-5 h-10 sm:h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer shadow-xs"
+                              >
+                                <Save className="w-4 h-4 shrink-0" />
+                                <span>ذخیره و تأیید نسخه نهایی قرارداد</span>
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="p-3.5 sm:p-5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 text-xs sm:text-[13px] leading-7 text-slate-800 dark:text-slate-200 whitespace-pre-wrap break-words font-medium overflow-x-hidden">
+                              {inlinePopulatedContract.bodyText}
+                            </div>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                              این متن نسخه نهایی قرارداد اختصاصی «{liveEditingEmployee.fullName}» است و دقیقاً همین متن هنگام چاپ (A4) تولید می‌شود. برای اصلاح هر ماده، روی «ویرایش متن قرارداد» کلیک کنید.
+                            </p>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* ۳. تاریخچه کامل قراردادهای کاری (جدول دسکتاپ + کارت موبایل با تمایز واضح قرارداد فعال) */}
                   <div className="space-y-2.5">
                     <h4 className="text-xs font-extrabold text-slate-800 dark:text-slate-200">
                       تاریخچه کامل قراردادهای کاری ({toPersianDigits(liveEditingEmployee.contractHistory.length)} سابقه)

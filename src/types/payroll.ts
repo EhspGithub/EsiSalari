@@ -161,6 +161,9 @@ export interface EmployeeContractAssignment {
   marriageSnapshot?: number | null;
   specialConditionsSnapshot?: string;
   contractBodyTextSnapshot?: string;
+  /** متن کامل و شخصی‌سازی‌شده قرارداد مختص همین کارمند (ویرایش اختصاصی بدون اثر بر قالب‌ها یا سایر پرسنل) */
+  customFullContractText?: string;
+  customContractTextUpdatedAt?: string;
   employeeFullNameSnapshot?: string;
   fatherNameSnapshot?: string;
   nationalCodeSnapshot?: string;
@@ -691,6 +694,14 @@ export interface WeeklyFridayRestBreakdown {
   legalBasisNote: string; // شرح کوتاه مبنای قانونی تبصره ۲ ماده ۶۲
 }
 
+export interface PayrollExplanationItem {
+  key: string;
+  category: 'attendance' | 'part_time' | 'friday_rest' | 'overtime' | 'other';
+  title: string;
+  text: string;
+  tone?: 'default' | 'green' | 'info' | 'warning';
+}
+
 export interface CalculatedPayrollResult {
   employee: Employee;
   workshop: Workshop;
@@ -740,6 +751,8 @@ export interface CalculatedPayrollResult {
   netPayableInWords: string;
   /** توضیحات پویا و هوشمند فیش بر اساس رویدادهای واقعی کارکرد و محاسبات */
   dynamicExplanations?: string[];
+  /** توضیحات ساختاریافته محاسباتی برای نمایش خوانا و تفکیک‌شده در فرم H (از جمله خط سبز مزد جمعه) */
+  structuredExplanations?: PayrollExplanationItem[];
   warnings: string[];
   /** نسخه منجمد لوگوی کارگاه در لحظه صدور فیش جهت پایداری فیش‌های تاریخی */
   workshopLogoSnapshot?: string | null;

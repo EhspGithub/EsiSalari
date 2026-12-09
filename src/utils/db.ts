@@ -94,6 +94,8 @@ export function generateOfficialContractBodyText(params: {
   method: 'labor_law' | 'custom_employer';
   year: number;
   weeklyWorkHours: number;
+  dailyWorkHours?: number;
+  workingDaysList?: string[];
   shiftRotationType: EmploymentContractTemplate['shiftRotationType'];
   baseMonthly: number;
   housing: number;
@@ -102,6 +104,7 @@ export function generateOfficialContractBodyText(params: {
   seniority: number;
   validFrom: string;
   validTo: string;
+  itemRules?: EmploymentContractTemplate['itemRules'];
   specialConditions?: string;
 }): string {
   const {
@@ -109,6 +112,8 @@ export function generateOfficialContractBodyText(params: {
     method,
     year,
     weeklyWorkHours,
+    dailyWorkHours,
+    workingDaysList,
     shiftRotationType,
     baseMonthly,
     housing,
@@ -117,42 +122,92 @@ export function generateOfficialContractBodyText(params: {
     seniority,
     validFrom,
     validTo,
+    itemRules,
     specialConditions,
   } = params;
 
-  const workMode =
-    weeklyWorkHours >= 44
-      ? 'تمام‌وقت (۴۴ ساعت کار هفتگی مطابق ماده ۵۱ قانون کار)'
-      : `پاره‌وقت (${toPersianDigits(weeklyWorkHours)} ساعت کار هفتگی با ضریب پاره‌وقت ${toPersianDigits(((weeklyWorkHours / 44) * 100).toFixed(2))} درصد)`;
+  const isPartTime = weeklyWorkHours < 44;
+  const ptPercent = toPersianDigits(((weeklyWorkHours / 44) * 100).toFixed(2));
+  const resolvedDaily =
+    dailyWorkHours && dailyWorkHours > 0
+      ? Number(dailyWorkHours.toFixed(2))
+      : Number((weeklyWorkHours / (workingDaysList?.length || 6)).toFixed(2));
+  const workingDaysText =
+    workingDaysList && workingDaysList.length > 0
+      ? workingDaysList.join('، ')
+      : isPartTime
+      ? 'مطابق برنامه شیفت ابلاغی کارفرما'
+      : 'شنبه تا پنج‌شنبه';
+
+  const workMode = !isPartTime
+    ? 'تمام‌وقت (۴۴ ساعت کار هفتگی مطابق ماده ۵۱ قانون کار)'
+    : `پاره‌وقت (${toPersianDigits(weeklyWorkHours)} ساعت کار هفتگی از مبنای ۴۴ ساعت قانونی؛ معادل ضریب پاره‌وقت ${ptPercent} درصد)`;
+
+  const defaultProportional = ['حقوق پایه', 'پایه سنوات (در صورت احراز سابقه)', 'حق مسکن', 'کمک‌هزینه اقلام مصرفی خانوار (بن کارگری)', 'حق تأهل'];
+  const defaultFullRate = ['حق اولاد (در صورت شمول قانونی، وفق مقررات آمره)'];
+
+  let proportionalItemsText = defaultProportional.join('، ');
+  let fullRateItemsText = defaultFullRate.join('، ');
+
+  if (itemRules && itemRules.length > 0) {
+    const fixedCodes = new Set(['base_salary', 'seniority_base', 'housing', 'grocery', 'marriage', 'children']);
+    const propTitles = itemRules
+      .filter((r) => r.isActive && fixedCodes.has(r.code) && r.applyPartTimeCoefficient)
+      .map((r) => r.title);
+    const fullTitles = itemRules
+      .filter((r) => r.isActive && fixedCodes.has(r.code) && !r.applyPartTimeCoefficient)
+      .map((r) => r.title);
+    if (propTitles.length > 0) proportionalItemsText = propTitles.join('، ');
+    if (fullTitles.length > 0) fullRateItemsText = fullTitles.join('، ');
+  }
+
+  const partTimeClauseText = isPartTime
+    ? `تبصره ضریب پاره‌وقت و تناسب اقلام حقوق و مزایا:
+- مبنای محاسبه ضریب پاره‌وقت در این قرارداد نسبت ساعات کار هفتگی به سقف قانونی ۴۴ ساعت در هفته (${toPersianDigits(weeklyWorkHours)} ÷ ۴۴ = ${ptPercent}٪) است.
+- اقلام مشمول تعدیل بر اساس ضریب پاره‌وقت (تناسب ساعات کار): ${proportionalItemsText}.
+- اقلام قابل پرداخت با ضریب ۱۰۰٪ (کامل و بدون تعدیل پاره‌وقت، بنا بر سیاست کارفرما و با رعایت حقوق قانونی کارگر): ${fullRateItemsText}.
+- تبصره آمره: تعیین ضریب کامل (۱۰۰٪) برای برخی مزایا به‌نفع کارگر مجاز است، اما هیچ حق یا مزیت قانونی آمره و الزامی کارگر صرفاً با توافق طرفین یا تنظیمات نرم‌افزاری قابل اسقاط، حذف یا کاهش به کمتر از حداقل‌های قانونی نخواهد بود.`
+    : `تبصره تمام‌وقت: با توجه به تمام‌وقت بودن قرارداد (۴۴ ساعت در هفته)، ضریب پاره‌وقت معادل ۱۰۰٪ بوده و کلیه اقلام قانونی و توافقی مطابق روزهای کارکرد مؤثر دوره پرداخت می‌گردد. هیچ حق یا مزیت قانونی آمره صرفاً با توافق طرفین یا تنظیمات نرم‌افزاری قابل حذف یا اسقاط نیست.`;
 
   return `بسمه تعالی
-قرارداد کار ${method === 'labor_law' ? 'مطابق قانون کار جمهوری اسلامی ایران' : 'اختصاصی کارفرما'} — ${title}
+قرارداد کار ${method === 'labor_law' ? 'مطابق قانون کار جمهوری اسلامی ایران' : 'اختصاصی کارفرما (با رعایت حداقل‌های قانون کار)'} — ${title}
 
-ماده ۱ - موضوع قرارداد:
-انجام امور محوله در کارگاه محل اشتغال وفق ضوابط، شرح وظایف و آیین‌نامه انضباطی کارفرما، منطبق با ماده ۱۰ قانون کار جمهوری اسلامی ایران برای سال مالی ${toPersianDigits(year)}.
+ماده ۱ - موضوع و مبنای قانونی قرارداد:
+موضوع این قرارداد انجام وظایف و امور محوله در کارگاه محل اشتغال وفق شرح شغل، ضوابط کارگاه و مقررات آمره قانون کار جمهوری اسلامی ایران (ماده ۱۰ قانون کار) برای سال مالی ${toPersianDigits(year)} است.
 
 ماده ۲ - مدت اعتبار قرارداد:
-این قرارداد از تاریخ ${toPersianDigits(validFrom)} لغایت ${toPersianDigits(validTo)} معتبر بوده و تمدید آن منوط به توافق کتبی طرفین و ثبت در تاریخچه قراردادهای پرسنلی است.
+این قرارداد از تاریخ ${toPersianDigits(validFrom)} لغایت ${toPersianDigits(validTo)} معتبر است. تمدید، تجدید یا تغییر شرایط قرارداد منوط به توافق کتبی طرفین و ثبت در تاریخچه رسمی قراردادهای کارمند خواهد بود.
 
-ماده ۳ - ساعات کار و نوبت‌کاری:
-الگوی اشتغال کارمند به‌صورت ${workMode} تعیین می‌گردد.
-وضعیت شیفت کاری: ${getShiftRotationLabel(shiftRotationType)}.
-روز تعطیل هفتگی کارمند جمعه (با استفاده از مزد طبق ماده ۶۲ قانون کار) بوده و مرخصی استحقاقی سالانه مطابق ماده ۶۴ قانون کار محاسبه می‌شود.
+ماده ۳ - ساعات کار، روزهای کاری، تعطیلات و مرخصی:
+- الگوی اشتغال: ${workMode} (متوسط ${toPersianDigits(resolvedDaily)} ساعت کار در هر روز کاری).
+- روزهای کاری هفته: ${workingDaysText} | وضعیت نوبت‌کاری و شیفت: ${getShiftRotationLabel(shiftRotationType)}.
+- تعطیل هفتگی (ماده ۶۲ قانون کار و تبصره ۲ آن): روز جمعه روز تعطیل هفتگی با استفاده از مزد است. در قراردادهای پاره‌وقت نیز مزد تعطیل هفتگی جمعه معادل یک‌ششم مزد روزهای کاری هفته محاسبه و در حقوق پایه ماهانه منظور می‌گردد.
+- مرخصی استحقاقی سالانه و تعطیلات رسمی: مطابق مواد ۶۳ و ۶۴ قانون کار و متناسب با مدت و ساعات اشتغال محاسبه و اعطا می‌شود.
 
-ماده ۴ - حق‌السعی، حقوق و مزایای مبنای ماهانه (تومان):
-- حقوق پایه ماهانه مبنا: ${formatToman(baseMonthly)} تومان
+ماده ۴ - حق‌السعی، حقوق و مزایای مبنای ماهانه (به تومان):
+- حقوق پایه ماهانه مبنا (تمام‌وقت): ${formatToman(baseMonthly)} تومان
 - کمک‌هزینه اقلام مصرفی خانوار (بن کارگری): ${formatToman(grocery)} تومان
-- حق مسکن ماهانه: ${formatToman(housing)} تومان
-- حق تأهل (در صورت تأهل): ${formatToman(marriage)} تومان
-- پایه سنوات ماهانه (در صورت احراز سابقه قانونی): ${formatToman(seniority)} تومان
-- فوق‌العاده اضافه‌کاری (ماده ۵۹): ۴۰٪ مازاد بر مزد هر ساعت کار عادی
-- فوق‌العاده جمعه‌کاری (ماده ۶۲) و نوبت‌کاری (ماده ۵۶): مطابق بخشنامه مصوب سال ${toPersianDigits(year)} و جدول ضرایب مصوب کارفرما.
+- کمک‌هزینه مسکن ماهانه: ${formatToman(housing)} تومان
+- حق تأهل (در صورت تأهل قانونی): ${formatToman(marriage)} تومان
+- پایه سنوات ماهانه (در صورت احراز حداقل یک سال سابقه مطابق بخشنامه): ${formatToman(seniority)} تومان
+- فوق‌العاده اضافه‌کاری (ماده ۵۹ قانون کار): با توافق کارگر و رعایت سقف قانونی، معادل ۴۰٪ مازاد بر مزد هر ساعت کار عادی (مگر آنکه توافق قانونی مساعدتر یا نرخ مصوب معتبر دیگری ثبت شده باشد).
+- فوق‌العاده جمعه‌کاری (ماده ۶۲)، شب‌کاری (ماده ۵۸) و نوبت‌کاری (ماده ۵۶): مطابق بخشنامه مصوب سال ${toPersianDigits(year)} و در صورت احراز شرایط قانونی.
 
-ماده ۵ - بیمه و مالیات:
-کارفرما مکلف است مطابق ماده ۱۴۸ قانون کار نسبت به بیمه نمودن کارمند نزد سازمان تأمین اجتماعی و کسر و پرداخت مالیات حقوق طبق قانون مالیات‌های مستقیم اقدام نماید.
+${partTimeClauseText}
 
-ماده ۶ - شرایط اختصاصی:
+ماده ۵ - بیمه تأمین اجتماعی (ماده ۱۴۸ قانون کار):
+کارفرما مکلف است وفق ماده ۱۴۸ قانون کار و قانون تأمین اجتماعی، نسبت به ارسال لیست ماهانه، کسر سهم کارگر و پرداخت حق بیمه کارمند نزد سازمان تأمین اجتماعی بر اساس وضعیت قانونی و میزان اشتغال اقدام نماید. تصریح می‌گردد صرف اشتغال به‌صورت پاره‌وقت به هیچ عنوان به‌معنای معافیت از بیمه تأمین اجتماعی نبوده و شمول بیمه مطابق ضوابط سازمان تأمین اجتماعی الزامی است.
+
+ماده ۶ - مالیات بر درآمد حقوق:
+مالیات حقوق و مزایای مشمول، هر ماه بر اساس قانون مالیات‌های مستقیم، نرخ‌های پلکانی و سقف معافیت‌های مصوب قانون بودجه سال ${toPersianDigits(year)} توسط کارفرما محاسبه، کسر و به سازمان امور مالیاتی پرداخت می‌گردد. صفر شدن مالیات صرفاً در موارد مجاز قانونی (از جمله قرار گرفتن درآمد مشمول زیر سقف معافیت قانونی یا برخورداری از معافیت مصرح قانونی) موضوعیت داشته و به‌معنای معافیت عمومی یا اختیار نامحدود کارفرما برای عدم اجرای تکلیف قانونی کسر و پرداخت مالیات نیست.
+
+ماده ۷ - تعهدات طرفین:
+- تعهدات کارفرما: پرداخت به‌موقع حقوق و مزایای قانونی، ارائه فیش حقوقی شفاف، رعایت مقررات حفاظت فنی و بهداشت کار، ارسال لیست بیمه و انجام تکالیف قانونی مالیاتی.
+- تعهدات کارگر / کارمند: انجام دقیق و امانت‌دارانه وظایف محوله، رعایت ساعات حضور و انضباط کاری، حفظ اسرار حرفه‌ای و اموال کارگاه و رعایت دستورالعمل‌های ایمنی.
+
+ماده ۸ - شرایط اختصاصی و حل اختلاف:
 ${specialConditions?.trim() || 'رعایت محرمانگی اطلاعات کارگاه، حفظ اموال شرکت و پیروی از مقررات ایمنی و بهداشت کار الزامی است.'}
+در مواردی که در این قرارداد پیش‌بینی نشده باشد، مقررات آمره قانون کار جمهوری اسلامی ایران حاکم بوده و هیچ شرطی که مغایر با حداقل‌های قانونی باشد نافذ نخواهد بود.
 
 امضاء و مهر کارفرما: ___________________          امضاء و اثر انگشت کارمند: ___________________`;
 }
@@ -203,6 +258,8 @@ export function generatePopulatedHistoricalContractDocument(params: {
   childAllowanceTotal: number;
   specialConditions: string;
   bodyText: string;
+  autoGeneratedBodyText: string;
+  isCustomized: boolean;
 } {
   const { historyEntry, employee, workshop, contractTemplate, law } = params;
 
@@ -327,7 +384,7 @@ export function generatePopulatedHistoricalContractDocument(params: {
       specialConditions,
     });
 
-  const bodyText = `شماره سند قرارداد: ${toPersianDigits(documentNumber)}
+  const autoGeneratedBodyText = `شماره سند قرارداد: ${toPersianDigits(documentNumber)}
 عنوان قرارداد: ${historyEntry.contractTitle} (کد: ${historyEntry.contractCode})
 نوع و روش قرارداد: ${contractTypeLabel} — ${methodLabel}
 مدت قرارداد: از تاریخ ${toPersianDigits(historyEntry.startDate)} لغایت ${toPersianDigits(historyEntry.endDate || 'پایان سال مالی')}
@@ -353,6 +410,9 @@ export function generatePopulatedHistoricalContractDocument(params: {
 
 ────────────────────────────────────────────────────────────
 ${coreClauses}`;
+
+  const isCustomized = Boolean(historyEntry.customFullContractText?.trim());
+  const bodyText = isCustomized ? historyEntry.customFullContractText! : autoGeneratedBodyText;
 
   return {
     documentNumber,
@@ -390,6 +450,8 @@ ${coreClauses}`;
     childAllowanceTotal,
     specialConditions,
     bodyText,
+    autoGeneratedBodyText,
+    isCustomized,
   };
 }
 

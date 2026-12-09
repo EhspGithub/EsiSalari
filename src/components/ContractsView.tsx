@@ -140,6 +140,8 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
         method,
         year: selectedYear,
         weeklyWorkHours: defaultWeeklyHours,
+        dailyWorkHours: defaultDailyHours,
+        workingDaysList: defaultDaysList,
         shiftRotationType: 'fixed',
         baseMonthly: yearLaw.minMonthlyWage,
         housing: yearLaw.housingAllowance,
@@ -320,6 +322,8 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
       method: nextForm.method,
       year: nextForm.referenceYear,
       weeklyWorkHours: nextForm.weeklyWorkHours,
+      dailyWorkHours: nextForm.dailyWorkHours,
+      workingDaysList: nextForm.workingDaysList,
       shiftRotationType: nextForm.shiftRotationType,
       baseMonthly,
       housing,
@@ -328,6 +332,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
       seniority,
       validFrom: nextForm.validFrom,
       validTo: nextForm.validTo,
+      itemRules: nextForm.itemRules,
       specialConditions: nextForm.specialConditions,
     });
     setForm({ ...nextForm, contractBodyText: generated });
