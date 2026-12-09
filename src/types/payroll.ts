@@ -252,7 +252,7 @@ export interface Employee {
   bankCard: string;
   bankAccount: string;
   shebaNumber: string;
-  taxExemptionStatus: 'normal' | 'free_zone' | 'veteran_exempt';
+  taxExemptionStatus: 'normal' | 'free_zone' | 'veteran_exempt' | 'employer_discretion';
   insuranceStatus: 'insured' | 'retired_exempt' | 'employer_exempt';
   /** @deprecated Kept optional solely for backward-compatible migration; authoritative salary comes from assigned contract */
   agreedBaseMonthly?: number;
@@ -456,6 +456,8 @@ export interface EmployeeSalaryItemOverride {
   ratePercent?: number | null;
   isInsurable?: boolean;
   isTaxable?: boolean;
+  /** آیا عدم شمول مالیات این آیتم به‌صورت خودکار به‌واسطه «معاف با صلاحدید کارفرما» تنظیم شده است؟ */
+  autoTaxExemptByEmployerDiscretion?: boolean;
   applyPartTimeCoefficient?: boolean;
   applyMonthlyWorkCoefficient?: boolean;
   note?: string;

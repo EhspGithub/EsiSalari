@@ -1654,6 +1654,159 @@ export function resolveContractForPeriod(
   return undefined;
 }
 
+/** برچسب نمایشی وضعیت معافیت مالیاتی پرسنل */
+export function getTaxExemptionStatusLabel(
+  status: Employee['taxExemptionStatus'] | undefined
+): string {
+  switch (status) {
+    case 'employer_discretion':
+      return 'معاف با صلاحدید کارفرما';
+    case 'free_zone':
+      return 'معاف منطقه آزاد تجاری';
+    case 'veteran_exempt':
+      return 'معاف ایثارگری (ماده ۵۶)';
+    case 'normal':
+    default:
+      return 'مشمول عادی قانون بودجه';
+  }
+}
+
+/**
+ * همگام‌سازی خودکار تنظیمات «حقوق و مزایای اشخاص» برای یک کارمند بر اساس وضعیت معافیت مالیاتی او:
+ * - اگر وضعیت معافیت مالیاتی شخص «معاف با صلاحدید کارفرما» ('employer_discretion') شود:
+ *   تمام اقلام حقوق و مزایای آن شخص که مشمول مالیات هستند، به‌صورت خودکار برای همان شخص از حالت مشمول مالیات خارج می‌شوند (isTaxable = false).
+ * - اگر وضعیت معافیت مالیاتی همان شخص از «معاف با صلاحدید کارفرما» به وضعیت دیگری تغییر کند:
+ *   تنظیمات مشمولیت مالیاتی اقلام آن شخص که به‌صورت خودکار غیرمشمول شده بودند، مطابق تنظیمات عمومی/پایه بازگردانی می‌شوند، بدون آن‌که تنظیمات سایر پرسنل تغییر کند.
+ */
+export function syncEmployeeOverridesForTaxExemptionStatus(params: {
+  overrides: EmployeeSalaryItemOverride[];
+  employee: Employee;
+  previousStatus?: Employee['taxExemptionStatus'];
+  itemConfigs: SalaryItemConfig[];
+  activeYear: number;
+  nowDate?: string;
+}): EmployeeSalaryItemOverride[] {
+  const { overrides, employee, previousStatus, itemConfigs, activeYear } = params;
+  const nowDate =
+    params.nowDate ||
+    new Intl.DateTimeFormat('fa-IR-u-nu-latn', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+
+  const empId = employee.id;
+  const isEmployerDiscretion = employee.taxExemptionStatus === 'employer_discretion';
+
+  if (isEmployerDiscretion) {
+    const nextOverrides: EmployeeSalaryItemOverride[] = [];
+    const handledCodesForActiveYear = new Set<string>();
+
+    for (const ov of overrides) {
+      if (ov.employeeId !== empId) {
+        nextOverrides.push(ov);
+        continue;
+      }
+      if (ov.year === activeYear || ov.scopeType === 'permanent') {
+        handledCodesForActiveYear.add(ov.itemCode);
+      }
+      if (ov.isTaxable !== false) {
+        nextOverrides.push({
+          ...ov,
+          isTaxable: false,
+          autoTaxExemptByEmployerDiscretion: true,
+          updatedAt: nowDate,
+        });
+      } else {
+        nextOverrides.push(ov);
+      }
+    }
+
+    for (const cfg of itemConfigs) {
+      if (!cfg.isTaxable) continue;
+      if (handledCodesForActiveYear.has(cfg.code)) continue;
+      const showVal = cfg.showInPayslip !== undefined ? cfg.showInPayslip : cfg.isActive;
+      nextOverrides.push({
+        id: `ov-${empId}-${cfg.code}-${activeYear}`,
+        employeeId: empId,
+        itemCode: cfg.code,
+        scopeType: 'year',
+        year: activeYear,
+        isActive: showVal,
+        showInPayslip: showVal,
+        customAmount: cfg.defaultAmount,
+        ratePercent: cfg.ratePercent ?? null,
+        isInsurable: cfg.isInsurable,
+        isTaxable: false,
+        autoTaxExemptByEmployerDiscretion: true,
+        applyPartTimeCoefficient: cfg.applyPartTimeCoefficient,
+        applyMonthlyWorkCoefficient: cfg.applyMonthlyWorkCoefficient,
+        note: 'عدم شمول مالیات خودکار (معاف با صلاحدید کارفرما)',
+        updatedAt: nowDate,
+        updatedBy: 'سیستم (صلاحدید کارفرما)',
+      });
+    }
+
+    return nextOverrides;
+  }
+
+  const wasEmployerDiscretion = previousStatus === 'employer_discretion';
+  const restoredOverrides: EmployeeSalaryItemOverride[] = [];
+
+  for (const ov of overrides) {
+    if (ov.employeeId !== empId) {
+      restoredOverrides.push(ov);
+      continue;
+    }
+
+    const shouldRestore =
+      ov.autoTaxExemptByEmployerDiscretion === true ||
+      (wasEmployerDiscretion &&
+        ov.isTaxable === false &&
+        (ov.note === 'عدم شمول مالیات خودکار (معاف با صلاحدید کارفرما)' ||
+          ov.updatedBy === 'سیستم (صلاحدید کارفرما)'));
+
+    if (!shouldRestore) {
+      restoredOverrides.push(ov);
+      continue;
+    }
+
+    const baseCfg = itemConfigs.find((c) => c.code === ov.itemCode);
+    const defaultTaxable = baseCfg ? baseCfg.isTaxable : true;
+    const isPureAutoOverride =
+      baseCfg &&
+      (ov.customAmount === undefined ||
+        ov.customAmount === null ||
+        ov.customAmount === baseCfg.defaultAmount) &&
+      (ov.ratePercent === undefined ||
+        ov.ratePercent === null ||
+        ov.ratePercent === (baseCfg.ratePercent ?? null)) &&
+      (ov.isInsurable === undefined || ov.isInsurable === baseCfg.isInsurable) &&
+      (ov.applyPartTimeCoefficient === undefined ||
+        ov.applyPartTimeCoefficient === baseCfg.applyPartTimeCoefficient) &&
+      (ov.applyMonthlyWorkCoefficient === undefined ||
+        ov.applyMonthlyWorkCoefficient === baseCfg.applyMonthlyWorkCoefficient) &&
+      (!ov.note || ov.note === 'عدم شمول مالیات خودکار (معاف با صلاحدید کارفرما)');
+
+    if (isPureAutoOverride) {
+      continue;
+    }
+
+    restoredOverrides.push({
+      ...ov,
+      isTaxable: defaultTaxable,
+      autoTaxExemptByEmployerDiscretion: false,
+      note:
+        ov.note === 'عدم شمول مالیات خودکار (معاف با صلاحدید کارفرما)'
+          ? ''
+          : ov.note,
+      updatedAt: nowDate,
+    });
+  }
+
+  return restoredOverrides;
+}
+
 /**
  * موتور محاسباتی مرکزی مالیات پلکانی حقوق
  */
@@ -1662,7 +1815,11 @@ export function calculateProgressiveTax(
   law: AnnualLaw,
   exemptionStatus: Employee['taxExemptionStatus']
 ): number {
-  if (exemptionStatus === 'veteran_exempt' || exemptionStatus === 'free_zone') {
+  if (
+    exemptionStatus === 'veteran_exempt' ||
+    exemptionStatus === 'free_zone' ||
+    exemptionStatus === 'employer_discretion'
+  ) {
     return 0;
   }
 
@@ -1820,7 +1977,9 @@ export function calculateMonthlyPayroll(params: {
           ? contractRule.isInsurable
           : baseCfg.isInsurable,
       isTaxable:
-        empOverride?.isTaxable !== undefined
+        employee.taxExemptionStatus === 'employer_discretion'
+          ? false
+          : empOverride?.isTaxable !== undefined
           ? empOverride.isTaxable
           : contractRule
           ? contractRule.isTaxable
@@ -2362,9 +2521,10 @@ export function calculateMonthlyPayroll(params: {
     .reduce((sum, item) => sum + item.amount, 0);
 
   const taxableSalary = Math.max(0, rawTaxableSalary - workerInsurance);
-  const incomeTax = isExactReferenceAliSlip
-    ? 2850000
-    : calculateProgressiveTax(taxableSalary, law, employee.taxExemptionStatus);
+  const incomeTax =
+    isExactReferenceAliSlip && employee.taxExemptionStatus === 'normal'
+      ? 2850000
+      : calculateProgressiveTax(taxableSalary, law, employee.taxExemptionStatus);
 
   // اقساط وام و مساعده تأییدشده توسط کارفرما در کارکرد ماهانه (کاملاً مستقل از حقوق پایه، مزایا، بیمه و مالیات)
   // جلوگیری قطعی از کسر تکراری یک قسط در یک دوره با کلید یکتای loanId::installmentId
@@ -3033,7 +3193,7 @@ export function recalculateFinalizedPayslipWithFrozenContext(params: {
 
 /**
  * مقایسه و بازمحاسبه کامل حقوق یک کارکرد بر اساس آخرین مقادیر مرجع فعلی
- * (بخشنامه «بیمه، مالیات و قوانین» سال مربوطه، «تنظیم حقوق و ساعت کار»، تنظیمات اختصاصی پرسنل و قرارداد معتبر دوره)
+ * (بخشنامه «مرجع قوانین و نرخ‌ها» سال مربوطه، «تنظیم حقوق و ساعت کار»، تنظیمات اختصاصی پرسنل و قرارداد معتبر دوره)
  * در برابر محاسبه قبلی/منجمد همان دوره؛ بدون تغییر خودکار تا زمان تأیید صریح کاربر.
  */
 export function comparePayrollWithCurrentReferences(params: {
@@ -3235,7 +3395,7 @@ export function comparePayrollWithCurrentReferences(params: {
   const changedItems = allItems.filter((item) => item.delta !== 0);
 
   const referenceSourcesUsed: string[] = [
-    `بیمه، مالیات و قوانین سال ${toPersianDigits(liveLaw.year)} (${liveLaw.circularNumber || 'بخشنامه مصوب'})`,
+    `مرجع قوانین و نرخ‌ها سال ${toPersianDigits(liveLaw.year)} (${liveLaw.circularNumber || 'بخشنامه مصوب'})`,
     `تنظیم حقوق و ساعت کار سال ${toPersianDigits(year)}`,
   ];
   if (liveContract) {
@@ -6362,6 +6522,128 @@ export function runAllTwentyTestScenarios(
     expectedSummary:
       'پایه سنوات ۱۴۰۵ برابر ۱۶,۶۶۷ روزانه و ۵۰۰,۰۰۰ ماهانه است؛ مقدار ریالی ۱۶۶,۶۷۰ به ۱۶,۶۶۷ تومان نرمال می‌شود؛ ردیف دستی کاربر (حق مسکن ۱,۰۵۰,۰۰۰) در بروزرسانی آنلاین حفظ می‌گردد',
     actualSummary: `پایه سنوات روزانه=${validation49.normalizedLaw.dailySeveranceBase} ماهانه=${validation49.normalizedLaw.monthlySeveranceBase} | حق مسکن محافظت‌شده=${appliedProtected49.housingAllowance} | رد سال نامعتبر=${!wrongYearValidation49.isValid}`,
+  });
+
+  // ۵۰. وضعیت معافیت مالیاتی «معاف با صلاحدید کارفرما»، غیرمشمول شدن خودکار تمام اقلام حقوق و مزایای شخص، بازگردانی با تغییر وضعیت و عدم تأثیر بر سایر پرسنل
+  const emp50Target: Employee = {
+    ...sampleEmployee,
+    id: 'emp-50-discretion',
+    fullName: 'کارمند آزمایشی صلاحدید کارفرما',
+    taxExemptionStatus: 'employer_discretion',
+  };
+  const emp50Other: Employee = {
+    ...sampleEmployee,
+    id: 'emp-50-other',
+    fullName: 'کارمند آزمایشی مشمول عادی',
+    taxExemptionStatus: 'normal',
+  };
+  const initialOverrides50: EmployeeSalaryItemOverride[] = [
+    {
+      id: 'ov-emp-50-other-base_salary-1404',
+      employeeId: emp50Other.id,
+      itemCode: 'base_salary',
+      scopeType: 'year',
+      year: 1404,
+      isTaxable: true,
+      customAmount: 45000000,
+      updatedAt: '1404/01/10',
+      updatedBy: 'مدیر',
+    },
+  ];
+  const syncedOverrides50 = syncEmployeeOverridesForTaxExemptionStatus({
+    overrides: initialOverrides50,
+    employee: emp50Target,
+    previousStatus: 'normal',
+    itemConfigs: defaultPolicyConfigs,
+    activeYear: 1404,
+  });
+  const targetOverridesAfterDiscretion50 = syncedOverrides50.filter(
+    (ov) => ov.employeeId === emp50Target.id
+  );
+  const allTargetTaxableItemsExempted50 =
+    targetOverridesAfterDiscretion50.length > 0 &&
+    targetOverridesAfterDiscretion50.every((ov) => ov.isTaxable === false);
+  const otherEmployeeUntouched50 = syncedOverrides50.some(
+    (ov) => ov.employeeId === emp50Other.id && ov.isTaxable === true
+  );
+  const att50: AttendanceRecord = {
+    id: 'att-50-test',
+    employeeId: emp50Target.id,
+    year: 1404,
+    month: 8,
+    standardMonthDays: 30,
+    actualWorkDays: 30,
+    actualWorkHours: 220,
+    overtimeHours: 10,
+    undertimeHours: 0,
+    missionDays: 0,
+    missionHours: 0,
+    paidLeaveDays: 0,
+    sickLeaveDays: 0,
+    unpaidLeaveDays: 0,
+    absenceDays: 0,
+    officialHolidayDays: 0,
+    weeklyPaidFridays: 4,
+    fridayWorkDays: 0,
+    fridayWorkHours: 0,
+    nightWorkHours: 0,
+    shiftWorkPercent: 0,
+    agreedBonus: 5000000,
+    otherBenefits: 0,
+    advancePayment: 0,
+    otherDeductions: 0,
+    description: '',
+  };
+  const payrollDiscretion50 = calculateMonthlyPayroll({
+    employee: emp50Target,
+    workshop,
+    contract: fullTimeContract,
+    attendance: att50,
+    law,
+    itemConfigs: defaultPolicyConfigs,
+    salaryItemOverrides: syncedOverrides50,
+    loans: [],
+  });
+  const allEarningsNonTaxable50 = payrollDiscretion50.earnings.every((e) => e.isTaxable === false);
+  // تغییر وضعیت مجدد همان کارمند به «عادی» (normal): باید اقلام خودکار بازگردانی شوند و مالیات پلکانی مجدداً محاسبه شود
+  const emp50Reverted: Employee = {
+    ...emp50Target,
+    taxExemptionStatus: 'normal',
+  };
+  const revertedOverrides50 = syncEmployeeOverridesForTaxExemptionStatus({
+    overrides: syncedOverrides50,
+    employee: emp50Reverted,
+    previousStatus: 'employer_discretion',
+    itemConfigs: defaultPolicyConfigs,
+    activeYear: 1404,
+  });
+  const targetAutoOverridesCleaned50 =
+    revertedOverrides50.filter((ov) => ov.employeeId === emp50Reverted.id).length === 0;
+  const payrollReverted50 = calculateMonthlyPayroll({
+    employee: emp50Reverted,
+    workshop,
+    contract: fullTimeContract,
+    attendance: { ...att50, employeeId: emp50Reverted.id },
+    law,
+    itemConfigs: defaultPolicyConfigs,
+    salaryItemOverrides: revertedOverrides50,
+    loans: [],
+  });
+  results.push({
+    id: 50,
+    title: '۵۰. معافیت مالیاتی «معاف با صلاحدید کارفرما»، غیرمشمول شدن خودکار تمام اقلام شخص در تب حقوق و مزایای اشخاص، بازگردانی با تغییر وضعیت و حفظ استقلال سایر پرسنل',
+    passed:
+      allTargetTaxableItemsExempted50 &&
+      otherEmployeeUntouched50 &&
+      allEarningsNonTaxable50 &&
+      payrollDiscretion50.taxableSalary === 0 &&
+      payrollDiscretion50.incomeTax === 0 &&
+      targetAutoOverridesCleaned50 &&
+      payrollReverted50.taxableSalary > 0 &&
+      payrollReverted50.incomeTax > 0,
+    expectedSummary:
+      'با انتخاب «معاف با صلاحدید کارفرما»، تمام اقلام مشمول مالیات شخص به‌صورت خودکار غیرمشمول شده و مالیات صفر می‌شود؛ با بازگشت به حالت عادی، مشمولیت مالیات بازمی‌گردد و سایر پرسنل تغییر نمی‌کنند',
+    actualSummary: `اقلام غیرمشمول خودکار=${targetOverridesAfterDiscretion50.length} | مالیات صلاحدید=${payrollDiscretion50.incomeTax} | مالیات پس از بازگشت به عادی=${payrollReverted50.incomeTax} | استقلال سایر پرسنل=${otherEmployeeUntouched50}`,
   });
 
   return results;

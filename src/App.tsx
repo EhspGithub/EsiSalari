@@ -67,6 +67,7 @@ import {
   resolveContractAssignmentForPeriod,
   resolveContractForPeriod,
   resolveSalaryItemConfigsForYear,
+  syncEmployeeOverridesForTaxExemptionStatus,
 } from './utils/payrollEngine';
 import { formatToman, getMonthName, toPersianDigits } from './utils/numberToPersianWords';
 import {
@@ -809,13 +810,27 @@ export default function App() {
   const handleSaveEmployee = (emp: Employee) => {
     const tagged = { ...emp, isSeedData: false };
     setDb((prev) => {
-      const exists = prev.employees.some((e) => e.id === emp.id);
-      const nextEmployees = exists
+      const existingEmp = prev.employees.find((e) => e.id === emp.id);
+      const nextEmployees = existingEmp
         ? prev.employees.map((e) => (e.id === emp.id ? tagged : e))
         : [...prev.employees, tagged];
+      const configsForActiveYear = resolveSalaryItemConfigsForYear(
+        selectedYear,
+        prev.salaryItemConfigsByYear,
+        prev.salaryItemConfigs,
+        prev.annualLaws[selectedYear] || currentLaw
+      );
+      const nextOverrides = syncEmployeeOverridesForTaxExemptionStatus({
+        overrides: prev.salaryItemOverrides || [],
+        employee: tagged,
+        previousStatus: existingEmp?.taxExemptionStatus,
+        itemConfigs: configsForActiveYear,
+        activeYear: selectedYear,
+      });
       return {
         ...prev,
         employees: nextEmployees,
+        salaryItemOverrides: nextOverrides,
       };
     });
     setSelectedEmployeeId(emp.id);
@@ -1716,7 +1731,7 @@ export default function App() {
     { id: 'loans', order: 5, label: 'مساعده - وام', shortTitle: 'مساعده - وام', icon: Wallet },
     { id: 'payslip', order: 6, label: 'فیش حقوقی', shortTitle: 'فیش حقوقی', icon: Printer },
     { id: 'salary_items', order: 7, label: 'تنظیم حقوق و ساعت کار', shortTitle: 'تنظیم حقوق و ساعت کار', icon: Sliders },
-    { id: 'laws_insurance_tax', order: 8, label: 'بیمه، مالیات و قوانین', shortTitle: 'بیمه، مالیات و قوانین', icon: ShieldCheck },
+    { id: 'laws_insurance_tax', order: 8, label: 'مرجع قوانین و نرخ‌ها', shortTitle: 'مرجع قوانین و نرخ‌ها', icon: ShieldCheck },
     { id: 'severance', order: 9, label: 'سنوات و تسویه حساب', shortTitle: 'سنوات و تسویه حساب', icon: Award },
     { id: 'reports', order: 10, label: 'گزارش و آمار', shortTitle: 'گزارش و آمار', icon: FileBarChart2 },
     { id: 'settings', order: 11, label: 'تنظیمات', shortTitle: 'تنظیمات', icon: Settings },
@@ -1825,10 +1840,10 @@ export default function App() {
             </button>
             <div
               className="px-1 pt-2 border-t border-white/10 text-center space-y-0.5"
-              title="اسلام حسنپور — پزشک و مهندس نرم‌افزار"
+              title="طراحی و توسعه: اسلام حسن‌پور — پزشک و مهندس نرم‌افزار"
             >
               <div className="text-[11px] font-bold text-slate-100 tracking-tight">
-                اسلام حسنپور
+                طراحی و توسعه: اسلام حسن‌پور
               </div>
               <div className="text-[10px] text-slate-400">
                 پزشک و مهندس نرم‌افزار
@@ -2413,7 +2428,7 @@ export default function App() {
               </button>
               <div className="text-center pt-1.5 border-t border-slate-200 dark:border-slate-800 space-y-0.5">
                 <div className="text-[11px] font-bold text-slate-800 dark:text-slate-200">
-                  اسلام حسنپور
+                  طراحی و توسعه: اسلام حسن‌پور
                 </div>
                 <div className="text-[10px] text-slate-500 dark:text-slate-400">
                   پزشک و مهندس نرم‌افزار
