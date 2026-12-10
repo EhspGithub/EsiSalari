@@ -46,11 +46,12 @@ import {
 } from './types/payroll';
 import {
   cleanupDemoDataSnapshot,
+  flushDatabaseSave,
   getDefaultSnapshot,
   loadDatabaseFromIndexedDB,
   migrateDatabaseSnapshot,
   PayrollDatabaseSnapshot,
-  saveDatabaseToIndexedDB,
+  scheduleDatabaseSave,
 } from './utils/db';
 import {
   calculateContractPartTimeCoefficient,
@@ -265,12 +266,29 @@ export default function App() {
     setAutoBackupSettings(res.updatedSettings);
   };
 
-  // ذخیره خودکار تغییرات در IndexedDB
+  // ذخیره خودکار تغییرات در IndexedDB با Debounce کوتاه جهت حفظ نرمی رابط کاربری
   useEffect(() => {
     if (isLoaded) {
-      saveDatabaseToIndexedDB(db);
+      scheduleDatabaseSave(db, 180);
     }
   }, [db, isLoaded]);
+
+  // تضمین ذخیره فوری تغییرات صف‌شده هنگام خروج از صفحه یا مخفی شدن تب
+  useEffect(() => {
+    const handleFlush = () => flushDatabaseSave();
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushDatabaseSave();
+      }
+    };
+    window.addEventListener('beforeunload', handleFlush);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('beforeunload', handleFlush);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      flushDatabaseSave();
+    };
+  }, []);
 
   // اعمال حالت تاریک / روشن
   useEffect(() => {
@@ -325,11 +343,34 @@ export default function App() {
     );
   }, [db.salaryItemConfigsByYear, db.salaryItemConfigs, selectedYear, currentLaw]);
 
-  // محاسبه حقوق تمام پرسنل با موتور محاسباتی مرکزی (شامل آیتم‌های سفارشی و تنظیمات فردی/دوره‌ای)
+  // محاسبه حقوق تمام پرسنل با موتور محاسباتی مرکزی (ایندکس O(1) + کوتاه‌مدار فیش نهایی بدون محاسبه تکراری)
   const allPayrolls = useMemo(() => {
+    const workshopById = new Map<string, Workshop>();
+    for (const w of db.workshops) {
+      workshopById.set(w.id, w);
+    }
+    const finalizedByEmpId = new Map<string, FinalizedPayslipRecord>();
+    for (const fp of db.finalizedPayslips) {
+      if (fp.year === selectedYear && fp.month === selectedMonth) {
+        finalizedByEmpId.set(fp.employeeId, fp);
+      }
+    }
+    const attendanceByEmpId = new Map<string, AttendanceRecord>();
+    for (const a of db.attendanceRecords) {
+      if (a.year === selectedYear && a.month === selectedMonth) {
+        attendanceByEmpId.set(a.employeeId, a);
+      }
+    }
+
     return db.employees.map((emp) => {
-      const finalizedId = `${emp.id}-${selectedYear}-${selectedMonth}`;
-      const finalizedRecord = db.finalizedPayslips.find((fp) => fp.id === finalizedId);
+      const finalizedRecord = finalizedByEmpId.get(emp.id);
+      if (finalizedRecord?.snapshot) {
+        return {
+          ...finalizedRecord.snapshot,
+          isFinalized: true,
+          finalizedAt: finalizedRecord.finalizedAt,
+        };
+      }
 
       const resolvedAssignment = resolveContractAssignmentForPeriod(
         emp,
@@ -343,130 +384,12 @@ export default function App() {
         selectedMonth
       );
 
-      const existingAtt = db.attendanceRecords.find(
-        (a) =>
-          a.employeeId === emp.id &&
-          a.year === selectedYear &&
-          a.month === selectedMonth
-      );
+      const existingAtt = attendanceByEmpId.get(emp.id);
 
-      const contractWeeklyHours = resolvedContract?.weeklyWorkHours ?? LEGAL_WEEKLY_HOURS;
-      const contractShiftPercent = resolvedContract
-        ? getShiftRotationPercent(resolvedContract.shiftRotationType)
-        : 0;
-      const contractDailyHours = getContractDailyWorkHours(resolvedContract, currentLaw, emp);
-      const contractWorkingDays = getContractWorkingDaysList(resolvedContract, emp);
-      const fallbackCalendar = calculateMonthlyDutyBreakdown({
-        year: selectedYear,
-        month: selectedMonth,
-        dailyWorkHours: contractDailyHours,
-        workingDaysList: contractWorkingDays,
-        officialHolidayDays: 0,
-        contractStartDate: resolvedAssignment?.startDate || resolvedContract?.validFrom || emp.contractStartDate,
-        contractEndDate: resolvedAssignment?.endDate || resolvedContract?.validTo || emp.contractEndDate,
-        hireDate: emp.hireDate || emp.startDate,
-      });
-
-      const fallbackAtt: AttendanceRecord = existingAtt || {
-        id: `att-${emp.id}-${selectedYear}-${selectedMonth}`,
-        employeeId: emp.id,
-        year: selectedYear,
-        month: selectedMonth,
-        standardMonthDays: fallbackCalendar.monthDays,
-        calculationBaseDays: fallbackCalendar.monthDays,
-        weeklyWorkHours: contractWeeklyHours,
-        actualWorkDays: emp.isActive ? fallbackCalendar.employedDays : 0,
-        monthlyDutyHours: emp.isActive ? fallbackCalendar.monthlyDutyHours : 0,
-        scheduledWorkHours: emp.isActive ? fallbackCalendar.monthlyDutyHours : 0,
-        actualWorkHours: emp.isActive ? fallbackCalendar.monthlyDutyHours : 0,
-        overtimeHours: emp.id === 'emp-1023' ? 13.1 : 0,
-        undertimeHours: 0,
-        missionDays: 0,
-        missionHours: 0,
-        paidLeaveDays: 0,
-        sickLeaveDays: 0,
-        unpaidLeaveDays: 0,
-        absenceDays: 0,
-        officialHolidayDays: 0,
-        weeklyPaidFridays: fallbackCalendar.calendarFridaysCount,
-        fridayWorkDays: 0,
-        fridayWorkHours: 0,
-        nightWorkHours: 0,
-        shiftWorkPercent: contractShiftPercent,
-        agreedBonus: 0,
-        otherBenefits: 0,
-        advancePayment: emp.id === 'emp-1023' ? 1000000 : 0,
-        otherDeductions: 0,
-        description: `پرداخت حقوق ماه ${getMonthName(selectedMonth)} ${toPersianDigits(selectedYear)} طبق قرارداد و قوانین جاری کشور`,
-      };
-
-      const empWorkshop =
-        db.workshops.find((w) => w.id === emp.workshopId) || currentWorkshop;
-
-      return calculateMonthlyPayroll({
-        employee: emp,
-        workshop: empWorkshop,
-        contract: resolvedContract,
-        contractAssignment: resolvedAssignment,
-        attendance: fallbackAtt,
-        law: currentLaw,
-        itemConfigs: activeSalaryItemConfigs,
-        salaryItemOverrides: db.salaryItemOverrides,
-        loans: db.loans,
-        finalizedRecord,
-      });
-    });
-  }, [
-    db.employees,
-    db.contracts,
-    db.attendanceRecords,
-    db.workshops,
-    activeSalaryItemConfigs,
-    db.salaryItemOverrides,
-    db.loans,
-    db.finalizedPayslips,
-    selectedYear,
-    selectedMonth,
-    currentLaw,
-    currentWorkshop,
-  ]);
-
-  // فهرست فیش‌های دارای کارکرد ثبت‌شده (ثبت موقت یا ثبت نهایی) در تمام ماه‌های سال انتخابی برای منوی «فیش حقوقی»
-  const registeredYearPayrolls = useMemo(() => {
-    const results: CalculatedPayrollResult[] = [];
-    for (const emp of db.employees) {
-      const monthSet = new Set<number>();
-      for (const a of db.attendanceRecords) {
-        if (a.employeeId === emp.id && a.year === selectedYear) {
-          monthSet.add(a.month);
-        }
-      }
-      for (const fp of db.finalizedPayslips) {
-        if (fp.employeeId === emp.id && fp.year === selectedYear) {
-          monthSet.add(fp.month);
-        }
-      }
-      const sortedMonths = Array.from(monthSet).sort((a, b) => b - a);
-      const empWorkshop =
-        db.workshops.find((w) => w.id === emp.workshopId) || currentWorkshop;
-
-      for (const month of sortedMonths) {
-        const finalizedId = `${emp.id}-${selectedYear}-${month}`;
-        const finalizedRecord = db.finalizedPayslips.find((fp) => fp.id === finalizedId);
-        const resolvedAssignment = resolveContractAssignmentForPeriod(
-          emp,
-          selectedYear,
-          month
-        );
-        const resolvedContract = resolveContractForPeriod(
-          emp,
-          db.contracts,
-          selectedYear,
-          month
-        );
-        const existingAtt = db.attendanceRecords.find(
-          (a) => a.employeeId === emp.id && a.year === selectedYear && a.month === month
-        );
+      let attForCalc: AttendanceRecord;
+      if (existingAtt) {
+        attForCalc = existingAtt;
+      } else {
         const contractWeeklyHours = resolvedContract?.weeklyWorkHours ?? LEGAL_WEEKLY_HOURS;
         const contractShiftPercent = resolvedContract
           ? getShiftRotationPercent(resolvedContract.shiftRotationType)
@@ -475,20 +398,22 @@ export default function App() {
         const contractWorkingDays = getContractWorkingDaysList(resolvedContract, emp);
         const fallbackCalendar = calculateMonthlyDutyBreakdown({
           year: selectedYear,
-          month,
+          month: selectedMonth,
           dailyWorkHours: contractDailyHours,
           workingDaysList: contractWorkingDays,
           officialHolidayDays: 0,
-          contractStartDate: resolvedAssignment?.startDate || resolvedContract?.validFrom || emp.contractStartDate,
-          contractEndDate: resolvedAssignment?.endDate || resolvedContract?.validTo || emp.contractEndDate,
+          contractStartDate:
+            resolvedAssignment?.startDate || resolvedContract?.validFrom || emp.contractStartDate,
+          contractEndDate:
+            resolvedAssignment?.endDate || resolvedContract?.validTo || emp.contractEndDate,
           hireDate: emp.hireDate || emp.startDate,
         });
 
-        const attForCalc: AttendanceRecord = existingAtt || {
-          id: `att-${emp.id}-${selectedYear}-${month}`,
+        attForCalc = {
+          id: `att-${emp.id}-${selectedYear}-${selectedMonth}`,
           employeeId: emp.id,
           year: selectedYear,
-          month,
+          month: selectedMonth,
           standardMonthDays: fallbackCalendar.monthDays,
           calculationBaseDays: fallbackCalendar.monthDays,
           weeklyWorkHours: contractWeeklyHours,
@@ -514,8 +439,161 @@ export default function App() {
           otherBenefits: 0,
           advancePayment: 0,
           otherDeductions: 0,
-          description: `پرداخت حقوق ماه ${getMonthName(month)} ${toPersianDigits(selectedYear)} طبق قرارداد و قوانین جاری کشور`,
+          description: `پرداخت حقوق ماه ${getMonthName(selectedMonth)} ${toPersianDigits(selectedYear)} طبق قرارداد و قوانین جاری کشور`,
         };
+      }
+
+      const empWorkshop = workshopById.get(emp.workshopId) || currentWorkshop;
+
+      return calculateMonthlyPayroll({
+        employee: emp,
+        workshop: empWorkshop,
+        contract: resolvedContract,
+        contractAssignment: resolvedAssignment,
+        attendance: attForCalc,
+        law: currentLaw,
+        itemConfigs: activeSalaryItemConfigs,
+        salaryItemOverrides: db.salaryItemOverrides,
+        loans: db.loans,
+        finalizedRecord,
+      });
+    });
+  }, [
+    db.employees,
+    db.contracts,
+    db.attendanceRecords,
+    db.workshops,
+    activeSalaryItemConfigs,
+    db.salaryItemOverrides,
+    db.loans,
+    db.finalizedPayslips,
+    selectedYear,
+    selectedMonth,
+    currentLaw,
+    currentWorkshop,
+  ]);
+
+  // فهرست فیش‌های دارای کارکرد ثبت‌شده (ثبت موقت یا ثبت نهایی) در تمام ماه‌های سال انتخابی برای منوی «فیش حقوقی»
+  const registeredYearPayrolls = useMemo(() => {
+    const workshopById = new Map<string, Workshop>();
+    for (const w of db.workshops) {
+      workshopById.set(w.id, w);
+    }
+
+    const monthsByEmpId = new Map<string, Set<number>>();
+    const attendanceByKey = new Map<string, AttendanceRecord>();
+    for (const a of db.attendanceRecords) {
+      if (a.year !== selectedYear) continue;
+      attendanceByKey.set(`${a.employeeId}-${a.month}`, a);
+      let set = monthsByEmpId.get(a.employeeId);
+      if (!set) {
+        set = new Set<number>();
+        monthsByEmpId.set(a.employeeId, set);
+      }
+      set.add(a.month);
+    }
+
+    const finalizedByKey = new Map<string, FinalizedPayslipRecord>();
+    for (const fp of db.finalizedPayslips) {
+      if (fp.year !== selectedYear) continue;
+      finalizedByKey.set(`${fp.employeeId}-${fp.month}`, fp);
+      let set = monthsByEmpId.get(fp.employeeId);
+      if (!set) {
+        set = new Set<number>();
+        monthsByEmpId.set(fp.employeeId, set);
+      }
+      set.add(fp.month);
+    }
+
+    const results: CalculatedPayrollResult[] = [];
+    for (const emp of db.employees) {
+      const monthSet = monthsByEmpId.get(emp.id);
+      if (!monthSet || monthSet.size === 0) continue;
+
+      const sortedMonths = Array.from(monthSet).sort((a, b) => b - a);
+      const empWorkshop = workshopById.get(emp.workshopId) || currentWorkshop;
+
+      for (const month of sortedMonths) {
+        const key = `${emp.id}-${month}`;
+        const finalizedRecord = finalizedByKey.get(key);
+        if (finalizedRecord?.snapshot) {
+          results.push({
+            ...finalizedRecord.snapshot,
+            isFinalized: true,
+            finalizedAt: finalizedRecord.finalizedAt,
+          });
+          continue;
+        }
+
+        const resolvedAssignment = resolveContractAssignmentForPeriod(
+          emp,
+          selectedYear,
+          month
+        );
+        const resolvedContract = resolveContractForPeriod(
+          emp,
+          db.contracts,
+          selectedYear,
+          month
+        );
+        const existingAtt = attendanceByKey.get(key);
+
+        let attForCalc: AttendanceRecord;
+        if (existingAtt) {
+          attForCalc = existingAtt;
+        } else {
+          const contractWeeklyHours = resolvedContract?.weeklyWorkHours ?? LEGAL_WEEKLY_HOURS;
+          const contractShiftPercent = resolvedContract
+            ? getShiftRotationPercent(resolvedContract.shiftRotationType)
+            : 0;
+          const contractDailyHours = getContractDailyWorkHours(resolvedContract, currentLaw, emp);
+          const contractWorkingDays = getContractWorkingDaysList(resolvedContract, emp);
+          const fallbackCalendar = calculateMonthlyDutyBreakdown({
+            year: selectedYear,
+            month,
+            dailyWorkHours: contractDailyHours,
+            workingDaysList: contractWorkingDays,
+            officialHolidayDays: 0,
+            contractStartDate:
+              resolvedAssignment?.startDate || resolvedContract?.validFrom || emp.contractStartDate,
+            contractEndDate:
+              resolvedAssignment?.endDate || resolvedContract?.validTo || emp.contractEndDate,
+            hireDate: emp.hireDate || emp.startDate,
+          });
+
+          attForCalc = {
+            id: `att-${emp.id}-${selectedYear}-${month}`,
+            employeeId: emp.id,
+            year: selectedYear,
+            month,
+            standardMonthDays: fallbackCalendar.monthDays,
+            calculationBaseDays: fallbackCalendar.monthDays,
+            weeklyWorkHours: contractWeeklyHours,
+            actualWorkDays: emp.isActive ? fallbackCalendar.employedDays : 0,
+            monthlyDutyHours: emp.isActive ? fallbackCalendar.monthlyDutyHours : 0,
+            scheduledWorkHours: emp.isActive ? fallbackCalendar.monthlyDutyHours : 0,
+            actualWorkHours: emp.isActive ? fallbackCalendar.monthlyDutyHours : 0,
+            overtimeHours: 0,
+            undertimeHours: 0,
+            missionDays: 0,
+            missionHours: 0,
+            paidLeaveDays: 0,
+            sickLeaveDays: 0,
+            unpaidLeaveDays: 0,
+            absenceDays: 0,
+            officialHolidayDays: 0,
+            weeklyPaidFridays: fallbackCalendar.calendarFridaysCount,
+            fridayWorkDays: 0,
+            fridayWorkHours: 0,
+            nightWorkHours: 0,
+            shiftWorkPercent: contractShiftPercent,
+            agreedBonus: 0,
+            otherBenefits: 0,
+            advancePayment: 0,
+            otherDeductions: 0,
+            description: `پرداخت حقوق ماه ${getMonthName(month)} ${toPersianDigits(selectedYear)} طبق قرارداد و قوانین جاری کشور`,
+          };
+        }
 
         results.push(
           calculateMonthlyPayroll({
@@ -728,24 +806,24 @@ export default function App() {
         ? prev.contracts.map((c) => (c.id === contract.id ? tagged : c))
         : [tagged, ...prev.contracts];
 
-      // اگر قالب قرارداد موجود ویرایش شده، تاریخ شروع/پایان و اسنپ‌شات قرارداد فعالِ پرسنل متصل را همگام کن
-      // (بدون دست‌زدن به تاریخ استخدام، تاریخچه جایگزین‌شده قبلی یا فیش‌های قطعی‌شده)
+      // اگر قالب قرارداد موجود ویرایش شده، مشخصات فنی اسنپ‌شات قرارداد فعالِ پرسنل متصل را همگام کن
+      // اما تاریخ شروع و پایان اختصاصی قرارداد هر شخص (در فیلد شخص و تاریخچه قرارداد) دست‌نخورده حفظ می‌شود
       const nextEmployees = exists
         ? prev.employees.map((emp) => {
             if (emp.currentContractId !== tagged.id) return emp;
             return {
               ...emp,
               contractType: tagged.contractType,
-              contractStartDate: tagged.validFrom,
-              contractEndDate: tagged.validTo,
+              contractStartDate: emp.contractStartDate || tagged.validFrom,
+              contractEndDate: emp.contractEndDate || tagged.validTo,
               contractHistory: (emp.contractHistory || []).map((h) =>
                 h.status === 'active' && h.contractId === tagged.id
                   ? {
                       ...h,
                       contractTitle: tagged.title,
                       contractCode: tagged.code,
-                      startDate: tagged.validFrom,
-                      endDate: tagged.validTo,
+                      startDate: h.startDate || tagged.validFrom,
+                      endDate: h.endDate || tagged.validTo,
                       weeklyWorkHoursSnapshot: tagged.weeklyWorkHours,
                       dailyWorkHoursSnapshot: tagged.dailyWorkHours,
                       workingDaysPerWeekSnapshot: daysList.length,
@@ -1080,13 +1158,22 @@ export default function App() {
   };
 
   const handleDeleteEmployeeWithoutHistory = (empId: string) => {
+    setDb((prev) => {
+      const hasHistory =
+        prev.attendanceRecords.some((a) => a.employeeId === empId) ||
+        prev.finalizedPayslips.some((fp) => fp.employeeId === empId);
+      if (hasHistory) {
+        return prev;
+      }
+      return {
+        ...prev,
+        employees: prev.employees.filter((e) => e.id !== empId),
+        salaryItemOverrides: prev.salaryItemOverrides.filter((ov) => ov.employeeId !== empId),
+      };
+    });
     if (selectedEmployeeId === empId) {
       setSelectedEmployeeId('');
     }
-    setDb((prev) => ({
-      ...prev,
-      employees: prev.employees.filter((e) => e.id !== empId),
-    }));
   };
 
   const handleEditFromPayslip = (empId: string, year: number, month: number) => {

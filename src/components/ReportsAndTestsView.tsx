@@ -59,7 +59,10 @@ import {
   PERSIAN_MONTHS,
   toPersianDigits,
 } from '../utils/numberToPersianWords';
-import { computePeriodReportRows } from '../utils/payslipHelpers';
+import {
+  classifyIndividualReportEarnings,
+  computePeriodReportRows,
+} from '../utils/payslipHelpers';
 import {
   downloadDataFileCrossPlatform,
   downloadIndividualPersonnelReportPdf,
@@ -315,34 +318,27 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
       toMonth: indivEffectiveToMonth,
       workshopFilter: 'all',
       fallbackLaw: currentLaw,
+      employeeIdFilter: targetEmp.id,
     });
 
-    const empRow = periodSummary.rows.find((r) => r.employee.id === targetEmp.id);
+    const empRow = periodSummary.rows[0];
     const sourceDetails = empRow ? empRow.monthlyDetails : [];
+
+    const attendanceByMonth = new Map<number, PayrollDatabaseSnapshot['attendanceRecords'][number]>();
+    for (const a of dbSnapshot.attendanceRecords) {
+      if (a.employeeId === targetEmp.id && a.year === indivYear) {
+        attendanceByMonth.set(a.month, a);
+      }
+    }
 
     const monthlyRows: IndividualMonthlyRowData[] = sourceDetails.map((detail) => {
       const m = detail.attendance.month;
-      const basePay =
-        detail.earnings.find((e) => e.code === 'BASE_WAGE')?.amount ??
-        detail.payableBaseSalary ??
-        0;
-      const allowances = detail.earnings
-        .filter((e) =>
-          ['SENIORITY', 'GROCERY', 'HOUSING', 'CHILDREN', 'MARRIAGE'].includes(e.code)
-        )
-        .reduce((s, e) => s + e.amount, 0);
-      const overtimeAndOther = detail.earnings
-        .filter(
-          (e) =>
-            !['BASE_WAGE', 'SENIORITY', 'GROCERY', 'HOUSING', 'CHILDREN', 'MARRIAGE'].includes(
-              e.code
-            )
-        )
-        .reduce((s, e) => s + e.amount, 0);
-
-      const existingAtt = dbSnapshot.attendanceRecords.find(
-        (a) => a.employeeId === targetEmp.id && a.year === indivYear && a.month === m
+      const { basePay, allowances, overtimeAndOther } = classifyIndividualReportEarnings(
+        detail.earnings,
+        detail.payableBaseSalary
       );
+
+      const existingAtt = attendanceByMonth.get(m);
       const isFinalized = Boolean(detail.isFinalized);
       const isPayslipDraft = !isFinalized && existingAtt?.payslipDraftStatus === 'draft';
       const isAttendanceFinal =
@@ -3022,10 +3018,10 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
               </div>
               <div className="space-y-1.5">
                 <h4 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
-                  طراحی و توسعه نرم‌افزار: اسلام حسنپور
+                  طراحی و توسعه نرم‌افزار: اسلام حسن‌پور
                 </h4>
                 <p className="text-xs font-bold text-[#163B6D] dark:text-sky-300">
-                  اسلام حسنپور — پزشک و مهندس نرم‌افزار
+                  اسلام حسن‌پور — پزشک و مهندس نرم‌افزار
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
                   منطبق بر قانون کار، بخشنامه‌های شورای عالی کار، سازمان تأمین اجتماعی و جدول مالیاتی پلکانی

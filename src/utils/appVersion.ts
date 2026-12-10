@@ -4,7 +4,7 @@ declare const __APP_PACKAGE_ID__: string | undefined;
 declare const __APP_SIGNING_SHA256__: string | undefined;
 
 export function computeVersionCode(versionStr: string): number {
-  const clean = String(versionStr || '1.29.0').trim().replace(/^v/i, '');
+  const clean = String(versionStr || '1.29.1').trim().replace(/^v/i, '');
   const parts = clean.split('.').map((n) => parseInt(n, 10) || 0);
   const major = parts[0] || 1;
   const minor = parts[1] || 0;
@@ -13,7 +13,7 @@ export function computeVersionCode(versionStr: string): number {
 }
 
 export const BUILD_APP_VERSION: string =
-  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : '1.29.0';
+  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : '1.29.1';
 
 export const BUILD_APP_VERSION_CODE: number =
   typeof __APP_VERSION_CODE__ !== 'undefined' && __APP_VERSION_CODE__

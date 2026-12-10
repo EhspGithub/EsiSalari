@@ -2562,7 +2562,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
       ? raw.fiscalYears
       : defaults.fiscalYears;
 
-  const isPre170 = !raw.version || raw.version < '1.7.0';
+  const isPre170 = !raw.version || compareSemver(raw.version, '1.7.0') < 0;
   const has1405 = rawFiscalYears.some((fy) => fy.year === 1405 && fy.isActive);
   const currentDefault = rawFiscalYears.find((fy) => fy.isDefault);
   const fiscalYears: FiscalYearRecord[] =
@@ -2650,11 +2650,39 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
   };
 }
 
+/**
+ * مقایسه عددی Semantic Versioning (X.Y.Z) — جلوگیری از خطای مقایسه رشته‌ای مانند '1.29.0' < '1.7.0'
+ */
+export function compareSemver(a?: string, b?: string): number {
+  const parse = (v?: string): [number, number, number] => {
+    const cleaned = String(v || '0.0.0').replace(/^v/i, '').split('-')[0];
+    const parts = cleaned.split('.').map((p) => {
+      const n = Number.parseInt(p, 10);
+      return Number.isFinite(n) && n >= 0 ? n : 0;
+    });
+    return [parts[0] || 0, parts[1] || 0, parts[2] || 0];
+  };
+  const [aMaj, aMin, aPat] = parse(a);
+  const [bMaj, bMin, bPat] = parse(b);
+  if (aMaj !== bMaj) return aMaj > bMaj ? 1 : -1;
+  if (aMin !== bMin) return aMin > bMin ? 1 : -1;
+  if (aPat !== bPat) return aPat > bPat ? 1 : -1;
+  return 0;
+}
+
 const LOCAL_STORAGE_FALLBACK_KEY = 'parsian_payroll_snapshot_fallback_v1';
+const LOCAL_STORAGE_MAX_CHARS = 3_800_000;
+
+let cachedDbPromise: Promise<IDBDatabase> | null = null;
 
 function openIndexedDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedDbPromise) {
+    return cachedDbPromise;
+  }
+
+  cachedDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof window === 'undefined' || !window.indexedDB) {
+      cachedDbPromise = null;
       reject(new Error('IndexedDB در این مرورگر پشتیبانی نمی‌شود.'));
       return;
     }
@@ -2669,13 +2697,32 @@ function openIndexedDB(): Promise<IDBDatabase> {
         }
       };
 
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-      request.onblocked = () => reject(new Error('IndexedDB blocked'));
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onclose = () => {
+          cachedDbPromise = null;
+        };
+        db.onversionchange = () => {
+          db.close();
+          cachedDbPromise = null;
+        };
+        resolve(db);
+      };
+      request.onerror = () => {
+        cachedDbPromise = null;
+        reject(request.error);
+      };
+      request.onblocked = () => {
+        cachedDbPromise = null;
+        reject(new Error('IndexedDB blocked'));
+      };
     } catch (err) {
+      cachedDbPromise = null;
       reject(err);
     }
   });
+
+  return cachedDbPromise;
 }
 
 function loadFromLocalStorageFallback(): PayrollDatabaseSnapshot | null {
@@ -2692,7 +2739,12 @@ function loadFromLocalStorageFallback(): PayrollDatabaseSnapshot | null {
 function saveToLocalStorageFallback(snapshot: PayrollDatabaseSnapshot): void {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return;
-    window.localStorage.setItem(LOCAL_STORAGE_FALLBACK_KEY, JSON.stringify(snapshot));
+    const serialized = JSON.stringify(snapshot);
+    if (serialized.length > LOCAL_STORAGE_MAX_CHARS) {
+      // دیتای حجیم (مثلاً دارای تصاویر/مهرها) در IndexedDB ذخیره می‌شود تا QuotaExceeded باعث کندی UI نشود
+      return;
+    }
+    window.localStorage.setItem(LOCAL_STORAGE_FALLBACK_KEY, serialized);
   } catch {
     // Ignore storage quota or security restrictions in restricted file:// contexts
   }
@@ -2724,13 +2776,22 @@ export async function loadDatabaseFromIndexedDB(): Promise<PayrollDatabaseSnapsh
         }
       };
       req.onerror = () => reject(req.error);
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB read transaction aborted'));
     });
   } catch {
     return loadFromLocalStorageFallback() || getDefaultSnapshot();
   }
 }
 
-export async function saveDatabaseToIndexedDB(snapshot: PayrollDatabaseSnapshot): Promise<void> {
+let isWritingSnapshot = false;
+let pendingQueuedSnapshot: PayrollDatabaseSnapshot | null = null;
+let pendingWaiters: Array<() => void> = [];
+let debounceTimerId: ReturnType<typeof setTimeout> | null = null;
+let debouncedSnapshot: PayrollDatabaseSnapshot | null = null;
+
+async function commitSingleSnapshotToIndexedDB(
+  snapshot: PayrollDatabaseSnapshot
+): Promise<void> {
   const updated: PayrollDatabaseSnapshot = {
     ...snapshot,
     version: BUILD_APP_VERSION,
@@ -2742,11 +2803,80 @@ export async function saveDatabaseToIndexedDB(snapshot: PayrollDatabaseSnapshot)
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      const req = store.put(updated, SNAPSHOT_KEY);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
+      store.put(updated, SNAPSHOT_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('IndexedDB write error'));
+      tx.onabort = () => reject(tx.error || new Error('IndexedDB write aborted'));
     });
   } catch {
-    // Already persisted via localStorage fallback when IndexedDB is unavailable
+    // در صورت بسته شدن اتصال قبلی، کش اتصال پاک می‌شود تا ذخیره بعدی اتصال تازه باز کند
+    cachedDbPromise = null;
+  }
+}
+
+/**
+ * ذخیره ایمن و ترتیبی (Serialized + Coalesced) در IndexedDB
+ * - از هم‌پوشانی و بازنویسی داده جدید با داده قدیمی (Write Race Condition) جلوگیری می‌کند
+ * - پیش از اتمام کامل تراکنش (tx.oncomplete) وضعیت ذخیره را پایان‌یافته تلقی نمی‌کند
+ */
+export async function saveDatabaseToIndexedDB(snapshot: PayrollDatabaseSnapshot): Promise<void> {
+  pendingQueuedSnapshot = snapshot;
+
+  if (isWritingSnapshot) {
+    return new Promise<void>((resolve) => {
+      pendingWaiters.push(resolve);
+    });
+  }
+
+  isWritingSnapshot = true;
+  try {
+    while (pendingQueuedSnapshot) {
+      const nextToWrite = pendingQueuedSnapshot;
+      pendingQueuedSnapshot = null;
+      await commitSingleSnapshotToIndexedDB(nextToWrite);
+    }
+  } finally {
+    isWritingSnapshot = false;
+    const waiters = pendingWaiters;
+    pendingWaiters = [];
+    for (const resolve of waiters) {
+      resolve();
+    }
+  }
+}
+
+/**
+ * زمان‌بندی ذخیره با Debounce کوتاه جهت جلوگیری از فریز شدن رابط کاربری در ویرایش‌های پی‌درپی
+ */
+export function scheduleDatabaseSave(
+  snapshot: PayrollDatabaseSnapshot,
+  delayMs = 180
+): void {
+  debouncedSnapshot = snapshot;
+  if (debounceTimerId !== null) {
+    clearTimeout(debounceTimerId);
+  }
+  debounceTimerId = setTimeout(() => {
+    debounceTimerId = null;
+    const snap = debouncedSnapshot;
+    debouncedSnapshot = null;
+    if (snap) {
+      void saveDatabaseToIndexedDB(snap);
+    }
+  }, delayMs);
+}
+
+/**
+ * تخلیه و ذخیره فوری تغییرات در صف (هنگام بستن صفحه یا خروج از تب مرورگر)
+ */
+export function flushDatabaseSave(): void {
+  if (debounceTimerId !== null) {
+    clearTimeout(debounceTimerId);
+    debounceTimerId = null;
+  }
+  if (debouncedSnapshot) {
+    const snap = debouncedSnapshot;
+    debouncedSnapshot = null;
+    void saveDatabaseToIndexedDB(snap);
   }
 }

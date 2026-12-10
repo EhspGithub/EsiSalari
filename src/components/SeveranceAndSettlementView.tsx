@@ -146,9 +146,12 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
     setTimeout(() => setNotice(null), 5000);
   };
 
-  // مجموع ذخیره سنوات تعهدشده به کل پرسنل بر مبنای قرارداد فعال هر کارمند
+  // مجموع ذخیره سنوات تعهدشده به پرسنل فعال بر مبنای سنوات تکمیل‌شده و حقوق پایه قرارداد فعال هر کارمند
   const totalSeveranceReserve = employees.reduce(
-    (sum, emp) => sum + resolveEmployeeBaseMonthly(emp) * Math.max(1, emp.previousYearsExperience),
+    (sum, emp) =>
+      emp.isActive
+        ? sum + resolveEmployeeBaseMonthly(emp) * Math.max(0, emp.previousYearsExperience || 0)
+        : sum,
     0
   );
 
@@ -165,8 +168,11 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
             </h2>
           </div>
 
-          <div className="text-xs font-bold text-white bg-white/15 px-3 py-1.5 rounded-xl border border-white/20">
-            ذخیره سنوات تعهدشده:{' '}
+          <div
+            title="مجموع ذخیره سنوات سنوات تکمیل‌شده پرسنل فعال بر مبنای حقوق پایه قرارداد جاری"
+            className="text-xs font-bold text-white bg-white/15 px-3 py-1.5 rounded-xl border border-white/20"
+          >
+            ذخیره سنوات پرسنل فعال:{' '}
             <span className="text-sky-200 tabular-nums font-extrabold">
               {formatToman(totalSeveranceReserve)} تومان
             </span>

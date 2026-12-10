@@ -44,6 +44,7 @@ import {
 } from './loanEngine';
 import {
   getJalaliMonthCalendarBreakdown,
+  getJalaliMonthLength,
   JalaliMonthCalendarBreakdown,
   normalizeWorkingDaysList,
 } from './jalaliCalendar';
@@ -3057,6 +3058,16 @@ export function calculateMonthlyPayroll(params: {
       title: 'وضعیت بیمه این قرارداد',
       text: `در قرارداد حاکم بر این دوره (${effectiveContractAssignment?.contractTitle || contract?.title || 'قرارداد دوره'})، بیمه تأمین اجتماعی اعمال نشده است؛ مبنا: ${basisText}${reasonText}.${legalSuffix}`,
       tone: effectiveInsuranceBasis === 'by_agreement' ? 'warning' : 'info',
+    });
+  }
+
+  if (employee.taxExemptionStatus === 'employer_discretion') {
+    pushExplanation({
+      key: 'tax_exemption_employer_discretion',
+      category: 'other',
+      title: 'معافیت مالیاتی با صلاحدید کارفرما',
+      text: 'وضعیت مالیاتی این شخص «معاف با صلاحدید کارفرما» تنظیم شده است؛ بنابراین کلیه اقلام حقوق و مزایای این دوره غیرمشمول مالیات محسوب و مالیات حقوق صفر محاسبه گردید.',
+      tone: 'info',
     });
   }
 
@@ -6641,9 +6652,66 @@ export function runAllTwentyTestScenarios(
       targetAutoOverridesCleaned50 &&
       payrollReverted50.taxableSalary > 0 &&
       payrollReverted50.incomeTax > 0,
-    expectedSummary:
+      expectedSummary:
       'با انتخاب «معاف با صلاحدید کارفرما»، تمام اقلام مشمول مالیات شخص به‌صورت خودکار غیرمشمول شده و مالیات صفر می‌شود؛ با بازگشت به حالت عادی، مشمولیت مالیات بازمی‌گردد و سایر پرسنل تغییر نمی‌کنند',
     actualSummary: `اقلام غیرمشمول خودکار=${targetOverridesAfterDiscretion50.length} | مالیات صلاحدید=${payrollDiscretion50.incomeTax} | مالیات پس از بازگشت به عادی=${payrollReverted50.incomeTax} | استقلال سایر پرسنل=${otherEmployeeUntouched50}`,
+  });
+
+  // -------------------------------------------------------------------------
+  // ۵۱. درج توضیح ساختاری «معاف با صلاحدید کارفرما» در فیش و صحت طول اسفند کبیسه ۱۴۰۳ (۳۰ روز) در برابر غیرکبیسه ۱۴۰۴ (۲۹ روز)
+  // -------------------------------------------------------------------------
+  const hasEmployerDiscretionExplanation51 = (payrollDiscretion50.structuredExplanations || []).some(
+    (x) => x.key === 'tax_exemption_employer_discretion'
+  );
+  const noEmployerDiscretionExplanationWhenNormal51 = !(
+    payrollReverted50.structuredExplanations || []
+  ).some((x) => x.key === 'tax_exemption_employer_discretion');
+  const leapEsfand1403Days51 = getJalaliMonthLength(1403, 12);
+  const normalEsfand1404Days51 = getJalaliMonthLength(1404, 12);
+  results.push({
+    id: 51,
+    title: '۵۱. ثبت توضیح ساختاری «معاف با صلاحدید کارفرما» در فیش حقوقی و تشخیص دقیق طول اسفند سال کبیسه ۱۴۰۳ (۳۰ روز) در برابر ۱۴۰۴ (۲۹ روز)',
+    passed:
+      hasEmployerDiscretionExplanation51 &&
+      noEmployerDiscretionExplanationWhenNormal51 &&
+      leapEsfand1403Days51 === 30 &&
+      normalEsfand1404Days51 === 29,
+    expectedSummary:
+      'توضیح ساختاری معافیت صلاحدید کارفرما صرفاً برای کارمند معاف درج شود؛ اسفند ۱۴۰۳ برابر ۳۰ روز و اسفند ۱۴۰۴ برابر ۲۹ روز باشد',
+    actualSummary: `توضیح معافیت=${hasEmployerDiscretionExplanation51} | حذف در حالت عادی=${noEmployerDiscretionExplanationWhenNormal51} | اسفند ۱۴۰۳=${leapEsfand1403Days51} روز | اسفند ۱۴۰۴=${normalEsfand1404Days51} روز`,
+  });
+
+  // -------------------------------------------------------------------------
+  // ۵۲. یکپارچگی کدهای مزایای موتور محاسباتی (base_salary، مزایای قانونی و اضافه‌کاری/سایر) با جمع حقوق ناخالص
+  // -------------------------------------------------------------------------
+  const statutoryCodes52 = new Set([
+    'seniority_base',
+    'grocery',
+    'housing',
+    'children',
+    'marriage',
+  ]);
+  const baseSum52 = payrollReverted50.earnings
+    .filter((e) => e.code === 'base_salary')
+    .reduce((s, e) => s + e.amount, 0);
+  const allowancesSum52 = payrollReverted50.earnings
+    .filter((e) => statutoryCodes52.has(e.code))
+    .reduce((s, e) => s + e.amount, 0);
+  const otherSum52 = payrollReverted50.earnings
+    .filter((e) => e.code !== 'base_salary' && !statutoryCodes52.has(e.code))
+    .reduce((s, e) => s + e.amount, 0);
+  const exactGrossMatch52 =
+    baseSum52 > 0 &&
+    allowancesSum52 > 0 &&
+    otherSum52 > 0 &&
+    baseSum52 + allowancesSum52 + otherSum52 === payrollReverted50.grossSalary;
+  results.push({
+    id: 52,
+    title: '۵۲. تفکیک دقیق کدهای مزایای فیش حقوقی (حقوق پایه، مزایای قانونی و اضافه‌کاری/سایر) و تطابق ۱۰۰٪ با جمع ناخالص',
+    passed: exactGrossMatch52,
+    expectedSummary:
+      'کدهای استاندارد base_salary و مزایای قانونی (بن، مسکن، تأهل، اولاد، پایه سنوات) شناسایی شده و مجموع سه دسته دقیقاً برابر حقوق ناخالص باشد',
+    actualSummary: `پایه=${baseSum52} | مزایای قانونی=${allowancesSum52} | سایر=${otherSum52} | ناخالص=${payrollReverted50.grossSalary}`,
   });
 
   return results;
