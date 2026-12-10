@@ -7,8 +7,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getDefaultBackupDir: () => ipcRenderer.invoke('nasim:get-default-backup-dir'),
   selectBackupDir: (currentPath) => ipcRenderer.invoke('nasim:select-backup-dir', currentPath),
   writeAutoBackupFile: (payload) => ipcRenderer.invoke('nasim:write-auto-backup-file', payload),
-  smsSaveSecret: (apiKey) => ipcRenderer.invoke('nasim:sms-save-secret', apiKey),
-  smsHasSecret: () => ipcRenderer.invoke('nasim:sms-has-secret'),
-  smsClearSecret: () => ipcRenderer.invoke('nasim:sms-clear-secret'),
+  smsSaveSecret: (apiKey, providerId) => ipcRenderer.invoke('nasim:sms-save-secret', apiKey, providerId),
+  smsHasSecret: (providerId) => ipcRenderer.invoke('nasim:sms-has-secret', providerId),
+  smsClearSecret: (providerId) => ipcRenderer.invoke('nasim:sms-clear-secret', providerId),
   smsHttpRequest: (payload) => ipcRenderer.invoke('nasim:sms-http-request', payload),
 });

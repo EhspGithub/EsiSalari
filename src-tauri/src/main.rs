@@ -216,10 +216,35 @@ const ALLOWED_SMS_HOSTS: &[&str] = &[
   "api2.ippanel.com",
   "rest.ippanel.com",
   "ippanel.com",
-  "api.kavenegar.com",
+  "farazsms.com",
+  "api.farazsms.com",
+  "modirpayamak.com",
+  "api.modirpayamak.com",
+  "tabansms.com",
+  "api.tabansms.com",
   "api.sms.ir",
+  "ws.sms.ir",
+  "sms.ir",
   "rest.payamak-panel.com",
+  "api.payamak-panel.com",
+  "console.melipayamak.com",
+  "melipayamak.com",
+  "api.kavenegar.com",
 ];
+
+fn normalize_provider_id_tauri(raw: Option<String>) -> String {
+  let id = raw.unwrap_or_else(|| "faraz_sms".to_string()).trim().to_lowercase();
+  if id.len() >= 2
+    && id.len() <= 32
+    && id
+      .chars()
+      .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+  {
+    id
+  } else {
+    "faraz_sms".to_string()
+  }
+}
 
 fn resolve_sms_vault_path() -> PathBuf {
   let base = std::env::var("APPDATA")
@@ -231,17 +256,56 @@ fn resolve_sms_vault_path() -> PathBuf {
   base.join(".nasim_sms_vault")
 }
 
-fn read_sms_secret_internal() -> Option<String> {
+fn read_sms_secrets_map_internal() -> std::collections::HashMap<String, String> {
+  let mut map = std::collections::HashMap::new();
   let path = resolve_sms_vault_path();
-  let encoded = fs::read_to_string(path).ok()?;
-  let decoded = general_purpose::STANDARD.decode(encoded.trim()).ok()?;
-  let text = String::from_utf8(decoded).ok()?;
-  let trimmed = text.trim().to_string();
-  if trimmed.len() >= 8 {
-    Some(trimmed)
-  } else {
-    None
+  if let Ok(encoded) = fs::read_to_string(path) {
+    if let Ok(decoded) = general_purpose::STANDARD.decode(encoded.trim()) {
+      if let Ok(text) = String::from_utf8(decoded) {
+        let trimmed = text.trim();
+        if trimmed.starts_with('{') {
+          if let Ok(parsed) =
+            serde_json::from_str::<std::collections::HashMap<String, String>>(trimmed)
+          {
+            return parsed;
+          }
+        }
+        if trimmed.len() >= 6 {
+          map.insert("faraz_sms".to_string(), trimmed.to_string());
+        }
+      }
+    }
   }
+  map
+}
+
+fn write_sms_secrets_map_internal(
+  map: &std::collections::HashMap<String, String>,
+) -> Result<(), String> {
+  let path = resolve_sms_vault_path();
+  let json = serde_json::to_string(map).map_err(|_| "خطا در سریال‌سازی مخزن کلید پیامک.".to_string())?;
+  let encoded = general_purpose::STANDARD.encode(json.as_bytes());
+  fs::write(&path, encoded).map_err(|_| "خطا در ذخیره‌سازی امن کلید پیامک.".to_string())
+}
+
+fn read_sms_secret_internal(provider_id: Option<String>) -> Option<String> {
+  let pid = normalize_provider_id_tauri(provider_id);
+  let map = read_sms_secrets_map_internal();
+  if let Some(val) = map.get(&pid) {
+    let t = val.trim();
+    if t.len() >= 6 {
+      return Some(t.to_string());
+    }
+  }
+  if (pid == "ippanel" || pid == "modirpayamak" || pid == "tabannegar") {
+    if let Some(val) = map.get("faraz_sms") {
+      let t = val.trim();
+      if t.len() >= 6 {
+        return Some(t.to_string());
+      }
+    }
+  }
+  None
 }
 
 fn validate_sms_url_tauri(raw_url: &str) -> Result<String, String> {
@@ -262,26 +326,29 @@ fn validate_sms_url_tauri(raw_url: &str) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn save_sms_credential(api_key: String) -> Result<bool, String> {
+fn save_sms_credential(api_key: String, provider_id: Option<String>) -> Result<bool, String> {
   let cleaned = api_key.trim();
-  if cleaned.len() < 8 {
-    return Err("کلید دسترسی باید حداقل ۸ کاراکتر باشد.".to_string());
+  if cleaned.len() < 6 {
+    return Err("کلید دسترسی / رمز وب‌سرویس باید حداقل ۶ کاراکتر باشد.".to_string());
   }
-  let path = resolve_sms_vault_path();
-  let encoded = general_purpose::STANDARD.encode(cleaned.as_bytes());
-  fs::write(&path, encoded).map_err(|_| "خطا در ذخیره‌سازی امن کلید پیامک.".to_string())?;
+  let pid = normalize_provider_id_tauri(provider_id);
+  let mut map = read_sms_secrets_map_internal();
+  map.insert(pid, cleaned.to_string());
+  write_sms_secrets_map_internal(&map)?;
   Ok(true)
 }
 
 #[tauri::command]
-fn has_sms_credential() -> bool {
-  read_sms_secret_internal().is_some()
+fn has_sms_credential(provider_id: Option<String>) -> bool {
+  read_sms_secret_internal(provider_id).is_some()
 }
 
 #[tauri::command]
-fn clear_sms_credential() -> bool {
-  let path = resolve_sms_vault_path();
-  let _ = fs::remove_file(path);
+fn clear_sms_credential(provider_id: Option<String>) -> bool {
+  let pid = normalize_provider_id_tauri(provider_id);
+  let mut map = read_sms_secrets_map_internal();
+  map.remove(&pid);
+  let _ = write_sms_secrets_map_internal(&map);
   true
 }
 
@@ -290,15 +357,19 @@ fn sms_http_request(
   url: String,
   method: String,
   body_json: Option<String>,
+  provider_id: Option<String>,
+  auth_mode: Option<String>,
+  custom_header_name: Option<String>,
+  username: Option<String>,
 ) -> SmsHttpResponse {
-  let secret = match read_sms_secret_internal() {
+  let secret = match read_sms_secret_internal(provider_id) {
     Some(s) => s,
     None => {
       return SmsHttpResponse {
         ok: false,
         status: 401,
         body_text: String::new(),
-        error: Some("کلید دسترسی (API Key) سرویس پیامکی ثبت نشده است.".to_string()),
+        error: Some("کلید دسترسی (API Key) یا رمز وب‌سرویس ثبت نشده است.".to_string()),
       };
     }
   };
@@ -315,24 +386,64 @@ fn sms_http_request(
     }
   };
 
+  let mode = auth_mode.unwrap_or_else(|| "authorization_header".to_string());
+
   let agent = ureq::AgentBuilder::new()
     .timeout(std::time::Duration::from_secs(15))
     .build();
 
   let req_result = if method.eq_ignore_ascii_case("POST") {
-    let payload = body_json.unwrap_or_else(|| "{}".to_string());
-    agent
+    let mut payload = body_json.unwrap_or_else(|| "{}".to_string());
+    if mode == "body_password" {
+      if let Ok(mut json_val) = serde_json::from_str::<serde_json::Value>(&payload) {
+        if let Some(obj) = json_val.as_object_mut() {
+          if let Some(u) = username {
+            if !u.trim().is_empty() {
+              obj.insert(
+                "username".to_string(),
+                serde_json::Value::String(u.trim().to_string()),
+              );
+            }
+          }
+          obj.insert("password".to_string(), serde_json::Value::String(secret.clone()));
+          if let Ok(updated) = serde_json::to_string(&json_val) {
+            payload = updated;
+          }
+        }
+      }
+    }
+    let mut req = agent
       .post(&safe_url)
-      .set("Authorization", &secret)
       .set("Content-Type", "application/json")
-      .set("Accept", "application/json")
-      .send_string(&payload)
+      .set("Accept", "application/json");
+    if mode == "x_api_key_header" {
+      req = req.set("X-API-KEY", &secret);
+    } else if mode == "custom_header" {
+      if let Some(hdr) = custom_header_name {
+        let h = hdr.trim();
+        if !h.is_empty() {
+          req = req.set(h, &secret);
+        }
+      }
+    } else if mode != "body_password" {
+      req = req.set("Authorization", &secret);
+    }
+    req.send_string(&payload)
   } else {
-    agent
-      .get(&safe_url)
-      .set("Authorization", &secret)
-      .set("Accept", "application/json")
-      .call()
+    let mut req = agent.get(&safe_url).set("Accept", "application/json");
+    if mode == "x_api_key_header" {
+      req = req.set("X-API-KEY", &secret);
+    } else if mode == "custom_header" {
+      if let Some(hdr) = custom_header_name {
+        let h = hdr.trim();
+        if !h.is_empty() {
+          req = req.set(h, &secret);
+        }
+      }
+    } else if mode != "body_password" {
+      req = req.set("Authorization", &secret);
+    }
+    req.call()
   };
 
   match req_result {

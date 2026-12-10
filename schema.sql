@@ -1,5 +1,5 @@
 -- ============================================================================
--- اپلیکیشن حقوق و دستمزد نسیم (Nasim Payroll System v1.30.0)
+-- اپلیکیشن حقوق و دستمزد نسیم (Nasim Payroll System v1.31.0)
 -- ساختار استاندارد پایگاه داده رابطه‌ای SQLite ویژه نسخه‌های نصبی ویندوز و موبایل
 -- شامل تفکیک الگوی قرارداد از تاریخ تخصیص پرسنل، قراردادهای چندساله با تطبیق خودکار قوانین سالانه و تاریخچه مستقل قراردادهای پرسنلی
 -- ============================================================================
@@ -473,10 +473,20 @@ CREATE TABLE IF NOT EXISTS payslip_payment_revisions (
 CREATE TABLE IF NOT EXISTS sms_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     enabled INTEGER NOT NULL DEFAULT 0,
-    provider_id TEXT NOT NULL DEFAULT 'faraz_sms',
+    provider_id TEXT NOT NULL DEFAULT 'faraz_sms' CHECK (provider_id IN (
+        'faraz_sms',
+        'idehpardazan',
+        'melipayamak',
+        'ippanel',
+        'modirpayamak',
+        'tabannegar',
+        'custom_rest',
+        'other_provider'
+    )),
     api_base_url TEXT NOT NULL DEFAULT 'https://edge.ippanel.com/v1',
     username TEXT,
     sender_number TEXT,
+    provider_configs_json TEXT,
     template_text TEXT NOT NULL,
     auto_prompt_after_payment INTEGER NOT NULL DEFAULT 1,
     last_test_at TEXT,
@@ -498,7 +508,20 @@ CREATE TABLE IF NOT EXISTS sms_dispatch_logs (
     char_count INTEGER NOT NULL DEFAULT 0,
     segment_count INTEGER NOT NULL DEFAULT 1,
     provider_id TEXT NOT NULL DEFAULT 'faraz_sms',
-    status TEXT NOT NULL CHECK (status IN ('sent_to_provider', 'failed', 'pending_delivery', 'delivered')),
+    send_status TEXT NOT NULL DEFAULT 'sent' CHECK (send_status IN ('not_sent', 'sending', 'sent', 'failed')),
+    status TEXT NOT NULL CHECK (status IN (
+        'not_sent',
+        'sending',
+        'accepted_by_provider',
+        'sent_to_operator',
+        'sent_to_provider',
+        'pending_delivery',
+        'delivered',
+        'delivery_failed',
+        'failed',
+        'delivery_unknown'
+    )),
+    delivery_status_label TEXT,
     provider_message_id TEXT,
     provider_result_message TEXT,
     error_message TEXT,

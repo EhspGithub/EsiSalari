@@ -31,6 +31,7 @@ import {
 import {
   AttendanceRecord,
   CalculatedPayrollResult,
+  Employee,
   FinalizedPayslipRecord,
   FiscalYearRecord,
   PayslipStampAlignment,
@@ -52,6 +53,7 @@ import {
 import { getTodayJalaliDateString } from '../utils/jalaliCalendar';
 import {
   calculateSmsSegments,
+  describeSmsLogStatuses,
   normalizeIranianMobile,
   renderPayrollSmsTemplate,
 } from '../utils/smsService';
@@ -70,6 +72,7 @@ interface PayslipA4ViewProps {
   payroll?: CalculatedPayrollResult;
   allPayrolls?: CalculatedPayrollResult[];
   registeredYearPayrolls?: CalculatedPayrollResult[];
+  employees?: Employee[];
   finalizedPayslips?: FinalizedPayslipRecord[];
   smsSettings?: SmsSettingsConfig;
   smsHistory?: SmsDispatchLog[];
@@ -103,7 +106,7 @@ interface PayslipA4ViewProps {
   onSendPaymentSms?: (
     payroll: CalculatedPayrollResult,
     paidAtJalali: string,
-    options?: { isResend?: boolean }
+    options?: { isResend?: boolean; recipientMobileOverride?: string }
   ) => Promise<{ ok: boolean; message: string }>;
   onOpenSmsSettings?: () => void;
   attendanceRecords?: AttendanceRecord[];
@@ -114,6 +117,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   payroll: payrollProp,
   allPayrolls = [],
   registeredYearPayrolls,
+  employees = [],
   finalizedPayslips = [],
   smsSettings,
   smsHistory = [],
@@ -153,6 +157,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   const [paymentModalTarget, setPaymentModalTarget] = useState<CalculatedPayrollResult | null>(null);
   const [paymentDateInput, setPaymentDateInput] = useState<string>('');
   const [paymentNoteInput, setPaymentNoteInput] = useState<string>('');
+  const [paymentRecipientMobileInput, setPaymentRecipientMobileInput] = useState<string>('');
   const [paymentSendSmsChecked, setPaymentSendSmsChecked] = useState<boolean>(false);
   const [paymentModalError, setPaymentModalError] = useState<string | null>(null);
   const [submittingPayment, setSubmittingPayment] = useState<boolean>(false);
@@ -172,6 +177,20 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
     previousLog: SmsDispatchLog;
   } | null>(null);
   const [busySmsPayslipId, setBusySmsPayslipId] = useState<string | null>(null);
+
+  // نقشه زنده پرسنل بر اساس شناسه یکتا (employee.id) جهت استعلام لحظه‌ای آخرین شماره موبایل بدون تغییر در ارقام مالی فیش‌های تاریخی
+  const liveEmployeeById = useMemo(() => {
+    const map = new Map<string, Employee>();
+    for (const emp of employees) {
+      map.set(emp.id, emp);
+    }
+    return map;
+  }, [employees]);
+
+  const resolveLiveEmployeeMobile = (p: CalculatedPayrollResult): string => {
+    const liveEmp = liveEmployeeById.get(p.employee.id);
+    return (liveEmp?.mobile ?? p.employee.mobile ?? '').trim();
+  };
 
   // نقشه سریع فیش‌های نهایی‌شده (برای خواندن وضعیت مستقل پرداخت با پیچیدگی O(1))
   const finalizedById = useMemo(() => {
@@ -219,15 +238,24 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
     if (!p.isFinalized || finRec?.payment?.status === 'paid') {
       return;
     }
-    const mobileValid = normalizeIranianMobile(p.employee.mobile || '').valid;
+    const latestMobile = resolveLiveEmployeeMobile(p);
+    const mobileValid = normalizeIranianMobile(latestMobile).valid;
     setPaymentModalTarget(p);
     setPaymentDateInput(getTodayJalaliDateString());
     setPaymentNoteInput('');
+    setPaymentRecipientMobileInput(latestMobile);
     setPaymentSendSmsChecked(
       Boolean(smsSettings?.enabled && smsSettings.autoPromptAfterPayment && mobileValid)
     );
     setPaymentModalError(null);
   };
+
+  // همگام‌سازی خودکار شماره موبایل در مودال ثبت پرداخت در صورتی که پرونده اصلی پرسنل به‌روز شود
+  useEffect(() => {
+    if (!paymentModalTarget) return;
+    const latestMobile = resolveLiveEmployeeMobile(paymentModalTarget);
+    setPaymentRecipientMobileInput((prev) => prev || latestMobile);
+  }, [paymentModalTarget, liveEmployeeById]);
 
   const openPaymentDetailsModal = (p: CalculatedPayrollResult) => {
     const key = getPayslipKey(p);
@@ -257,10 +285,12 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
       });
       return;
     }
+    const latestMobile = resolveLiveEmployeeMobile(p);
     setBusySmsPayslipId(key);
     try {
       const res = await onSendPaymentSms(p, paidAtJalali, {
         isResend: existingLogs.length > 0,
+        recipientMobileOverride: latestMobile,
       });
       showQuickNotice(res.message, res.ok ? 'success' : 'error');
     } finally {
@@ -275,6 +305,20 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
       setPaymentModalError('لطفاً تاریخ پرداخت شمسی معتبر (مانند 1405/08/30) انتخاب یا وارد کنید.');
       return;
     }
+
+    const latestMasterMobile = resolveLiveEmployeeMobile(paymentModalTarget);
+    const destinationMobile = paymentRecipientMobileInput.trim() || latestMasterMobile;
+    if (paymentSendSmsChecked && smsSettings?.enabled) {
+      const mobileCheck = normalizeIranianMobile(destinationMobile);
+      if (!mobileCheck.valid) {
+        setPaymentModalError(
+          mobileCheck.error ||
+            'شماره موبایل مقصد پیامک معتبر نیست. لطفاً شماره ۱۱ رقمی معتبر وارد کنید یا تیک ارسال پیامک را بردارید.'
+        );
+        return;
+      }
+    }
+
     const payslipId = getPayslipKey(paymentModalTarget);
     setSubmittingPayment(true);
     setPaymentModalError(null);
@@ -295,7 +339,10 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
       if (shouldSendSms && onSendPaymentSms) {
         setBusySmsPayslipId(payslipId);
         try {
-          const smsRes = await onSendPaymentSms(targetPayroll, trimmedDate, { isResend: false });
+          const smsRes = await onSendPaymentSms(targetPayroll, trimmedDate, {
+            isResend: false,
+            recipientMobileOverride: destinationMobile,
+          });
           if (smsRes.ok) {
             showQuickNotice(
               `پرداخت حقوق «${targetPayroll.employee.fullName}» در تاریخ ${toPersianDigits(trimmedDate)} ثبت شد و پیامک اطلاع‌رسانی ارسال گردید.`
@@ -846,9 +893,17 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   const renderPaymentAndSmsModals = () => {
     const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 
+    const paymentModalMasterMobile = paymentModalTarget
+      ? resolveLiveEmployeeMobile(paymentModalTarget)
+      : '';
+    const paymentModalEffectiveMobile =
+      paymentRecipientMobileInput.trim() || paymentModalMasterMobile;
     const paymentModalMobileCheck = paymentModalTarget
-      ? normalizeIranianMobile(paymentModalTarget.employee.mobile || '')
+      ? normalizeIranianMobile(paymentModalEffectiveMobile)
       : null;
+    const isTemporaryMobileOverride =
+      Boolean(paymentRecipientMobileInput.trim()) &&
+      paymentRecipientMobileInput.trim() !== paymentModalMasterMobile;
 
     const paymentModalSmsPreview =
       paymentModalTarget && paymentSendSmsChecked
@@ -866,6 +921,9 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
     const detailFin = detailKey ? finalizedById.get(detailKey) : undefined;
     const detailPayment = detailFin?.payment;
     const detailSmsLogs = detailKey ? smsLogsByPayslipId.get(detailKey) || [] : [];
+    const detailLiveMobile = paymentDetailsTarget
+      ? resolveLiveEmployeeMobile(paymentDetailsTarget)
+      : '';
 
     return (
       <>
@@ -968,14 +1026,14 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                 />
               </div>
 
-              {/* گزینه اختیاری ارسال پیامک اطلاع‌رسانی پرداخت */}
+              {/* گزینه اختیاری ارسال پیامک اطلاع‌رسانی پرداخت + فیلد شماره موبایل مقصد (به‌روز از پرونده اصلی با امکان ویرایش موقت) */}
               {onSendPaymentSms && (
-                <div className="p-3.5 rounded-xl border border-sky-200 dark:border-sky-800/80 bg-sky-50/60 dark:bg-sky-950/25 space-y-2">
+                <div className="p-3.5 rounded-xl border border-sky-200 dark:border-sky-800/80 bg-sky-50/60 dark:bg-sky-950/25 space-y-2.5">
                   <label className="flex items-start gap-2.5 cursor-pointer">
                     <input
                       type="checkbox"
                       checked={paymentSendSmsChecked}
-                      disabled={!smsSettings?.enabled || !paymentModalMobileCheck?.valid}
+                      disabled={!smsSettings?.enabled}
                       onChange={(e) => setPaymentSendSmsChecked(e.target.checked)}
                       className="w-4 h-4 mt-0.5 rounded border-slate-300 accent-[#163B6D]"
                     />
@@ -984,16 +1042,48 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                         <MessageSquare className="w-3.5 h-3.5 text-[#163B6D] dark:text-sky-400" />
                         <span>ارسال پیامک اطلاع‌رسانی پرداخت حقوق به پرسنل</span>
                       </div>
-                      <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
-                        شماره موبایل ثبت‌شده:{' '}
-                        <strong dir="ltr" className="font-mono">
-                          {paymentModalMobileCheck?.valid
-                            ? paymentModalMobileCheck.localDisplay
-                            : paymentModalTarget.employee.mobile || 'ثبت نشده'}
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <span>شماره موبایل پرونده پرسنل (به‌روز):</span>
+                        <strong dir="ltr" className="font-mono text-slate-900 dark:text-white">
+                          {paymentModalMasterMobile || 'ثبت نشده در پرونده پرسنل'}
                         </strong>
                       </div>
                     </div>
                   </label>
+
+                  {/* فیلد شماره موبایل مقصد پیامک (به‌صورت پیش‌فرض پرشده با آخرین شماره پرونده پرسنل، با امکان ویرایش موقت برای همین ارسال) */}
+                  <div className="space-y-1 pt-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] font-extrabold text-slate-700 dark:text-slate-200">
+                        شماره موبایل مقصد پیامک (برای این ارسال)
+                      </label>
+                      {isTemporaryMobileOverride && (
+                        <button
+                          type="button"
+                          onClick={() => setPaymentRecipientMobileInput(paymentModalMasterMobile)}
+                          className="text-[10.5px] font-bold text-[#163B6D] dark:text-sky-400 hover:underline cursor-pointer"
+                        >
+                          بازگردانی به شماره پرونده ({paymentModalMasterMobile})
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="tel"
+                      dir="ltr"
+                      value={paymentRecipientMobileInput}
+                      onChange={(e) => {
+                        setPaymentRecipientMobileInput(e.target.value);
+                        if (smsSettings?.enabled && normalizeIranianMobile(e.target.value).valid) {
+                          setPaymentModalError(null);
+                        }
+                      }}
+                      placeholder="09123456789"
+                      className="w-full h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-mono font-bold text-left"
+                    />
+                    <p className="text-[10px] text-slate-500 leading-relaxed">
+                      این فیلد به‌صورت خودکار از آخرین شماره ثبت‌شده در منوی «پرسنل» خوانده می‌شود. تغییر شماره در این کادر صرفاً برای همین ارسال پیامک اعمال شده و پرونده اصلی پرسنل را تغییر نمی‌دهد.
+                    </p>
+                  </div>
 
                   {!smsSettings?.enabled && (
                     <div className="text-[11px] text-amber-800 dark:text-amber-300 font-semibold flex items-center justify-between gap-2">
@@ -1015,7 +1105,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
 
                   {smsSettings?.enabled && !paymentModalMobileCheck?.valid && (
                     <div className="text-[11px] text-rose-700 dark:text-rose-300 font-semibold">
-                      شماره موبایل معتبر برای این پرسنل ثبت نشده است (ثبت پرداخت بدون پیامک انجام می‌شود).
+                      شماره موبایل مقصد معتبر نیست؛ لطفاً یک شماره موبایل ۱۱ رقمی وارد کنید یا در منوی «پرسنل» شماره موبایل شخص را ثبت نمایید.
                     </div>
                   )}
 
@@ -1033,7 +1123,12 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                       {paymentModalSmsPreview}
                       <div className="text-[10px] text-slate-400 mt-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
                         {toPersianDigits(paymentModalSmsSegs.charCount)} کاراکتر ·{' '}
-                        {toPersianDigits(paymentModalSmsSegs.segmentCount)} پیامک
+                        {toPersianDigits(paymentModalSmsSegs.segmentCount)} پیامک · مقصد:{' '}
+                        <span dir="ltr" className="font-mono font-bold">
+                          {paymentModalMobileCheck?.valid
+                            ? paymentModalMobileCheck.localDisplay
+                            : paymentModalEffectiveMobile}
+                        </span>
                       </div>
                     </div>
                   )}
@@ -1245,11 +1340,19 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
 
               {/* وضعیت پیامک‌های اطلاع‌رسانی این فیش */}
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-extrabold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                    <MessageSquare className="w-4 h-4 text-[#163B6D] dark:text-sky-400" />
-                    <span>پیامک‌های اطلاع‌رسانی این فیش ({toPersianDigits(detailSmsLogs.length)})</span>
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-extrabold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                      <MessageSquare className="w-4 h-4 text-[#163B6D] dark:text-sky-400" />
+                      <span>پیامک‌های اطلاع‌رسانی این فیش ({toPersianDigits(detailSmsLogs.length)})</span>
+                    </span>
+                    <div className="text-[10.5px] text-slate-500 mt-0.5">
+                      شماره موبایل فعلی پرونده پرسنل:{' '}
+                      <strong dir="ltr" className="font-mono text-slate-800 dark:text-slate-200">
+                        {detailLiveMobile || 'ثبت نشده'}
+                      </strong>
+                    </div>
+                  </div>
                   {onSendPaymentSms && (
                     <button
                       type="button"
@@ -1270,30 +1373,42 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                 {detailSmsLogs.length > 0 ? (
                   <div className="space-y-1.5">
                     {detailSmsLogs.map((log) => {
-                      const st = getSmsStatusMeta(log.status);
+                      const desc = describeSmsLogStatuses(log.status, log.sendStatus);
                       return (
                         <div
                           key={log.id}
-                          className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-[11px] space-y-1"
+                          className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-[11px] space-y-1.5"
                         >
-                          <div className="flex items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="font-mono font-bold" dir="ltr">
                               {log.mobile}
                             </span>
-                            <span
-                              className={`px-2 py-0.5 rounded border text-[10px] font-bold ${st.badgeClass}`}
-                            >
-                              {st.label}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span
+                                className={`px-2 py-0.5 rounded border text-[10px] font-bold ${desc.sendBadgeClass}`}
+                              >
+                                ارسال: {desc.sendLabel}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded border text-[10px] font-bold ${desc.deliveryBadgeClass}`}
+                              >
+                                تحویل: {desc.deliveryLabel}
+                              </span>
+                            </div>
                           </div>
                           <div className="text-slate-500 text-[10.5px]">
-                            زمان: {formatIsoFa(log.sentAt)}
-                            {log.providerMessageId ? ` · شناسه: ${log.providerMessageId}` : ''}
+                            زمان ارسال: {formatIsoFa(log.sentAt)}
+                            {log.providerMessageId ? ` · شناسه پیامک: ${log.providerMessageId}` : ''}
+                            {log.deliveryCheckedAt
+                              ? ` · آخرین استعلام: ${formatIsoFa(log.deliveryCheckedAt)}`
+                              : ''}
                           </div>
                           {(log.errorMessage || log.deliveryStatusText || log.providerResultMessage) && (
                             <div
                               className={`text-[10.5px] font-semibold ${
-                                log.status === 'failed' ? 'text-rose-600' : 'text-slate-600 dark:text-slate-300'
+                                log.status === 'failed' || log.status === 'delivery_failed'
+                                  ? 'text-rose-600'
+                                  : 'text-slate-600 dark:text-slate-300'
                               }`}
                             >
                               {log.errorMessage || log.deliveryStatusText || log.providerResultMessage}

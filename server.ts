@@ -247,7 +247,7 @@ app.get('/api/laws/check-update', async (req, res) => {
 });
 
 // ============================================================================
-// API 2: Secure SMS Gateway Proxy (Faraz SMS / IPPanel Edge & Extensible REST)
+// API 2: Secure SMS Gateway Proxy (Multi-Provider Adapter & Scoped Credentials)
 // Secrets stay exclusively on the server (process.env.SMS_API_KEY or server RAM)
 // ============================================================================
 const ALLOWED_SMS_HOSTS = [
@@ -255,35 +255,63 @@ const ALLOWED_SMS_HOSTS = [
   'api2.ippanel.com',
   'rest.ippanel.com',
   'ippanel.com',
-  'api.kavenegar.com',
+  'farazsms.com',
+  'api.farazsms.com',
+  'modirpayamak.com',
+  'api.modirpayamak.com',
+  'tabansms.com',
+  'api.tabansms.com',
   'api.sms.ir',
+  'ws.sms.ir',
+  'sms.ir',
   'rest.payamak-panel.com',
+  'api.payamak-panel.com',
+  'console.melipayamak.com',
+  'melipayamak.com',
+  'api.kavenegar.com',
 ];
 
-let runtimeSmsApiKey = '';
+const runtimeSmsCredentialsByProvider: Record<string, string> = {};
 
-function resolveServerSmsApiKey(): { key: string; source: 'env' | 'server_memory' | 'none' } {
+function normalizeProviderKey(raw?: unknown): string {
+  const id = String(raw || 'faraz_sms').trim().toLowerCase();
+  return /^[a-z0-9_-]{2,32}$/.test(id) ? id : 'faraz_sms';
+}
+
+function resolveServerSmsApiKey(providerIdRaw?: unknown): {
+  key: string;
+  source: 'env' | 'server_memory' | 'none';
+} {
+  const providerId = normalizeProviderKey(providerIdRaw);
+  const specificKey = String(runtimeSmsCredentialsByProvider[providerId] || '').trim();
+  if (specificKey.length >= 6) {
+    return { key: specificKey, source: 'server_memory' };
+  }
   const envKey = String(process.env.SMS_API_KEY || '').trim();
-  if (envKey.length >= 8) {
+  if (envKey.length >= 6 && (providerId === 'faraz_sms' || providerId === 'ippanel')) {
     return { key: envKey, source: 'env' };
   }
-  if (runtimeSmsApiKey.length >= 8) {
-    return { key: runtimeSmsApiKey, source: 'server_memory' };
+  // Backward-compatible fallback for default faraz_sms key if shared IPPanel family
+  if (
+    (providerId === 'ippanel' || providerId === 'modirpayamak' || providerId === 'tabannegar') &&
+    String(runtimeSmsCredentialsByProvider.faraz_sms || '').trim().length >= 6
+  ) {
+    return { key: String(runtimeSmsCredentialsByProvider.faraz_sms).trim(), source: 'server_memory' };
   }
   return { key: '', source: 'none' };
 }
 
 function scrubSecretFromText(raw: string, secret: string): string {
   let clean = String(raw || '').trim();
-  if (secret && secret.length >= 6) {
+  if (secret && secret.length >= 5) {
     clean = clean.split(secret).join('[***]');
   }
-  clean = clean.replace(/(Bearer\s+|AccessKey\s+|Authorization[:=]\s*)[^\s"',;]+/gi, '$1[***]');
+  clean = clean.replace(/(Bearer\s+|AccessKey\s+|Authorization[:=]\s*|X-API-KEY[:=]\s*)[^\s"',;]+/gi, '$1[***]');
   return clean.slice(0, 320);
 }
 
-function validateOutboundSmsUrl(rawBaseUrl: string): { valid: boolean; normalizedUrl: string; error?: string } {
-  const candidate = String(rawBaseUrl || process.env.SMS_API_BASE_URL || 'https://edge.ippanel.com/v1')
+function validateOutboundSmsUrl(rawUrl: string): { valid: boolean; normalizedUrl: string; error?: string } {
+  const candidate = String(rawUrl || process.env.SMS_API_BASE_URL || 'https://edge.ippanel.com/v1')
     .trim()
     .replace(/\/+$/, '');
   try {
@@ -307,15 +335,20 @@ function validateOutboundSmsUrl(rawBaseUrl: string): { valid: boolean; normalize
     if (!allowed) {
       return { valid: false, normalizedUrl: '', error: `دامنه «${host}» در فهرست درگاه‌های مجاز پیامک نیست.` };
     }
-    return { valid: true, normalizedUrl: `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, '') };
+    return {
+      valid: true,
+      normalizedUrl: `${parsed.origin}${parsed.pathname}${parsed.search}`.replace(/\/+$/, ''),
+    };
   } catch {
     return { valid: false, normalizedUrl: '', error: 'فرمت آدرس API سرویس پیامکی معتبر نیست.' };
   }
 }
 
-app.get('/api/sms/status', (_req, res) => {
-  const resolved = resolveServerSmsApiKey();
+app.get('/api/sms/status', (req, res) => {
+  const providerId = normalizeProviderKey(req.query?.providerId);
+  const resolved = resolveServerSmsApiKey(providerId);
   return res.json({
+    providerId,
     hasCredential: resolved.source !== 'none',
     source: resolved.source,
     envConfigured: resolved.source === 'env',
@@ -323,34 +356,124 @@ app.get('/api/sms/status', (_req, res) => {
 });
 
 app.post('/api/sms/credentials', (req, res) => {
+  const providerId = normalizeProviderKey(req.body?.providerId);
   const apiKey = String(req.body?.apiKey || '').trim();
-  if (apiKey.length < 8 || apiKey.length > 512) {
+  if (apiKey.length < 6 || apiKey.length > 512) {
     return res.status(400).json({
       ok: false,
-      error: 'کلید دسترسی (API Key) باید بین ۸ تا ۵۱۲ کاراکتر باشد.',
+      error: 'کلید دسترسی / رمز وب‌سرویس باید بین ۶ تا ۵۱۲ کاراکتر باشد.',
     });
   }
-  runtimeSmsApiKey = apiKey;
-  const resolved = resolveServerSmsApiKey();
+  runtimeSmsCredentialsByProvider[providerId] = apiKey;
+  const resolved = resolveServerSmsApiKey(providerId);
   return res.json({
     ok: true,
+    providerId,
     hasCredential: true,
     source: resolved.source,
   });
 });
 
-app.delete('/api/sms/credentials', (_req, res) => {
-  runtimeSmsApiKey = '';
-  const resolved = resolveServerSmsApiKey();
+app.delete('/api/sms/credentials', (req, res) => {
+  const providerId = normalizeProviderKey(req.body?.providerId || req.query?.providerId);
+  delete runtimeSmsCredentialsByProvider[providerId];
+  const resolved = resolveServerSmsApiKey(providerId);
   return res.json({
     ok: true,
+    providerId,
     hasCredential: resolved.source !== 'none',
     source: resolved.source,
   });
 });
 
+// Unified multi-provider outbound proxy: injects secret server-side without ever exposing it to the client
+app.post('/api/sms/proxy-request', async (req, res) => {
+  const providerId = normalizeProviderKey(req.body?.providerId);
+  const resolved = resolveServerSmsApiKey(providerId);
+  if (!resolved.key) {
+    return res.status(400).json({
+      ok: false,
+      status: 401,
+      error: 'کلید دسترسی (API Key) یا رمز وب‌سرویس برای این سرویس‌دهنده ثبت نشده است.',
+    });
+  }
+
+  const urlCheck = validateOutboundSmsUrl(req.body?.url);
+  if (!urlCheck.valid) {
+    return res.status(400).json({ ok: false, status: 400, error: urlCheck.error });
+  }
+
+  const method = String(req.body?.method || 'GET').toUpperCase() === 'POST' ? 'POST' : 'GET';
+  const authMode = String(req.body?.authMode || 'authorization_header');
+  const customHeaderName = String(req.body?.customHeaderName || '').trim();
+  const username = String(req.body?.username || '').trim();
+
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+
+  if (authMode === 'x_api_key_header') {
+    headers['X-API-KEY'] = resolved.key;
+  } else if (authMode === 'custom_header' && /^[A-Za-z0-9-]{2,40}$/.test(customHeaderName)) {
+    headers[customHeaderName] = resolved.key;
+  } else if (authMode !== 'body_password') {
+    headers.Authorization = resolved.key;
+  }
+
+  let bodyStr: string | undefined;
+  if (method === 'POST') {
+    headers['Content-Type'] = 'application/json';
+    const rawBody =
+      req.body?.body && typeof req.body.body === 'object' ? { ...req.body.body } : {};
+    if (authMode === 'body_password') {
+      if (username) rawBody.username = username;
+      rawBody.password = resolved.key;
+    }
+    bodyStr = JSON.stringify(rawBody);
+  }
+
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    const upstream = await fetch(urlCheck.normalizedUrl, {
+      method,
+      headers,
+      body: bodyStr,
+      signal: controller.signal,
+    });
+    clearTimeout(timeout);
+
+    const rawText = await upstream.text();
+    let parsedData: any = undefined;
+    try {
+      parsedData = rawText ? JSON.parse(rawText) : undefined;
+    } catch {
+      parsedData = { raw: scrubSecretFromText(rawText, resolved.key) };
+    }
+
+    return res.json({
+      ok: upstream.ok,
+      status: upstream.status,
+      data: parsedData,
+      error: upstream.ok
+        ? undefined
+        : scrubSecretFromText(`خطای HTTP ${upstream.status} از درگاه پیامک`, resolved.key),
+    });
+  } catch (err) {
+    return res.status(502).json({
+      ok: false,
+      status: 0,
+      error: scrubSecretFromText(
+        err instanceof Error ? `خطا در ارتباط با درگاه پیامک: ${err.message}` : 'خطای ارتباطی با درگاه پیامک.',
+        resolved.key
+      ),
+    });
+  }
+});
+
 app.post('/api/sms/test-connection', async (req, res) => {
-  const resolved = resolveServerSmsApiKey();
+  const providerId = normalizeProviderKey(req.body?.providerId);
+  const resolved = resolveServerSmsApiKey(providerId);
   if (!resolved.key) {
     return res.status(400).json({
       ok: false,
@@ -406,7 +529,7 @@ app.post('/api/sms/test-connection', async (req, res) => {
       ok: true,
       creditText,
       message: creditText
-        ? `اتصال به فراز اس‌ام‌اس برقرار شد. اعتبار فعلی حساب: ${creditText}`
+        ? `اتصال به سرویس پیامکی برقرار شد. اعتبار فعلی حساب: ${creditText}`
         : 'اتصال به درگاه پیامک با موفقیت برقرار شد و کلید دسترسی معتبر است.',
     });
   } catch (err) {
@@ -421,18 +544,20 @@ app.post('/api/sms/test-connection', async (req, res) => {
 });
 
 app.post('/api/sms/send', async (req, res) => {
-  const resolved = resolveServerSmsApiKey();
+  const providerId = normalizeProviderKey(req.body?.providerId);
+  const resolved = resolveServerSmsApiKey(providerId);
   if (!resolved.key) {
     return res.status(400).json({
       ok: false,
       status: 'failed',
+      sendStatus: 'failed',
       errorMessage: 'کلید دسترسی (API Key) سرویس پیامکی ثبت نشده است.',
     });
   }
 
   const urlCheck = validateOutboundSmsUrl(req.body?.apiBaseUrl);
   if (!urlCheck.valid) {
-    return res.status(400).json({ ok: false, status: 'failed', errorMessage: urlCheck.error });
+    return res.status(400).json({ ok: false, status: 'failed', sendStatus: 'failed', errorMessage: urlCheck.error });
   }
 
   const senderNumber = String(req.body?.senderNumber || process.env.SMS_SENDER_NUMBER || '').trim();
@@ -443,6 +568,7 @@ app.post('/api/sms/send', async (req, res) => {
     return res.status(400).json({
       ok: false,
       status: 'failed',
+      sendStatus: 'failed',
       errorMessage: 'شماره خط ارسال‌کننده، شماره موبایل گیرنده یا متن پیامک معتبر نیست.',
     });
   }
@@ -484,6 +610,7 @@ app.post('/api/sms/send', async (req, res) => {
       return res.status(upstream.ok ? 400 : upstream.status).json({
         ok: false,
         status: 'failed',
+        sendStatus: 'failed',
         errorMessage: scrubSecretFromText(
           String(meta.message || `درگاه پیامک درخواست را رد کرد (کد ${upstream.status})`),
           resolved.key
@@ -502,10 +629,11 @@ app.post('/api/sms/send', async (req, res) => {
 
     return res.json({
       ok: true,
-      status: messageId ? 'pending_delivery' : 'sent_to_provider',
+      status: 'sent_to_operator',
+      sendStatus: 'sent',
       providerMessageId: messageId || undefined,
       providerResultMessage: scrubSecretFromText(
-        String(meta.message || 'پیامک با موفقیت تحویل سرویس‌دهنده شد.'),
+        String(meta.message || 'پیامک با موفقیت توسط سرویس پیامکی پذیرفته و به صف اپراتور ارسال شد.'),
         resolved.key
       ),
     });
@@ -513,6 +641,7 @@ app.post('/api/sms/send', async (req, res) => {
     return res.status(502).json({
       ok: false,
       status: 'failed',
+      sendStatus: 'failed',
       errorMessage: scrubSecretFromText(
         err instanceof Error ? `خطای شبکه هنگام ارسال پیامک: ${err.message}` : 'خطای شبکه هنگام ارسال پیامک.',
         resolved.key
@@ -522,11 +651,12 @@ app.post('/api/sms/send', async (req, res) => {
 });
 
 app.post('/api/sms/delivery-status', async (req, res) => {
-  const resolved = resolveServerSmsApiKey();
+  const providerId = normalizeProviderKey(req.body?.providerId);
+  const resolved = resolveServerSmsApiKey(providerId);
   if (!resolved.key) {
     return res.status(400).json({
       ok: false,
-      status: 'pending_delivery',
+      status: 'sent_to_operator',
       deliveryStatusText: 'کلید دسترسی سرویس پیامکی ثبت نشده است.',
     });
   }
@@ -535,7 +665,7 @@ app.post('/api/sms/delivery-status', async (req, res) => {
   if (!urlCheck.valid || !/^[A-Za-z0-9_-]{1,64}$/.test(providerMessageId)) {
     return res.status(400).json({
       ok: false,
-      status: 'pending_delivery',
+      status: 'sent_to_operator',
       deliveryStatusText: 'شناسه پیامک یا آدرس درگاه معتبر نیست.',
     });
   }
@@ -544,9 +674,9 @@ app.post('/api/sms/delivery-status', async (req, res) => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12000);
     const upstream = await fetch(
-      `${urlCheck.normalizedUrl}/api/report/new-list?message_outbox_id=${encodeURIComponent(
+      `${urlCheck.normalizedUrl}/api/report/recipients?bulk_id=${encodeURIComponent(
         providerMessageId
-      )}`,
+      )}&page=1&per_page=10`,
       {
         method: 'GET',
         headers: {
@@ -562,34 +692,42 @@ app.post('/api/sms/delivery-status', async (req, res) => {
     const lower = text.toLowerCase();
     if (!upstream.ok) {
       return res.json({
-        ok: false,
-        status: 'pending_delivery',
-        deliveryStatusText: 'وضعیت تحویل هنوز توسط اپراتور نهایی نشده است.',
+        ok: true,
+        status: 'delivery_unknown',
+        deliveryStatusText:
+          'ارسال به درگاه موفق بوده است؛ این سرویس‌دهنده گزارش تحویل نهایی گوشی (DLR) را برای این شناسه از طریق وب‌سرویس ارائه نکرد.',
       });
     }
-    if (lower.includes('delivered') || lower.includes('تحویل به گوشی')) {
+    if (lower.includes('"delivered"') || lower.includes('تحویل به گوشی') || lower.includes('"status":2')) {
       return res.json({
         ok: true,
         status: 'delivered',
-        deliveryStatusText: 'تحویل به گوشی گیرنده تأیید شد.',
+        deliveryStatusText: 'تحویل به گوشی گیرنده توسط اپراتور تأیید شد.',
       });
     }
-    if (lower.includes('failed') || lower.includes('undelivered') || lower.includes('black')) {
+    if (
+      lower.includes('"undelivered"') ||
+      lower.includes('"failed"') ||
+      lower.includes('black') ||
+      lower.includes('"status":3') ||
+      lower.includes('"status":4')
+    ) {
       return res.json({
         ok: true,
-        status: 'failed',
-        deliveryStatusText: 'عدم تحویل به گوشی گیرنده (خطای اپراتور یا مسدودی پیامک).',
+        status: 'delivery_failed',
+        deliveryStatusText: 'عدم تحویل به گوشی گیرنده (خطای مخابراتی یا مسدودی پیامک تبلیغاتی/خدماتی).',
       });
     }
     return res.json({
       ok: true,
-      status: 'pending_delivery',
-      deliveryStatusText: 'پیامک در صف اپراتور و در انتظار تأیید تحویل نهایی است.',
+      status: 'delivery_unknown',
+      deliveryStatusText:
+        'ارسال پیامک به اپراتور موفق بوده است؛ وضعیت تحویل نهایی به گوشی از طرف درگاه نامشخص گزارش شد.',
     });
   } catch (err) {
     return res.status(502).json({
       ok: false,
-      status: 'pending_delivery',
+      status: 'sent_to_operator',
       deliveryStatusText: scrubSecretFromText(
         err instanceof Error ? `خطا در استعلام تحویل: ${err.message}` : 'خطا در استعلام وضعیت تحویل.',
         resolved.key

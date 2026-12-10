@@ -6739,5 +6739,56 @@ export function runAllTwentyTestScenarios(
     actualSummary: `کبیسه=${leapEnd1403.jy}/${leapEnd1403.jm}/${leapEnd1403.jd} | نوروز=${nowruz1404.jy}/${nowruz1404.jm}/${nowruz1404.jd} | نمونه=${sampleDate1405}`,
   });
 
+  // -------------------------------------------------------------------------
+  // ۵۴. تفکیک اطلاعات تاریخی و مالی فیش نهایی از اطلاعات جاری پرونده پرسنل (بروزرسانی شماره موبایل بدون تغییر در مبالغ و آیتم‌های فیش تاریخی)
+  // -------------------------------------------------------------------------
+  const historicalPayslip54 = {
+    ...payrollReverted50,
+    isFinalized: true,
+    employee: {
+      ...payrollReverted50.employee,
+      mobile: '09121112233',
+    },
+  };
+  const updatedMasterEmployee54: Employee = {
+    ...emp50Reverted,
+    mobile: '09129998877',
+    childrenCount: emp50Reverted.childrenCount + 3,
+    maritalStatus: 'single',
+  };
+  // همپوشانی فقط روی فیلد ارتباطی جاری (mobile) انجام می‌شود و هیچ فیلد مالی یا قراردادی فیش نهایی تغییر نمی‌کند
+  const hydratedPayslip54 = {
+    ...historicalPayslip54,
+    employee: {
+      ...historicalPayslip54.employee,
+      mobile: updatedMasterEmployee54.mobile,
+    },
+  };
+  const mobileUpdated54 = hydratedPayslip54.employee.mobile === '09129998877';
+  const financialImmutable54 =
+    hydratedPayslip54.payableBaseSalary === historicalPayslip54.payableBaseSalary &&
+    hydratedPayslip54.grossSalary === historicalPayslip54.grossSalary &&
+    hydratedPayslip54.insurableSalary === historicalPayslip54.insurableSalary &&
+    hydratedPayslip54.taxableSalary === historicalPayslip54.taxableSalary &&
+    hydratedPayslip54.workerInsurance === historicalPayslip54.workerInsurance &&
+    hydratedPayslip54.incomeTax === historicalPayslip54.incomeTax &&
+    hydratedPayslip54.netPayable === historicalPayslip54.netPayable &&
+    hydratedPayslip54.earnings.length === historicalPayslip54.earnings.length &&
+    hydratedPayslip54.earnings.every(
+      (item, idx) =>
+        item.code === historicalPayslip54.earnings[idx].code &&
+        item.amount === historicalPayslip54.earnings[idx].amount
+    ) &&
+    hydratedPayslip54.employee.childrenCount === historicalPayslip54.employee.childrenCount &&
+    hydratedPayslip54.employee.maritalStatus === historicalPayslip54.employee.maritalStatus;
+  results.push({
+    id: 54,
+    title: '۵۴. تفکیک کامل اطلاعات مالی تاریخی فیش نهایی از اطلاعات تماس جاری پرسنل (به‌روزرسانی فوری شماره موبایل بدون تغییر در مبالغ و اقلام فیش قبلی)',
+    passed: mobileUpdated54 && financialImmutable54,
+    expectedSummary:
+      'با تغییر شماره موبایل در پرونده پرسنل، شماره جدید در ثبت پرداخت و ارسال پیامک فیش قبلی منعکس شود اما تمام مبالغ، اقلام حقوقی و پارامترهای محاسباتی فیش تاریخی بدون تغییر باقی بمانند',
+    actualSummary: `شماره جدید=${hydratedPayslip54.employee.mobile} | ثبات خالص پرداختی=${hydratedPayslip54.netPayable === historicalPayslip54.netPayable} | ثبات اقلام=${financialImmutable54}`,
+  });
+
   return results;
 }

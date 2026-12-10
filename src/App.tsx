@@ -81,10 +81,12 @@ import {
 import {
   calculateSmsSegments,
   checkSmsDeliveryStatus,
+  describeSmsLogStatuses,
   dispatchSmsViaGateway,
   getDefaultSmsSettings,
   normalizeIranianMobile,
   renderPayrollSmsTemplate,
+  syncActiveProviderProfile,
 } from './utils/smsService';
 import { PayslipA4View } from './components/PayslipA4View';
 import { LawsCenterView } from './components/LawsCenterView';
@@ -378,6 +380,11 @@ export default function App() {
       if (finalizedRecord?.snapshot) {
         return {
           ...finalizedRecord.snapshot,
+          // تمام ارقام مالی، کارکرد، قرارداد و وضعیت بیمه فیش نهایی منجمد می‌مانند؛ فقط شماره موبایل تماس از پرونده اصلی شخص (بر اساس شناسه یکتای emp.id) به‌روز خوانده می‌شود
+          employee: {
+            ...finalizedRecord.snapshot.employee,
+            mobile: emp.mobile,
+          },
           isFinalized: true,
           finalizedAt: finalizedRecord.finalizedAt,
         };
@@ -530,6 +537,11 @@ export default function App() {
         if (finalizedRecord?.snapshot) {
           results.push({
             ...finalizedRecord.snapshot,
+            // حفظ کامل ارقام مالی منجمد فیش صادرشده و همگام‌سازی زنده شماره موبایل از پرونده اصلی پرسنل
+            employee: {
+              ...finalizedRecord.snapshot.employee,
+              mobile: emp.mobile,
+            },
             isFinalized: true,
             finalizedAt: finalizedRecord.finalizedAt,
           });
@@ -1888,10 +1900,10 @@ export default function App() {
   const handleUpdateSmsSettings = (next: SmsSettingsConfig) => {
     setDb((prev) => ({
       ...prev,
-      smsSettings: {
+      smsSettings: syncActiveProviderProfile({
         ...getDefaultSmsSettings(),
         ...next,
-      },
+      }),
     }));
   };
 
@@ -1905,38 +1917,50 @@ export default function App() {
   const handleSendPaymentSms = async (
     payroll: CalculatedPayrollResult,
     paidAtJalali: string,
-    options?: { isResend?: boolean }
+    options?: { isResend?: boolean; recipientMobileOverride?: string }
   ): Promise<{ ok: boolean; message: string }> => {
     const activeSms = db.smsSettings || getDefaultSmsSettings();
     const payslipId = `${payroll.employee.id}-${payroll.attendance.year}-${payroll.attendance.month}`;
+    // استعلام لحظه‌ای آخرین شماره موبایل از پرونده اصلی پرسنل بر اساس شناسه یکتای شخص (با پشتیبانی از شماره مقصد ویرایش‌شده موقت برای همین ارسال)
+    const liveEmployee = db.employees.find((e) => e.id === payroll.employee.id);
+    const effectiveRawMobile =
+      (options?.recipientMobileOverride && options.recipientMobileOverride.trim()) ||
+      liveEmployee?.mobile?.trim() ||
+      payroll.employee.mobile?.trim() ||
+      '';
+
     const renderedText = renderPayrollSmsTemplate(
       activeSms.templateText,
       payroll,
       paidAtJalali
     );
     const segs = calculateSmsSegments(renderedText);
-    const mobileInfo = normalizeIranianMobile(payroll.employee.mobile || '');
+    const mobileInfo = normalizeIranianMobile(effectiveRawMobile);
     const previousAttempts = (db.smsHistory || []).filter((l) => l.payslipId === payslipId).length;
     const nowIso = new Date().toISOString();
 
     const result = await dispatchSmsViaGateway(activeSms, {
-      mobile: payroll.employee.mobile || '',
+      mobile: effectiveRawMobile,
       message: renderedText,
     });
+
+    const statusMeta = describeSmsLogStatuses(result.status, result.sendStatus);
 
     const logEntry: SmsDispatchLog = {
       id: `sms-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       payslipId,
       employeeId: payroll.employee.id,
-      employeeName: payroll.employee.fullName,
+      employeeName: liveEmployee?.fullName || payroll.employee.fullName,
       year: payroll.attendance.year,
       month: payroll.attendance.month,
-      mobile: mobileInfo.valid ? mobileInfo.localDisplay : payroll.employee.mobile || 'ثبت‌نشده',
+      mobile: mobileInfo.valid ? mobileInfo.localDisplay : effectiveRawMobile || 'ثبت‌نشده',
       message: renderedText,
       charCount: segs.charCount,
       segmentCount: segs.segmentCount,
       providerId: activeSms.providerId,
       status: result.status,
+      sendStatus: result.sendStatus,
+      deliveryStatusLabel: statusMeta.deliveryLabel,
       providerMessageId: result.providerMessageId,
       providerResultMessage: result.providerResultMessage,
       errorMessage: result.errorMessage,
@@ -1952,7 +1976,9 @@ export default function App() {
         ok: true,
         message:
           result.providerResultMessage ||
-          `پیامک اطلاع‌رسانی پرداخت برای «${payroll.employee.fullName}» به سرویس پیامکی تحویل داده شد.`,
+          `پیامک اطلاع‌رسانی پرداخت برای «${payroll.employee.fullName}» به شماره ${
+            mobileInfo.valid ? toPersianDigits(mobileInfo.localDisplay) : effectiveRawMobile
+          } با موفقیت به سرویس پیامکی ارسال شد.`,
       };
     }
 
@@ -1979,6 +2005,8 @@ export default function App() {
       message: params.message,
     });
 
+    const statusMeta = describeSmsLogStatuses(result.status, result.sendStatus);
+
     const logEntry: SmsDispatchLog = {
       id: `sms-test-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       employeeName: params.employeeName || 'گیرنده آزمایشی',
@@ -1988,6 +2016,8 @@ export default function App() {
       segmentCount: segs.segmentCount,
       providerId: activeSms.providerId,
       status: result.status,
+      sendStatus: result.sendStatus,
+      deliveryStatusLabel: statusMeta.deliveryLabel,
       providerMessageId: result.providerMessageId,
       providerResultMessage: result.providerResultMessage,
       errorMessage: result.errorMessage,
@@ -2011,17 +2041,26 @@ export default function App() {
   ): Promise<{ ok: boolean; message: string }> => {
     const activeSms = db.smsSettings || getDefaultSmsSettings();
     const nowIso = new Date().toISOString();
+    // اگر رکورد مربوط به یک پرسنل مشخص است، در صورت ثبت شماره جدید در پرونده پرسنل، آخرین شماره معتبر یا شماره ثبت‌شده در لاگ استفاده می‌شود
+    const liveEmp = log.employeeId ? db.employees.find((e) => e.id === log.employeeId) : undefined;
+    const targetMobile = liveEmp?.mobile?.trim() || log.mobile;
+    const mobileInfo = normalizeIranianMobile(targetMobile);
 
     const result = await dispatchSmsViaGateway(activeSms, {
-      mobile: log.mobile,
+      mobile: targetMobile,
       message: log.message,
     });
+
+    const statusMeta = describeSmsLogStatuses(result.status, result.sendStatus);
 
     const newLog: SmsDispatchLog = {
       ...log,
       id: `sms-resend-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      mobile: mobileInfo.valid ? mobileInfo.localDisplay : targetMobile,
       providerId: activeSms.providerId,
       status: result.status,
+      sendStatus: result.sendStatus,
+      deliveryStatusLabel: statusMeta.deliveryLabel,
       providerMessageId: result.providerMessageId,
       providerResultMessage: result.providerResultMessage,
       errorMessage: result.errorMessage,
@@ -2046,8 +2085,13 @@ export default function App() {
     log: SmsDispatchLog
   ): Promise<{ ok: boolean; message: string }> => {
     const activeSms = db.smsSettings || getDefaultSmsSettings();
-    const res = await checkSmsDeliveryStatus(activeSms, log.providerMessageId || '');
+    const res = await checkSmsDeliveryStatus(
+      activeSms,
+      log.providerMessageId || '',
+      log.providerId
+    );
     const nowIso = new Date().toISOString();
+    const statusMeta = describeSmsLogStatuses(res.status, log.sendStatus || 'sent');
 
     setDb((prev) => ({
       ...prev,
@@ -2056,9 +2100,14 @@ export default function App() {
           ? {
               ...item,
               status: res.status,
+              sendStatus: item.sendStatus || 'sent',
+              deliveryStatusLabel: statusMeta.deliveryLabel,
               deliveryStatusText: res.deliveryStatusText,
               deliveryCheckedAt: nowIso,
-              errorMessage: res.status === 'failed' ? res.deliveryStatusText : item.errorMessage,
+              errorMessage:
+                res.status === 'delivery_failed' || res.status === 'failed'
+                  ? res.deliveryStatusText
+                  : item.errorMessage,
             }
           : item
       ),
@@ -2563,6 +2612,7 @@ export default function App() {
               payroll={currentPayroll}
               allPayrolls={allPayrolls}
               registeredYearPayrolls={registeredYearPayrolls}
+              employees={db.employees}
               finalizedPayslips={db.finalizedPayslips}
               smsSettings={db.smsSettings || getDefaultSmsSettings()}
               smsHistory={db.smsHistory || []}
