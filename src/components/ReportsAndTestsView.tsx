@@ -34,12 +34,14 @@ import {
   Building2,
   Briefcase,
   MessageSquare,
+  Users,
 } from 'lucide-react';
 import {
   AnnualLaw,
   CalculatedPayrollResult,
   DemoCleanupOptions,
   DemoCleanupReport,
+  EmployeeGroup,
   FiscalYearRecord,
   PayslipStampAlignment,
   SalaryItemConfig,
@@ -91,6 +93,7 @@ export type SettingsTabId =
   | 'backup'
   | 'fiscal_years'
   | 'payslip_appearance'
+  | 'employee_groups'
   | 'sms'
   | 'guide'
   | 'about';
@@ -131,6 +134,13 @@ interface ReportsAndTestsViewProps {
   }) => Promise<{ ok: boolean; message: string }>;
   onResendSmsLog?: (log: SmsDispatchLog) => Promise<{ ok: boolean; message: string }>;
   onCheckSmsDeliveryStatus?: (log: SmsDispatchLog) => Promise<{ ok: boolean; message: string }>;
+  employeeGroups?: EmployeeGroup[];
+  onAddEmployeeGroup?: (name: string) => { ok: boolean; error?: string; group?: EmployeeGroup };
+  onUpdateEmployeeGroup?: (id: string, newName: string) => { ok: boolean; error?: string };
+  onDeleteEmployeeGroup?: (
+    id: string,
+    reassignToGroupId?: string | null
+  ) => { ok: boolean; error?: string };
 }
 
 const DEFAULT_STAMP_APPEARANCE: WorkshopPayslipAppearance = {
@@ -174,6 +184,10 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
   onSendTestSms,
   onResendSmsLog,
   onCheckSmsDeliveryStatus,
+  employeeGroups = [],
+  onAddEmployeeGroup,
+  onUpdateEmployeeGroup,
+  onDeleteEmployeeGroup,
 }) => {
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>(
     initialSettingsTab || 'backup'
@@ -280,6 +294,14 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
     isClosed: false,
     createdAt: new Date().toISOString().slice(0, 10),
   });
+
+  // وضعیت تب «ثبت گروه» پرسنل
+  const [newGroupName, setNewGroupName] = useState<string>('');
+  const [groupFormError, setGroupFormError] = useState<string | null>(null);
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [editingGroupName, setEditingGroupName] = useState<string>('');
+  const [groupDeleteTarget, setGroupDeleteTarget] = useState<EmployeeGroup | null>(null);
+  const [groupDeleteReassignId, setGroupDeleteReassignId] = useState<string>('');
 
   const demoInventory = useMemo(() => getDemoDataInventory(dbSnapshot), [dbSnapshot]);
 
@@ -1827,6 +1849,19 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
 
           <button
             type="button"
+            onClick={() => handleSelectSettingsTab('employee_groups')}
+            className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              settingsTab === 'employee_groups'
+                ? 'bg-white text-[#12335D] shadow-xs'
+                : 'text-white/90 hover:bg-white/15'
+            }`}
+          >
+            <Users className="w-4 h-4 shrink-0" />
+            <span>ثبت گروه</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => handleSelectSettingsTab('sms')}
             className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
               settingsTab === 'sms'
@@ -2989,6 +3024,344 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
         </div>
       )}
 
+      {/* تب ثبت گروه پرسنل */}
+      {settingsTab === 'employee_groups' && (
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 space-y-5">
+            <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-[#163B6D] dark:text-sky-300 flex items-center justify-center shrink-0">
+                  <Users className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                    مدیریت و ثبت گروه‌های پرسنلی
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5 max-w-2xl leading-relaxed">
+                    در این بخش می‌توانید گروه‌های پرسنلی دلخواه سازمان یا کارگاه خود را تعریف، ویرایش یا مدیریت کنید تا هنگام ثبت و ویرایش مشخصات پرسنل در فیلد «گروه» قابل انتخاب باشند.
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-[#163B6D] dark:text-sky-300 text-xs font-extrabold">
+                <span>تعداد گروه‌های ثبت‌شده:</span>
+                <span>{toPersianDigits(employeeGroups.length)}</span>
+              </span>
+            </div>
+
+            {/* فرم ایجاد گروه جدید */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                setGroupFormError(null);
+                const trimmed = newGroupName.trim();
+                if (!trimmed) {
+                  setGroupFormError('لطفاً نام گروه را وارد کنید.');
+                  return;
+                }
+                if (!onAddEmployeeGroup) return;
+                const res = onAddEmployeeGroup(trimmed);
+                if (!res.ok) {
+                  setGroupFormError(res.error || 'خطا در ثبت گروه.');
+                  return;
+                }
+                setNewGroupName('');
+                notify(`گروه «${trimmed}» با موفقیت ثبت شد.`);
+              }}
+              className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-3"
+            >
+              <label
+                htmlFor="new-employee-group-name"
+                className="block text-xs font-extrabold text-slate-800 dark:text-slate-200"
+              >
+                ثبت گروه جدید
+              </label>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                <input
+                  id="new-employee-group-name"
+                  type="text"
+                  value={newGroupName}
+                  onChange={(e) => {
+                    setNewGroupName(e.target.value);
+                    if (groupFormError) setGroupFormError(null);
+                  }}
+                  placeholder="نام گروه پرسنلی را وارد کنید..."
+                  className="flex-1 h-10 px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+                <button
+                  type="submit"
+                  className="inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-extrabold shadow-xs cursor-pointer shrink-0"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>ثبت گروه</span>
+                </button>
+              </div>
+              {groupFormError && (
+                <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs font-bold flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>{groupFormError}</span>
+                </div>
+              )}
+            </form>
+
+            {/* فهرست گروه‌های ثبت‌شده */}
+            {employeeGroups.length === 0 ? (
+              <div className="p-8 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/30 text-center space-y-2">
+                <div className="w-11 h-11 rounded-2xl bg-slate-200/70 dark:bg-slate-800 text-slate-500 flex items-center justify-center mx-auto">
+                  <Users className="w-5 h-5" />
+                </div>
+                <div className="text-xs sm:text-sm font-extrabold text-slate-700 dark:text-slate-200">
+                  هنوز هیچ گروه پرسنلی ثبت نشده است
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
+                  از فرم بالا اولین گروه پرسنلی را ایجاد کنید تا در فرم ثبت و ویرایش مشخصات پرسنل قابل انتخاب باشد.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+                <table className="w-full text-xs text-right">
+                  <thead className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-extrabold border-b border-slate-200 dark:border-slate-700">
+                    <tr>
+                      <th className="py-3 px-3.5 w-14 text-center">ردیف</th>
+                      <th className="py-3 px-3.5">نام گروه</th>
+                      <th className="py-3 px-3.5 text-center w-40">تعداد پرسنل عضو</th>
+                      <th className="py-3 px-3.5 text-center w-48">عملیات</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {employeeGroups.map((grp, idx) => {
+                      const memberCount = dbSnapshot.employees.filter(
+                        (emp) => emp.groupId === grp.id
+                      ).length;
+                      const isEditing = editingGroupId === grp.id;
+
+                      return (
+                        <tr
+                          key={grp.id}
+                          className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                        >
+                          <td className="py-3 px-3.5 text-center font-bold text-slate-500 tabular-nums">
+                            {toPersianDigits(idx + 1)}
+                          </td>
+                          <td className="py-3 px-3.5">
+                            {isEditing ? (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <input
+                                  type="text"
+                                  value={editingGroupName}
+                                  onChange={(e) => {
+                                    setEditingGroupName(e.target.value);
+                                    if (groupFormError) setGroupFormError(null);
+                                  }}
+                                  className="flex-1 min-w-[180px] h-9 px-3 rounded-lg border border-blue-400 dark:border-blue-600 bg-white dark:bg-slate-900 text-xs font-extrabold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                  autoFocus
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const trimmed = editingGroupName.trim();
+                                    if (!trimmed) {
+                                      setGroupFormError('نام گروه نمی‌تواند خالی باشد.');
+                                      return;
+                                    }
+                                    if (!onUpdateEmployeeGroup) return;
+                                    const res = onUpdateEmployeeGroup(grp.id, trimmed);
+                                    if (!res.ok) {
+                                      setGroupFormError(res.error || 'خطا در ویرایش نام گروه.');
+                                      return;
+                                    }
+                                    setEditingGroupId(null);
+                                    setEditingGroupName('');
+                                    setGroupFormError(null);
+                                    notify(
+                                      `نام گروه به «${trimmed}» تغییر یافت و برای پرسنل عضو به‌روزرسانی شد.`
+                                    );
+                                  }}
+                                  className="px-3 h-9 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                                >
+                                  ذخیره
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingGroupId(null);
+                                    setEditingGroupName('');
+                                    setGroupFormError(null);
+                                  }}
+                                  className="px-3 h-9 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                                >
+                                  انصراف
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="font-extrabold text-slate-900 dark:text-white text-xs sm:text-sm">
+                                {grp.name}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-3.5 text-center">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold tabular-nums ${
+                                memberCount > 0
+                                  ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800/60'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                              }`}
+                            >
+                              {toPersianDigits(memberCount)} نفر
+                            </span>
+                          </td>
+                          <td className="py-3 px-3.5 text-center">
+                            <div className="inline-flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingGroupId(grp.id);
+                                  setEditingGroupName(grp.name);
+                                  setGroupFormError(null);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-bold text-[11px] cursor-pointer"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                                <span>ویرایش</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setGroupDeleteTarget(grp);
+                                  setGroupDeleteReassignId('');
+                                  setGroupFormError(null);
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-bold text-[11px] cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>حذف</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* مودال تأیید حذف گروه با مدیریت امن پرسنل عضو */}
+          {groupDeleteTarget && (
+            <div
+              className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+              onClick={() => setGroupDeleteTarget(null)}
+            >
+              <div
+                className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 max-w-md w-full p-5 space-y-4 shadow-xl"
+                onClick={(e) => e.stopPropagation()}
+              >
+                {(() => {
+                  const memberEmployees = dbSnapshot.employees.filter(
+                    (emp) => emp.groupId === groupDeleteTarget.id
+                  );
+                  const otherGroups = employeeGroups.filter(
+                    (g) => g.id !== groupDeleteTarget.id
+                  );
+                  return (
+                    <>
+                      <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-9 h-9 rounded-xl bg-rose-100 dark:bg-rose-950/70 text-rose-600 flex items-center justify-center shrink-0">
+                            <AlertTriangle className="w-5 h-5" />
+                          </div>
+                          <div>
+                            <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                              حذف گروه «{groupDeleteTarget.name}»
+                            </h4>
+                            <p className="text-[11px] text-slate-500 mt-0.5">
+                              تأیید عملیات حذف گروه پرسنلی
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setGroupDeleteTarget(null)}
+                          className="w-7 h-7 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-600 flex items-center justify-center cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      {memberEmployees.length > 0 ? (
+                        <div className="space-y-3 text-xs">
+                          <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 space-y-1.5">
+                            <div className="font-extrabold">
+                              توجه: {toPersianDigits(memberEmployees.length)} نفر از پرسنل عضو این گروه هستند.
+                            </div>
+                            <p className="text-[11px] leading-relaxed">
+                              حذف گروه هیچ‌یک از اطلاعات پرسنل، قراردادها، کارکرد یا فیش‌های حقوقی را حذف نمی‌کند. می‌توانید گروه این افراد را خالی کنید یا آن‌ها را به گروه دیگری منتقل نمایید:
+                            </p>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <label className="block font-bold text-slate-700 dark:text-slate-200">
+                              وضعیت گروه برای {toPersianDigits(memberEmployees.length)} پرسنل عضو پس از حذف:
+                            </label>
+                            <select
+                              value={groupDeleteReassignId}
+                              onChange={(e) => setGroupDeleteReassignId(e.target.value)}
+                              className="w-full h-10 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-slate-900 dark:text-white"
+                            >
+                              <option value="">بدون گروه (برداشتن انتساب گروه از این پرسنل)</option>
+                              {otherGroups.map((og) => (
+                                <option key={og.id} value={og.id}>
+                                  انتقال به گروه: {og.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                          هیچ پرسنلی به گروه «{groupDeleteTarget.name}» متصل نیست. آیا از حذف این گروه اطمینان دارید؟
+                        </p>
+                      )}
+
+                      <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                        <button
+                          type="button"
+                          onClick={() => setGroupDeleteTarget(null)}
+                          className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                        >
+                          انصراف
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!onDeleteEmployeeGroup) return;
+                            const targetName = groupDeleteTarget.name;
+                            const res = onDeleteEmployeeGroup(
+                              groupDeleteTarget.id,
+                              groupDeleteReassignId || null
+                            );
+                            if (res.ok) {
+                              setGroupDeleteTarget(null);
+                              setGroupDeleteReassignId('');
+                              notify(`گروه «${targetName}» با موفقیت حذف شد.`);
+                            } else {
+                              setGroupFormError(res.error || 'خطا در حذف گروه.');
+                            }
+                          }}
+                          className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold cursor-pointer"
+                        >
+                          تأیید و حذف گروه
+                        </button>
+                      </div>
+                    </>
+                  );
+                })()}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* تب تنظیمات پیامک (SMS) و تاریخچه ارسال */}
       {settingsTab === 'sms' && onUpdateSmsSettings && onSendTestSms && onResendSmsLog && onCheckSmsDeliveryStatus && (
         <SmsSettingsView
@@ -3023,7 +3396,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                 </div>
                 <div>
                   <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
-                    اپلیکیشن حقوق و دستمزد نسیم
+                    حقوق و دستمزد نسیم
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                     مدیریت چندکارگاهی پرسنل، قراردادها، کارکرد، مساعده و وام، محاسبه قانونی حقوق و صدور فیش ۹بخشی

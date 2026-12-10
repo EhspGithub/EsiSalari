@@ -91,29 +91,13 @@ export const getSmsStatusMeta = (
 ): { label: string; badgeClass: string } => {
   switch (status) {
     case 'delivered':
-      return {
-        label: 'تحویل داده شده به گیرنده',
-        badgeClass:
-          'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800',
-      };
     case 'delivery_unknown':
-      return {
-        label: 'ارسال موفق؛ وضعیت تحویل نامشخص',
-        badgeClass:
-          'bg-teal-100 text-teal-800 border-teal-200 dark:bg-teal-950/60 dark:text-teal-300 dark:border-teal-800',
-      };
-    case 'delivery_failed':
-      return {
-        label: 'تحویل ناموفق به گوشی',
-        badgeClass:
-          'bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800',
-      };
     case 'accepted_by_provider':
     case 'sent_to_provider':
     case 'sent_to_operator':
     case 'pending_delivery':
       return {
-        label: 'ارسال موفق به سرویس پیامکی',
+        label: 'پیامک ارسال موفق',
         badgeClass:
           'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800',
       };
@@ -129,12 +113,13 @@ export const getSmsStatusMeta = (
         badgeClass:
           'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
       };
+    case 'delivery_failed':
     case 'failed':
     default:
       return {
-        label: 'ارسال ناموفق',
+        label: 'پیامک ارسال ناموفق',
         badgeClass:
-          'bg-rose-100 text-rose-800 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800',
+          'bg-rose-100 text-rose-700 border-rose-300 dark:bg-rose-950/70 dark:text-rose-300 dark:border-rose-800',
       };
   }
 };

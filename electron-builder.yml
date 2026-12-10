@@ -21,7 +21,7 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: اپلیکیشن حقوق و دستمزد نسیم
+  shortcutName: حقوق و دستمزد نسیم
   installerIcon: electron/icon.ico
   uninstallerIcon: electron/icon.ico
   installerHeaderIcon: electron/icon.ico

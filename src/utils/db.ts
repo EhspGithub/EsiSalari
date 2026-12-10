@@ -6,6 +6,7 @@ import {
   DemoCleanupReport,
   Employee,
   EmployeeContractAssignment,
+  EmployeeGroup,
   EmployeeLoan,
   EmployeeSalaryItemOverride,
   EmploymentContractTemplate,
@@ -40,6 +41,8 @@ export interface PayrollDatabaseSnapshot {
   workshops: Workshop[];
   contracts: EmploymentContractTemplate[];
   employees: Employee[];
+  /** گروه‌های پرسنلی تعریف‌شده توسط کاربر در تب «ثبت گروه» منوی تنظیمات */
+  employeeGroups?: EmployeeGroup[];
   annualLaws: Record<number, AnnualLaw>;
   salaryItemConfigs: SalaryItemConfig[];
   salaryItemConfigsByYear?: Record<number, SalaryItemConfig[]>;
@@ -2006,6 +2009,7 @@ export function getDefaultSnapshot(): PayrollDatabaseSnapshot {
     workshops: defaultWorkshops,
     contracts: defaultContracts,
     employees: defaultEmployees,
+    employeeGroups: [],
     annualLaws: JSON.parse(JSON.stringify(INITIAL_LAWS)),
     salaryItemConfigs: INITIAL_SALARY_ITEM_CONFIGS.map((c) => ({ ...c })),
     salaryItemOverrides: [],
@@ -2526,11 +2530,15 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
       };
     }
 
+    const normalizedGroupId =
+      typeof emp.groupId === 'string' && emp.groupId.trim() ? emp.groupId.trim() : undefined;
+
     return {
       ...emp,
       firstName: splitName.firstName,
       lastName: splitName.lastName,
       workshopId: hasExplicitEmptyWorkshop ? '' : ws?.id || emp.workshopId || '',
+      ...(normalizedGroupId ? { groupId: normalizedGroupId } : { groupId: undefined }),
       currentContractId: assignedContract?.id || '',
       contractStartDate: start,
       contractEndDate: end,
@@ -2539,6 +2547,33 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
       isSeedData: inferredSeed,
     };
   });
+
+  // مهاجرت گروه‌های پرسنلی تعریف‌شده توسط کاربر (با حفظ کامل شناسه‌ها و جلوگیری از نام‌های تکراری)
+  const rawEmployeeGroups = Array.isArray(raw.employeeGroups) ? raw.employeeGroups : [];
+  const seenGroupIds = new Set<string>();
+  const seenGroupNames = new Set<string>();
+  const migratedEmployeeGroups: EmployeeGroup[] = [];
+  for (const grp of rawEmployeeGroups) {
+    if (!grp || typeof grp !== 'object') continue;
+    const trimmedName = typeof grp.name === 'string' ? grp.name.trim() : '';
+    const trimmedId = typeof grp.id === 'string' ? grp.id.trim() : '';
+    if (!trimmedName || !trimmedId) continue;
+    const normalizedNameKey = trimmedName.replace(/\s+/g, ' ').toLowerCase();
+    if (seenGroupIds.has(trimmedId) || seenGroupNames.has(normalizedNameKey)) continue;
+    seenGroupIds.add(trimmedId);
+    seenGroupNames.add(normalizedNameKey);
+    migratedEmployeeGroups.push({
+      id: trimmedId,
+      name: trimmedName,
+      createdAt:
+        typeof grp.createdAt === 'string' && grp.createdAt.trim()
+          ? grp.createdAt.trim()
+          : new Date().toISOString(),
+      ...(typeof grp.updatedAt === 'string' && grp.updatedAt.trim()
+        ? { updatedAt: grp.updatedAt.trim() }
+        : {}),
+    });
+  }
 
   // مهاجرت سال‌های مالی (حفظ تمام سال‌های موجود و پشتیبانی از افزودن سال‌های جدید مانند ۱۴۰۶)
   const rawAnnualLaws = raw.annualLaws
@@ -2644,6 +2679,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
     workshops,
     contracts,
     employees: migratedEmployees,
+    employeeGroups: migratedEmployeeGroups,
     annualLaws,
     salaryItemConfigs: migratedConfigs,
     salaryItemConfigsByYear,

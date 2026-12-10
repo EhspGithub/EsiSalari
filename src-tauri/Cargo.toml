@@ -1,7 +1,7 @@
 [package]
 name = "nasim-payroll-tauri"
-version = "1.31.0"
-description = "اپلیکیشن حقوق و دستمزد نسیم (نسخه دسکتاپ Tauri 2)"
+version = "1.32.0"
+description = "حقوق و دستمزد نسیم"
 authors = ["Dr. Eng. Hasanpour"]
 license = "MIT"
 repository = "https://github.com/EhspGithub/EsiSalari"

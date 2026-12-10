@@ -34,6 +34,7 @@ import {
   DemoCleanupReport,
   Employee,
   EmployeeContractAssignment,
+  EmployeeGroup,
   EmployeeLoan,
   EmployeeSalaryItemOverride,
   EmploymentContractTemplate,
@@ -935,6 +936,102 @@ export default function App() {
       };
     });
     setSelectedEmployeeId(emp.id);
+  };
+
+  // مدیریت گروه‌های پرسنلی (تعریف، ویرایش نام، حذف امن بدون حذف پرسنل)
+  const handleAddEmployeeGroup = (
+    name: string
+  ): { ok: boolean; error?: string; group?: EmployeeGroup } => {
+    const trimmed = name.trim();
+    if (!trimmed) {
+      return { ok: false, error: 'لطفاً نام گروه را وارد کنید.' };
+    }
+    const normalized = trimmed.replace(/\s+/g, ' ');
+    const currentGroups = db.employeeGroups || [];
+    if (
+      currentGroups.some(
+        (g) => g.name.trim().replace(/\s+/g, ' ').toLowerCase() === normalized.toLowerCase()
+      )
+    ) {
+      return {
+        ok: false,
+        error: `گروهی با نام «${normalized}» قبلاً ثبت شده است. امکان ثبت نام تکراری وجود ندارد.`,
+      };
+    }
+    const newGroup: EmployeeGroup = {
+      id: `grp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      name: normalized,
+      createdAt: new Date().toISOString().slice(0, 10),
+    };
+    setDb((prev) => ({
+      ...prev,
+      employeeGroups: [...(prev.employeeGroups || []), newGroup],
+    }));
+    return { ok: true, group: newGroup };
+  };
+
+  const handleUpdateEmployeeGroup = (
+    id: string,
+    newName: string
+  ): { ok: boolean; error?: string } => {
+    const trimmed = newName.trim();
+    if (!trimmed) {
+      return { ok: false, error: 'نام گروه نمی‌تواند خالی باشد.' };
+    }
+    const normalized = trimmed.replace(/\s+/g, ' ');
+    const currentGroups = db.employeeGroups || [];
+    if (
+      currentGroups.some(
+        (g) =>
+          g.id !== id &&
+          g.name.trim().replace(/\s+/g, ' ').toLowerCase() === normalized.toLowerCase()
+      )
+    ) {
+      return {
+        ok: false,
+        error: `گروه دیگری با نام «${normalized}» وجود دارد.`,
+      };
+    }
+    setDb((prev) => ({
+      ...prev,
+      employeeGroups: (prev.employeeGroups || []).map((g) =>
+        g.id === id
+          ? {
+              ...g,
+              name: normalized,
+              updatedAt: new Date().toISOString().slice(0, 10),
+            }
+          : g
+      ),
+    }));
+    return { ok: true };
+  };
+
+  const handleDeleteEmployeeGroup = (
+    id: string,
+    reassignToGroupId?: string | null
+  ): { ok: boolean; error?: string } => {
+    setDb((prev) => {
+      const nextGroups = (prev.employeeGroups || []).filter((g) => g.id !== id);
+      const validReassignId =
+        reassignToGroupId && nextGroups.some((g) => g.id === reassignToGroupId)
+          ? reassignToGroupId
+          : undefined;
+      const nextEmployees = prev.employees.map((emp) =>
+        emp.groupId === id
+          ? {
+              ...emp,
+              groupId: validReassignId,
+            }
+          : emp
+      );
+      return {
+        ...prev,
+        employeeGroups: nextGroups,
+        employees: nextEmployees,
+      };
+    });
+    return { ok: true };
   };
 
   const handleChangeEmployeeContract = (
@@ -2150,7 +2247,7 @@ export default function App() {
     shortTitle: string;
     icon: React.FC<{ className?: string }>;
   }> = [
-    { id: 'personnel', order: 1, label: 'پرسنل', shortTitle: 'پرسنل', icon: Users },
+    { id: 'personnel', order: 1, label: 'پرسنل و اشخاص', shortTitle: 'پرسنل و اشخاص', icon: Users },
     { id: 'workshops', order: 2, label: 'تعریف کارگاه', shortTitle: 'تعریف کارگاه', icon: Building2 },
     { id: 'contracts', order: 3, label: 'تعریف قراردادها', shortTitle: 'تعریف قراردادها', icon: FileSignature },
     { id: 'attendance', order: 4, label: 'ثبت کارکرد', shortTitle: 'ثبت کارکرد', icon: Clock },
@@ -2196,7 +2293,7 @@ export default function App() {
             {!sidebarCollapsed && (
               <div className="leading-tight">
                 <div className="font-extrabold text-[13px] text-white whitespace-nowrap">
-                  اپلیکیشن حقوق و دستمزد
+                  حقوق و دستمزد
                 </div>
                 <div className="font-extrabold text-sm text-sky-300 whitespace-nowrap">
                   نسیم
@@ -2400,7 +2497,7 @@ export default function App() {
                   <Calculator className="w-5 h-5 text-sky-200" />
                 </div>
                 <h1 className="text-sm sm:text-base font-extrabold tracking-tight text-white whitespace-nowrap truncate">
-                  اپلیکیشن حقوق و دستمزد نسیم
+                  حقوق و دستمزد نسیم
                 </h1>
               </div>
 
@@ -2433,6 +2530,7 @@ export default function App() {
               mode="personnel"
               workshops={db.workshops}
               employees={db.employees}
+              employeeGroups={db.employeeGroups || []}
               contracts={db.contracts}
               finalizedPayslips={db.finalizedPayslips}
               attendanceRecords={db.attendanceRecords}
@@ -2451,6 +2549,10 @@ export default function App() {
               onToggleEmployeeActive={handleToggleEmployeeActive}
               onDeleteEmployeeWithoutHistory={handleDeleteEmployeeWithoutHistory}
               onNavigateToContracts={() => handleSelectNavTab('contracts')}
+              onNavigateToGroupSettings={() => {
+                setRequestedSettingsTab('employee_groups');
+                setActiveTab('settings');
+              }}
               externalOpenEmployeeId={externalOpenEmployeeId}
             />
           )}
@@ -2460,6 +2562,7 @@ export default function App() {
               mode="workshops"
               workshops={db.workshops}
               employees={db.employees}
+              employeeGroups={db.employeeGroups || []}
               contracts={db.contracts}
               finalizedPayslips={db.finalizedPayslips}
               attendanceRecords={db.attendanceRecords}
@@ -2477,6 +2580,10 @@ export default function App() {
               onDeleteOrCancelEmployeeContractAssignment={handleDeleteOrCancelEmployeeContractAssignment}
               onToggleEmployeeActive={handleToggleEmployeeActive}
               onDeleteEmployeeWithoutHistory={handleDeleteEmployeeWithoutHistory}
+              onNavigateToGroupSettings={() => {
+                setRequestedSettingsTab('employee_groups');
+                setActiveTab('settings');
+              }}
             />
           )}
 
@@ -2683,6 +2790,10 @@ export default function App() {
               onSendTestSms={handleSendTestSms}
               onResendSmsLog={handleResendSmsLog}
               onCheckSmsDeliveryStatus={handleCheckSmsDeliveryStatus}
+              employeeGroups={db.employeeGroups || []}
+              onAddEmployeeGroup={handleAddEmployeeGroup}
+              onUpdateEmployeeGroup={handleUpdateEmployeeGroup}
+              onDeleteEmployeeGroup={handleDeleteEmployeeGroup}
             />
           )}
           </div>
@@ -2907,7 +3018,7 @@ export default function App() {
             }`}
           >
             <Users className="w-4 h-4" />
-            <span>پرسنل</span>
+            <span>پرسنل و اشخاص</span>
           </button>
           <button
             type="button"

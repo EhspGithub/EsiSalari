@@ -787,6 +787,51 @@ export function describeSmsLogStatuses(
   }
 }
 
+/**
+ * نمایش استاندارد و شفاف وضعیت پیامک مرتبط با پرداخت حقوق:
+ * - در صورت ارسال موفق: فقط عبارت «پیامک ارسال موفق» (بدون نمایش عبارت «وضعیت تحویل نامشخص»)
+ * - در صورت بروز خطا و عدم ارسال: عبارت «پیامک ارسال ناموفق» با رنگ قرمز
+ */
+export function getPaymentSmsDisplayStatus(
+  status: SmsDeliveryStatus,
+  explicitSendStatus?: SmsSendStatus
+): {
+  label: string;
+  isError: boolean;
+  badgeClass: string;
+} {
+  if (status === 'failed' || status === 'delivery_failed' || explicitSendStatus === 'failed') {
+    return {
+      label: 'پیامک ارسال ناموفق',
+      isError: true,
+      badgeClass:
+        'bg-rose-100 text-rose-700 border-rose-300 dark:bg-rose-950/70 dark:text-rose-300 dark:border-rose-800',
+    };
+  }
+  if (status === 'sending') {
+    return {
+      label: 'پیامک در حال ارسال...',
+      isError: false,
+      badgeClass:
+        'bg-sky-100 text-sky-800 border-sky-300 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800',
+    };
+  }
+  if (status === 'not_sent') {
+    return {
+      label: 'پیامک ارسال نشده',
+      isError: false,
+      badgeClass:
+        'bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+    };
+  }
+  return {
+    label: 'پیامک ارسال موفق',
+    isError: false,
+    badgeClass:
+      'bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800',
+  };
+}
+
 export function canQuerySmsLogDelivery(
   log: Pick<SmsDispatchLog, 'providerId' | 'providerMessageId' | 'status'>,
   settings?: SmsSettingsConfig

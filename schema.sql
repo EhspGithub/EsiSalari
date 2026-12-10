@@ -1,5 +1,5 @@
 -- ============================================================================
--- اپلیکیشن حقوق و دستمزد نسیم (Nasim Payroll System v1.31.0)
+-- حقوق و دستمزد نسیم (Nasim Payroll System v1.32.0)
 -- ساختار استاندارد پایگاه داده رابطه‌ای SQLite ویژه نسخه‌های نصبی ویندوز و موبایل
 -- شامل تفکیک الگوی قرارداد از تاریخ تخصیص پرسنل، قراردادهای چندساله با تطبیق خودکار قوانین سالانه و تاریخچه مستقل قراردادهای پرسنلی
 -- ============================================================================
@@ -37,6 +37,14 @@ CREATE TABLE IF NOT EXISTS workshops (
     is_active INTEGER DEFAULT 1,
     is_seed_data INTEGER DEFAULT 0,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ۱-ب. جدول گروه‌های پرسنلی تعریف‌شده توسط کاربر (Employee Groups)
+CREATE TABLE IF NOT EXISTS employee_groups (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT
 );
 
 -- ۲. جدول قراردادهای کاری (Employment Contract Templates)
@@ -79,6 +87,7 @@ CREATE TABLE IF NOT EXISTS contract_templates (
 CREATE TABLE IF NOT EXISTS employees (
     id TEXT PRIMARY KEY,
     workshop_id TEXT NOT NULL,
+    group_id TEXT,
     current_contract_id TEXT NOT NULL,
     contract_start_date TEXT NOT NULL,
     contract_end_date TEXT NOT NULL,
@@ -115,6 +124,7 @@ CREATE TABLE IF NOT EXISTS employees (
     description TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (workshop_id) REFERENCES workshops(id) ON DELETE RESTRICT,
+    FOREIGN KEY (group_id) REFERENCES employee_groups(id) ON DELETE SET NULL,
     FOREIGN KEY (current_contract_id) REFERENCES contract_templates(id) ON DELETE RESTRICT
 );
 

@@ -3,7 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const https = require('https');
 
-const APP_TITLE = 'نرم‌افزار جامع حقوق و دستمزد نسیم - نسخه ۱.۳۱.۰';
+const APP_TITLE = 'حقوق و دستمزد نسیم - نسخه ۱.۳۲.۰';
 const DEFAULT_BACKUP_FOLDER_NAME = 'Nasim Backups';
 
 function resolveDefaultBackupDir() {

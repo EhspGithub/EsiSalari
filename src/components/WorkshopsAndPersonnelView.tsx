@@ -34,6 +34,7 @@ import {
   ContractInsuranceOptions,
   Employee,
   EmployeeContractAssignment,
+  EmployeeGroup,
   EmploymentContractTemplate,
   FinalizedPayslipRecord,
   PerContractInsuranceBasis,
@@ -62,6 +63,7 @@ interface WorkshopsAndPersonnelViewProps {
   mode?: 'personnel' | 'workshops';
   workshops: Workshop[];
   employees: Employee[];
+  employeeGroups?: EmployeeGroup[];
   contracts: EmploymentContractTemplate[];
   finalizedPayslips: FinalizedPayslipRecord[];
   attendanceRecords?: AttendanceRecord[];
@@ -105,6 +107,7 @@ interface WorkshopsAndPersonnelViewProps {
   onDeleteEmployeeWithoutHistory: (empId: string) => void;
   onViewPayslipForEmployee?: (empId: string) => void;
   onNavigateToContracts?: () => void;
+  onNavigateToGroupSettings?: () => void;
   externalOpenEmployeeId?: { employeeId: string; signal: number } | null;
 }
 
@@ -112,6 +115,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   mode = 'personnel',
   workshops,
   employees,
+  employeeGroups = [],
   contracts,
   finalizedPayslips,
   attendanceRecords = [],
@@ -130,6 +134,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   onToggleEmployeeActive,
   onDeleteEmployeeWithoutHistory,
   onNavigateToContracts,
+  onNavigateToGroupSettings,
   externalOpenEmployeeId,
 }) => {
   const activeSubTab = mode;
@@ -278,6 +283,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     return {
       id: `emp-${Date.now()}`,
       workshopId: '',
+      groupId: undefined,
       currentContractId: '',
       contractStartDate: '',
       contractEndDate: '',
@@ -292,7 +298,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
       birthDate: '1374/05/12',
       maritalStatus: 'single',
       childrenCount: 0,
-      mobile: '09120000000',
+      mobile: '',
       address: 'تهران',
       educationDegree: 'کارشناسی',
       studyField: 'مهندسی',
@@ -556,6 +562,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
       lastName: splitResolved.lastName,
       fullName: combinedFullName,
       workshopId: chosenWorkshop?.id || '',
+      groupId: empForm.groupId?.trim() || undefined,
       currentContractId: chosenContract?.id || '',
       contractStartDate: derivedContractStart,
       contractEndDate: derivedContractEnd,
@@ -1159,7 +1166,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                   <Users className="w-4 h-4" />
                 </div>
                 <h2 className="text-xs sm:text-base font-extrabold text-white truncate">
-                  مدیریت پرسنل و تاریخچه قراردادها ({toPersianDigits(employees.length)} نفر)
+                  پرسنل و اشخاص ({toPersianDigits(employees.length)} نفر)
                 </h2>
               </div>
               <button
@@ -1510,6 +1517,46 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                       className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
                       required
                     />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-xs font-bold">گروه</label>
+                      {onNavigateToGroupSettings && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowAddModal(false);
+                            onNavigateToGroupSettings();
+                          }}
+                          className="text-[10.5px] font-bold text-[#163B6D] dark:text-sky-400 hover:underline cursor-pointer"
+                        >
+                          ثبت گروه در تنظیمات
+                        </button>
+                      )}
+                    </div>
+                    <select
+                      value={empForm.groupId || ''}
+                      onChange={(e) =>
+                        setEmpForm({
+                          ...empForm,
+                          groupId: e.target.value || undefined,
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                    >
+                      {employeeGroups.length === 0 ? (
+                        <option value="">بدون گروه (هنوز گروهی در تنظیمات ثبت نشده است)</option>
+                      ) : (
+                        <>
+                          <option value="">— بدون گروه / انتخاب گروه —</option>
+                          {employeeGroups.map((grp) => (
+                            <option key={grp.id} value={grp.id}>
+                              {grp.name}
+                            </option>
+                          ))}
+                        </>
+                      )}
+                    </select>
                   </div>
                   <div>
                     <label className="block text-xs font-bold mb-1">شماره بیمه تأمین اجتماعی</label>
@@ -3033,6 +3080,9 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                 {filteredEmployees.map((emp) => {
                   const ws = workshops.find((w) => w.id === emp.workshopId);
                   const cnt = contracts.find((c) => c.id === emp.currentContractId);
+                  const empGroup = emp.groupId
+                    ? employeeGroups.find((g) => g.id === emp.groupId)
+                    : undefined;
                   const split = splitPersianFullName(emp);
                   const unifiedFullName =
                     emp.fullName?.trim() || `${split.firstName} ${split.lastName}`.trim();
@@ -3044,8 +3094,13 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                         </span>
                       </td>
                       <td className="py-3 px-3 align-middle">
-                        <div className="font-extrabold text-slate-900 dark:text-white text-[13px]">
-                          {unifiedFullName}
+                        <div className="font-extrabold text-slate-900 dark:text-white text-[13px] flex flex-wrap items-center gap-1.5">
+                          <span>{unifiedFullName}</span>
+                          {empGroup && (
+                            <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                              گروه: {empGroup.name}
+                            </span>
+                          )}
                         </div>
                         <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
                           {emp.jobTitle} · کد ملی: {toPersianDigits(emp.nationalCode)}
@@ -3144,6 +3199,9 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
             {filteredEmployees.map((emp) => {
               const ws = workshops.find((w) => w.id === emp.workshopId);
               const cnt = contracts.find((c) => c.id === emp.currentContractId);
+              const empGroup = emp.groupId
+                ? employeeGroups.find((g) => g.id === emp.groupId)
+                : undefined;
               const split = splitPersianFullName(emp);
               const unifiedFullName =
                 emp.fullName?.trim() || `${split.firstName} ${split.lastName}`.trim();
@@ -3154,13 +3212,18 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/50 border border-blue-200/70 dark:border-blue-800/60 font-extrabold text-blue-700 dark:text-blue-300 text-[11px] tabular-nums">
                           کد: {toPersianDigits(emp.personnelCode)}
                         </span>
                         <span className="font-extrabold text-slate-900 dark:text-white text-sm">
                           {unifiedFullName}
                         </span>
+                        {empGroup && (
+                          <span className="px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                            گروه: {empGroup.name}
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
                         {emp.jobTitle} · کد ملی: {toPersianDigits(emp.nationalCode)}
