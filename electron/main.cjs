@@ -3,7 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const https = require('https');
 
-const APP_TITLE = 'نرم‌افزار جامع حقوق و دستمزد نسیم - نسخه ۱.۳۰.۰';
+const APP_TITLE = 'نرم‌افزار جامع حقوق و دستمزد نسیم - نسخه ۱.۳۱.۰';
 const DEFAULT_BACKUP_FOLDER_NAME = 'Nasim Backups';
 
 function resolveDefaultBackupDir() {
@@ -120,28 +120,80 @@ const ALLOWED_SMS_HOSTS = [
   'api2.ippanel.com',
   'rest.ippanel.com',
   'ippanel.com',
-  'api.kavenegar.com',
+  'farazsms.com',
+  'api.farazsms.com',
+  'modirpayamak.com',
+  'api.modirpayamak.com',
+  'tabansms.com',
+  'api.tabansms.com',
   'api.sms.ir',
+  'ws.sms.ir',
+  'sms.ir',
   'rest.payamak-panel.com',
+  'api.payamak-panel.com',
+  'console.melipayamak.com',
+  'melipayamak.com',
+  'api.kavenegar.com',
 ];
+
+function normalizeProviderIdElectron(raw) {
+  const id = String(raw || 'faraz_sms').trim().toLowerCase();
+  return /^[a-z0-9_-]{2,32}$/.test(id) ? id : 'faraz_sms';
+}
 
 function getSmsSecretFilePath() {
   return path.join(app.getPath('userData'), 'nasim-sms-cred.enc');
 }
 
-function readStoredSmsSecret() {
+function readStoredSmsSecretsMap() {
   try {
     const filePath = getSmsSecretFilePath();
-    if (!fs.existsSync(filePath)) return '';
+    if (!fs.existsSync(filePath)) return {};
     const buf = fs.readFileSync(filePath);
-    if (!buf || buf.length === 0) return '';
-    if (safeStorage && safeStorage.isEncryptionAvailable()) {
-      return safeStorage.decryptString(buf).trim();
+    if (!buf || buf.length === 0) return {};
+    const rawStr =
+      safeStorage && safeStorage.isEncryptionAvailable()
+        ? safeStorage.decryptString(buf).trim()
+        : Buffer.from(buf.toString('utf8'), 'base64').toString('utf8').trim();
+    if (!rawStr) return {};
+    if (rawStr.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(rawStr);
+        if (parsed && typeof parsed === 'object') return parsed;
+      } catch {
+        // fallback below
+      }
     }
-    return Buffer.from(buf.toString('utf8'), 'base64').toString('utf8').trim();
+    // Legacy v1.30.0 plain string secret -> map to faraz_sms
+    return { faraz_sms: rawStr };
   } catch {
-    return '';
+    return {};
   }
+}
+
+function writeStoredSmsSecretsMap(mapObj) {
+  const filePath = getSmsSecretFilePath();
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const serialized = JSON.stringify(mapObj || {});
+  const data =
+    safeStorage && safeStorage.isEncryptionAvailable()
+      ? safeStorage.encryptString(serialized)
+      : Buffer.from(serialized, 'utf8').toString('base64');
+  fs.writeFileSync(filePath, data, { mode: 0o600 });
+}
+
+function readStoredSmsSecret(providerIdRaw) {
+  const providerId = normalizeProviderIdElectron(providerIdRaw);
+  const map = readStoredSmsSecretsMap();
+  const specific = String(map[providerId] || '').trim();
+  if (specific.length >= 6) return specific;
+  if (
+    (providerId === 'ippanel' || providerId === 'modirpayamak' || providerId === 'tabannegar') &&
+    String(map.faraz_sms || '').trim().length >= 6
+  ) {
+    return String(map.faraz_sms).trim();
+  }
+  return '';
 }
 
 function validateSmsUrlElectron(rawUrl) {
@@ -158,34 +210,34 @@ function validateSmsUrlElectron(rawUrl) {
 }
 
 function registerSmsIpcHandlers() {
-  ipcMain.handle('nasim:sms-save-secret', async (_event, apiKey) => {
+  ipcMain.handle('nasim:sms-save-secret', async (_event, apiKeyOrPayload, maybeProviderId) => {
     try {
-      const cleaned = String(apiKey || '').trim();
-      if (cleaned.length < 8) {
-        return { ok: false, error: 'کلید دسترسی باید حداقل ۸ کاراکتر باشد.' };
+      const isObj = apiKeyOrPayload && typeof apiKeyOrPayload === 'object';
+      const cleaned = String(isObj ? apiKeyOrPayload.apiKey : apiKeyOrPayload || '').trim();
+      const providerId = normalizeProviderIdElectron(isObj ? apiKeyOrPayload.providerId : maybeProviderId);
+      if (cleaned.length < 6) {
+        return { ok: false, error: 'کلید دسترسی / رمز وب‌سرویس باید حداقل ۶ کاراکتر باشد.' };
       }
-      const filePath = getSmsSecretFilePath();
-      fs.mkdirSync(path.dirname(filePath), { recursive: true });
-      const data =
-        safeStorage && safeStorage.isEncryptionAvailable()
-          ? safeStorage.encryptString(cleaned)
-          : Buffer.from(cleaned, 'utf8').toString('base64');
-      fs.writeFileSync(filePath, data, { mode: 0o600 });
-      return { ok: true };
+      const map = readStoredSmsSecretsMap();
+      map[providerId] = cleaned;
+      writeStoredSmsSecretsMap(map);
+      return { ok: true, providerId };
     } catch {
       return { ok: false, error: 'خطا در ذخیره رمزنگاری‌شده کلید دسترسی پیامک.' };
     }
   });
 
-  ipcMain.handle('nasim:sms-has-secret', async () => {
-    const key = readStoredSmsSecret();
-    return { hasCredential: key.length >= 8, source: key.length >= 8 ? 'os_encrypted' : 'none' };
+  ipcMain.handle('nasim:sms-has-secret', async (_event, providerIdRaw) => {
+    const key = readStoredSmsSecret(providerIdRaw);
+    return { hasCredential: key.length >= 6, source: key.length >= 6 ? 'os_encrypted' : 'none' };
   });
 
-  ipcMain.handle('nasim:sms-clear-secret', async () => {
+  ipcMain.handle('nasim:sms-clear-secret', async (_event, providerIdRaw) => {
     try {
-      const filePath = getSmsSecretFilePath();
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      const providerId = normalizeProviderIdElectron(providerIdRaw);
+      const map = readStoredSmsSecretsMap();
+      delete map[providerId];
+      writeStoredSmsSecretsMap(map);
     } catch {
       // ignore
     }
@@ -193,16 +245,45 @@ function registerSmsIpcHandlers() {
   });
 
   ipcMain.handle('nasim:sms-http-request', async (_event, payload) => {
-    const secret = readStoredSmsSecret();
+    const providerId = normalizeProviderIdElectron(payload?.providerId);
+    const secret = readStoredSmsSecret(providerId);
     if (!secret) {
-      return { ok: false, status: 401, error: 'کلید دسترسی (API Key) سرویس پیامکی ثبت نشده است.' };
+      return { ok: false, status: 401, error: 'کلید دسترسی (API Key) یا رمز وب‌سرویس ثبت نشده است.' };
     }
     const urlCheck = validateSmsUrlElectron(payload?.url);
     if (!urlCheck.valid) {
       return { ok: false, status: 400, error: urlCheck.error };
     }
     const method = payload?.method === 'POST' ? 'POST' : 'GET';
-    const bodyStr = method === 'POST' && payload?.body ? JSON.stringify(payload.body) : '';
+    const authMode = String(payload?.authMode || 'authorization_header');
+    const customHeaderName = String(payload?.customHeaderName || '').trim();
+    const username = String(payload?.username || '').trim();
+
+    let bodyObj = payload?.body && typeof payload.body === 'object' ? { ...payload.body } : undefined;
+    if (method === 'POST' && authMode === 'body_password') {
+      bodyObj = bodyObj || {};
+      if (username) bodyObj.username = username;
+      bodyObj.password = secret;
+    }
+    const bodyStr = method === 'POST' && bodyObj ? JSON.stringify(bodyObj) : '';
+
+    const headers = {
+      Accept: 'application/json',
+      ...(method === 'POST'
+        ? {
+            'Content-Type': 'application/json',
+            'Content-Length': Buffer.byteLength(bodyStr),
+          }
+        : {}),
+    };
+
+    if (authMode === 'x_api_key_header') {
+      headers['X-API-KEY'] = secret;
+    } else if (authMode === 'custom_header' && /^[A-Za-z0-9-]{2,40}$/.test(customHeaderName)) {
+      headers[customHeaderName] = secret;
+    } else if (authMode !== 'body_password') {
+      headers.Authorization = secret;
+    }
 
     return new Promise((resolve) => {
       const req = https.request(
@@ -210,16 +291,7 @@ function registerSmsIpcHandlers() {
         {
           method,
           timeout: 15000,
-          headers: {
-            Authorization: secret,
-            Accept: 'application/json',
-            ...(method === 'POST'
-              ? {
-                  'Content-Type': 'application/json',
-                  'Content-Length': Buffer.byteLength(bodyStr),
-                }
-              : {}),
-          },
+          headers,
         },
         (res) => {
           const chunks = [];

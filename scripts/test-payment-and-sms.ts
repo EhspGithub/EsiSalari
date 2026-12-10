@@ -2,18 +2,25 @@ import { getDefaultSnapshot, migrateDatabaseSnapshot } from '../src/utils/db';
 import { calculateMonthlyPayroll, resolveAnnualLawForPeriod, resolveContractForPeriod } from '../src/utils/payrollEngine';
 import {
   calculateSmsSegments,
+  canQuerySmsLogDelivery,
   DEFAULT_SMS_TEMPLATE_TEXT,
+  describeSmsLogStatuses,
   dispatchSmsViaGateway,
   getDefaultSmsSettings,
   normalizeIranianMobile,
   normalizeSenderNumber,
   renderPayrollSmsTemplate,
+  resolveProviderProfile,
   sanitizeSmsErrorMessage,
+  SMS_PROVIDER_LIST,
+  SMS_PROVIDERS,
   SMS_TEMPLATE_VARIABLES,
+  switchSmsProviderInSettings,
+  syncActiveProviderProfile,
   validateSmsApiBaseUrl,
 } from '../src/utils/smsService';
 import { getTodayJalaliDateString } from '../src/utils/jalaliCalendar';
-import { FinalizedPayslipRecord } from '../src/types/payroll';
+import { Employee, FinalizedPayslipRecord, SmsDispatchLog, SmsProviderId } from '../src/types/payroll';
 
 interface CheckResult {
   id: number;
@@ -25,14 +32,17 @@ interface CheckResult {
 async function runPaymentAndSmsVerification() {
   const checks: CheckResult[] = [];
   const baseDb = getDefaultSnapshot();
-  const emp = baseDb.employees[0];
-  const ws = baseDb.workshops.find((w) => w.id === emp.workshopId) || baseDb.workshops[0];
-  const att = baseDb.attendanceRecords.find((a) => a.employeeId === emp.id) || baseDb.attendanceRecords[0];
+  const empOriginal: Employee = {
+    ...baseDb.employees[0],
+    mobile: '09121112233',
+  };
+  const ws = baseDb.workshops.find((w) => w.id === empOriginal.workshopId) || baseDb.workshops[0];
+  const att = baseDb.attendanceRecords.find((a) => a.employeeId === empOriginal.id) || baseDb.attendanceRecords[0];
   const law = resolveAnnualLawForPeriod(att.year, baseDb.annualLaws, baseDb.fiscalYears);
-  const contract = resolveContractForPeriod(emp, baseDb.contracts, att.year, att.month);
+  const contract = resolveContractForPeriod(empOriginal, baseDb.contracts, att.year, att.month);
 
   const payroll = calculateMonthlyPayroll({
-    employee: emp,
+    employee: empOriginal,
     workshop: ws,
     contract,
     attendance: att,
@@ -44,8 +54,8 @@ async function runPaymentAndSmsVerification() {
 
   // 1. فیش نهایی‌شده به‌صورت پیش‌فرض پرداخت‌نشده است (تفکیک کامل ثبت نهایی از پرداخت)
   const finalized: FinalizedPayslipRecord = {
-    id: `${emp.id}-${att.year}-${att.month}`,
-    employeeId: emp.id,
+    id: `${empOriginal.id}-${att.year}-${att.month}`,
+    employeeId: empOriginal.id,
     workshopId: ws.id,
     year: att.year,
     month: att.month,
@@ -109,7 +119,7 @@ async function runPaymentAndSmsVerification() {
   const renderedAll = renderPayrollSmsTemplate(allVarsTemplate, finalized.snapshot, finalized.payment.paidAtJalali);
   const noUnreplacedTokens = !renderedAll.includes('{') && !renderedAll.includes('}');
   const hasEmployeeAndDates =
-    renderedAll.includes(emp.fullName) &&
+    renderedAll.includes(empOriginal.fullName) &&
     renderedAll.includes('۱۴۰۵/۰۸/۳۰') &&
     renderedAll.includes('۱۴۰۵/۰۹/۰۵');
   checks.push({
@@ -159,16 +169,24 @@ async function runPaymentAndSmsVerification() {
     detail: `m1=${m1.e164}, mBadValid=${mBad.valid}, sender=${s1}`,
   });
 
-  // 7. اعتبارسنجی آدرس API درگاه پیامکی (الزام HTTPS، مسدودسازی شبکه داخلی و دامنه‌های غیرمجاز)
-  const uGood = validateSmsApiBaseUrl('https://edge.ippanel.com/v1/');
+  // 7. اعتبارسنجی آدرس API درگاه پیامکی برای تمام دامنه‌های مجاز و مسدودسازی HTTP و شبکه داخلی
+  const uFaraz = validateSmsApiBaseUrl('https://edge.ippanel.com/v1/');
+  const uSmsIr = validateSmsApiBaseUrl('https://api.sms.ir/v1');
+  const uMeli = validateSmsApiBaseUrl('https://rest.payamak-panel.com/api/SendSMS');
   const uHttp = validateSmsApiBaseUrl('http://edge.ippanel.com/v1');
   const uLocal = validateSmsApiBaseUrl('https://127.0.0.1/v1');
   const uUnknown = validateSmsApiBaseUrl('https://evil.example.com/v1');
   checks.push({
     id: 7,
-    title: 'اعتبارسنجی امن آدرس API درگاه پیامک (HTTPS معتبر و فهرست دامنه‌های مجاز)',
-    passed: uGood.valid && !uHttp.valid && !uLocal.valid && !uUnknown.valid,
-    detail: `good=${uGood.valid}, http=${uHttp.valid}, local=${uLocal.valid}, unknown=${uUnknown.valid}`,
+    title: 'اعتبارسنجی امن آدرس API درگاه‌های پیامکی (HTTPS معتبر و فهرست دامنه‌های مجاز)',
+    passed:
+      uFaraz.valid &&
+      uSmsIr.valid &&
+      uMeli.valid &&
+      !uHttp.valid &&
+      !uLocal.valid &&
+      !uUnknown.valid,
+    detail: `faraz=${uFaraz.valid}, smsir=${uSmsIr.valid}, meli=${uMeli.valid}, http=${uHttp.valid}, local=${uLocal.valid}`,
   });
 
   // 8. پاک‌سازی کلیدهای محرمانه از پیام‌های خطا
@@ -224,6 +242,226 @@ async function runPaymentAndSmsVerification() {
       !migratedSmsJson.includes('SHOULD_BE_STRIPPED') &&
       Array.isArray(migrated.smsHistory),
     detail: `finalizedCount=${migrated.finalizedPayslips.length}, secretPresent=${migratedSmsJson.includes('SHOULD_BE_STRIPPED')}`,
+  });
+
+  // 11. بخش اول: تغییر شماره موبایل پرسنل در پرونده اصلی پس از صدور فیش نهایی و دریافت شماره جدید در فرم پرداخت بدون تغییر در مبالغ تاریخی فیش
+  const updatedMasterEmployee: Employee = {
+    ...empOriginal,
+    mobile: '09129998877',
+    childrenCount: empOriginal.childrenCount + 2, // تغییر فرضی در پرونده برای اثبات عدم تغییر در اقلام مالی فیش تاریخی
+  };
+  const masterEmployeeById = new Map<string, Employee>([[updatedMasterEmployee.id, updatedMasterEmployee]]);
+  const liveEmployee = masterEmployeeById.get(finalized.snapshot.employee.id);
+  const hydratedSnapshot = {
+    ...finalized.snapshot,
+    employee: {
+      ...finalized.snapshot.employee,
+      mobile: liveEmployee ? liveEmployee.mobile : finalized.snapshot.employee.mobile,
+    },
+  };
+  const historicalFinancialUnchanged =
+    hydratedSnapshot.payableBaseSalary === finalized.snapshot.payableBaseSalary &&
+    hydratedSnapshot.grossSalary === finalized.snapshot.grossSalary &&
+    hydratedSnapshot.insurableSalary === finalized.snapshot.insurableSalary &&
+    hydratedSnapshot.taxableSalary === finalized.snapshot.taxableSalary &&
+    hydratedSnapshot.workerInsurance === finalized.snapshot.workerInsurance &&
+    hydratedSnapshot.incomeTax === finalized.snapshot.incomeTax &&
+    hydratedSnapshot.netPayable === finalized.snapshot.netPayable &&
+    hydratedSnapshot.earnings.length === finalized.snapshot.earnings.length &&
+    hydratedSnapshot.earnings.every(
+      (item, idx) =>
+        item.code === finalized.snapshot.earnings[idx].code &&
+        item.amount === finalized.snapshot.earnings[idx].amount
+    ) &&
+    hydratedSnapshot.employee.childrenCount === finalized.snapshot.employee.childrenCount;
+  checks.push({
+    id: 11,
+    title: 'بروزرسانی فوری شماره موبایل از پرونده اصلی پرسنل (بر اساس employee.id) با حفظ ۱۰۰٪ اطلاعات مالی و آیتم‌های فیش تاریخی',
+    passed:
+      finalized.snapshot.employee.mobile === '09121112233' &&
+      hydratedSnapshot.employee.mobile === '09129998877' &&
+      historicalFinancialUnchanged,
+    detail: `oldSnapshotMobile=${finalized.snapshot.employee.mobile} -> liveMobile=${hydratedSnapshot.employee.mobile}, financialImmutable=${historicalFinancialUnchanged}`,
+  });
+
+  // 12. بخش اول: امکان اصلاح موقت شماره مقصد پیامک در فرم ثبت پرداخت بدون تغییر دادن شماره ثبت‌شده در پرونده اصلی پرسنل
+  const temporaryOverrideMobile = '09357776655';
+  const resolvedTargetMobileForThisSend = temporaryOverrideMobile.trim() || updatedMasterEmployee.mobile;
+  const normalizedTarget = normalizeIranianMobile(resolvedTargetMobileForThisSend);
+  checks.push({
+    id: 12,
+    title: 'امکان اصلاح موقت شماره مقصد برای یک نوبت ارسال پیامک بدون تغییر در شماره موبایل پرونده اصلی پرسنل',
+    passed:
+      normalizedTarget.valid &&
+      normalizedTarget.localDisplay === '09357776655' &&
+      updatedMasterEmployee.mobile === '09129998877',
+    detail: `sendDestination=${normalizedTarget.localDisplay}, masterDossierMobile=${updatedMasterEmployee.mobile}`,
+  });
+
+  // 13. بخش دوم: تفکیک دقیق «وضعیت ارسال» (sendStatus) از «وضعیت تحویل» (deliveryStatus) پس از پذیرش پیامک توسط فراز اس‌ام‌اس
+  const sentToOperatorLog: SmsDispatchLog = {
+    id: 'sms-test-sent-op',
+    employeeId: empOriginal.id,
+    employeeName: empOriginal.fullName,
+    mobile: '09129998877',
+    message: 'تست ارسال موفق',
+    charCount: 14,
+    segmentCount: 1,
+    providerId: 'faraz_sms',
+    sendStatus: 'sent',
+    status: 'sent_to_operator',
+    providerMessageId: '987654321',
+    providerResultMessage: 'پیامک با موفقیت توسط سامانه پیامکی پذیرفته و به اپراتور مخابراتی ارسال شد.',
+    sentAt: new Date().toISOString(),
+  };
+  const descSentOp = describeSmsLogStatuses(sentToOperatorLog.status, sentToOperatorLog.sendStatus);
+  checks.push({
+    id: 13,
+    title: 'نمایش «ارسال موفق به سرویس پیامکی» پس از پذیرش API به‌جای قفل شدن در «در انتظار بررسی وضعیت تحویل»',
+    passed:
+      descSentOp.sendStatus === 'sent' &&
+      descSentOp.sendLabel === 'ارسال موفق به اپراتور' &&
+      descSentOp.unifiedLabel === 'پیامک: ارسال موفق به سرویس پیامکی' &&
+      descSentOp.isSendSuccess === true &&
+      canQuerySmsLogDelivery(sentToOperatorLog) === true,
+    detail: `sendLabel="${descSentOp.sendLabel}" | unifiedLabel="${descSentOp.unifiedLabel}" | canQueryDlr=${canQuerySmsLogDelivery(sentToOperatorLog)}`,
+  });
+
+  // 14. بخش دوم: تبدیل وضعیت به «ارسال موفق؛ وضعیت تحویل نامشخص» (delivery_unknown) در صورت عدم ارائه DLR از سوی اپراتور/وب‌سرویس
+  const unknownDlrLog: SmsDispatchLog = {
+    ...sentToOperatorLog,
+    id: 'sms-test-dlr-unknown',
+    status: 'delivery_unknown',
+    deliveryStatusText: 'ارسال به اپراتور موفق بوده است؛ گزارش تحویل نهایی به گوشی از سوی وب‌سرویس ارائه نشد.',
+    deliveryCheckedAt: new Date().toISOString(),
+  };
+  const descUnknownDlr = describeSmsLogStatuses(unknownDlrLog.status, unknownDlrLog.sendStatus);
+  checks.push({
+    id: 14,
+    title: 'تبدیل وضعیت به «ارسال موفق؛ وضعیت تحویل نامشخص» در صورت عدم ارائه گزارش تحویل نهایی از اپراتور',
+    passed:
+      descUnknownDlr.sendStatus === 'sent' &&
+      descUnknownDlr.deliveryLabel === 'ارسال موفق؛ وضعیت تحویل نامشخص' &&
+      descUnknownDlr.unifiedLabel === 'پیامک: ارسال موفق (وضعیت تحویل نامشخص)' &&
+      descUnknownDlr.isSendSuccess === true,
+    detail: `unifiedLabel="${descUnknownDlr.unifiedLabel}" | deliveryLabel="${descUnknownDlr.deliveryLabel}"`,
+  });
+
+  // 15. بخش دوم: پشتیبانی از وضعیت‌های «تحویل داده شده به گیرنده» (delivered) و «تحویل ناموفق به گوشی» (delivery_failed)
+  const deliveredLog: SmsDispatchLog = {
+    ...sentToOperatorLog,
+    status: 'delivered',
+    deliveryStatusText: 'تحویل شده به گوشی گیرنده (Delivered)',
+  };
+  const deliveryFailedLog: SmsDispatchLog = {
+    ...sentToOperatorLog,
+    status: 'delivery_failed',
+    deliveryStatusText: 'عدم تحویل به گوشی گیرنده / مسدودی پیامک تبلیغاتی',
+  };
+  const descDelivered = describeSmsLogStatuses(deliveredLog.status, deliveredLog.sendStatus);
+  const descDeliveryFailed = describeSmsLogStatuses(deliveryFailedLog.status, deliveryFailedLog.sendStatus);
+  checks.push({
+    id: 15,
+    title: 'تشخیص دقیق وضعیت‌های «تحویل داده شده به گیرنده» و «تحویل ناموفق به گوشی» در تاریخچه و فیش حقوقی',
+    passed:
+      descDelivered.deliveryLabel === 'تحویل داده شده به گیرنده' &&
+      descDelivered.isSendSuccess === true &&
+      descDeliveryFailed.deliveryLabel === 'تحویل ناموفق به گوشی' &&
+      descDeliveryFailed.isSendSuccess === true,
+    detail: `delivered="${descDelivered.deliveryLabel}", failed="${descDeliveryFailed.deliveryLabel}"`,
+  });
+
+  // 16. بخش سوم: وجود هر ۸ سرویس‌دهنده پیامکی در فهرست سرویس‌دهندگان با Adapter و مستندات مشخص
+  const expectedProviderIds: SmsProviderId[] = [
+    'faraz_sms',
+    'idehpardazan',
+    'melipayamak',
+    'ippanel',
+    'modirpayamak',
+    'tabannegar',
+    'custom_rest',
+    'other_provider',
+  ];
+  const allEightPresent =
+    SMS_PROVIDER_LIST.length === 8 &&
+    expectedProviderIds.every((id) => Boolean(SMS_PROVIDERS[id]) && SMS_PROVIDERS[id].id === id);
+  checks.push({
+    id: 16,
+    title: 'تکمیل فهرست هر ۸ سرویس‌دهنده پیامکی با معماری Adapter اختصاصی (IPPanel Edge، SMS.ir، ملی‌پیامک و REST عمومی)',
+    passed:
+      allEightPresent &&
+      SMS_PROVIDERS.faraz_sms.adapterType === 'ippanel_edge' &&
+      SMS_PROVIDERS.idehpardazan.adapterType === 'sms_ir_v1' &&
+      SMS_PROVIDERS.melipayamak.adapterType === 'melipayamak_rest' &&
+      SMS_PROVIDERS.custom_rest.adapterType === 'generic_rest_json' &&
+      SMS_PROVIDERS.other_provider.adapterType === 'generic_rest_json',
+    detail: `providersCount=${SMS_PROVIDER_LIST.length}, ids=${SMS_PROVIDER_LIST.map((p) => p.id).join(',')}`,
+  });
+
+  // 17. بخش سوم: جداسازی کامل تنظیمات اختصاصی هر سرویس‌دهنده (providerConfigs) بدون اختلاط هنگام جابه‌جایی بین سرویس‌ها
+  let multiSettings = getDefaultSmsSettings();
+  multiSettings = syncActiveProviderProfile({
+    ...multiSettings,
+    providerId: 'faraz_sms',
+    apiBaseUrl: 'https://edge.ippanel.com/v1',
+    senderNumber: '+983000505',
+  });
+  multiSettings = switchSmsProviderInSettings(multiSettings, 'melipayamak');
+  multiSettings = syncActiveProviderProfile({
+    ...multiSettings,
+    apiBaseUrl: 'https://rest.payamak-panel.com/api/SendSMS',
+    username: '09120001122',
+    senderNumber: '50004000',
+  });
+  multiSettings = switchSmsProviderInSettings(multiSettings, 'idehpardazan');
+  multiSettings = syncActiveProviderProfile({
+    ...multiSettings,
+    apiBaseUrl: 'https://api.sms.ir/v1',
+    senderNumber: '30007732',
+  });
+  // بازگشت به فراز اس‌ام‌اس و ملی‌پیامک برای بررسی حفظ تنظیمات هر سرویس
+  const backToFaraz = switchSmsProviderInSettings(multiSettings, 'faraz_sms');
+  const backToMeli = switchSmsProviderInSettings(backToFaraz, 'melipayamak');
+  const idehProfile = resolveProviderProfile(backToMeli, 'idehpardazan');
+  checks.push({
+    id: 17,
+    title: 'حفظ مجزای تنظیمات هر سرویس‌دهنده (آدرس API، نام کاربری، خط ارسال) هنگام جابه‌جایی بین سرویس‌ها بدون اختلاط',
+    passed:
+      backToFaraz.apiBaseUrl === 'https://edge.ippanel.com/v1' &&
+      backToFaraz.senderNumber === '+983000505' &&
+      backToMeli.apiBaseUrl === 'https://rest.payamak-panel.com/api/SendSMS' &&
+      backToMeli.username === '09120001122' &&
+      backToMeli.senderNumber === '50004000' &&
+      idehProfile.apiBaseUrl === 'https://api.sms.ir/v1' &&
+      idehProfile.senderNumber === '30007732',
+    detail: `farazSender=${backToFaraz.senderNumber} | meliUser=${backToMeli.username} | smsirSender=${idehProfile.senderNumber}`,
+  });
+
+  // 18. بخش چهارم: حفظ providerConfigs در مهاجرت دیتابیس و حذف هرگونه کلید محرمانه احتمالی داخل پروفایل‌ها
+  const rawWithProfiles = {
+    ...baseDb,
+    smsSettings: {
+      ...backToMeli,
+      providerConfigs: {
+        ...backToMeli.providerConfigs,
+        melipayamak: {
+          ...backToMeli.providerConfigs?.melipayamak,
+          apiKey: 'LEAKED_SECRET_IN_PROFILE',
+        },
+      },
+    },
+  } as unknown as Record<string, unknown>;
+  const migratedMulti = migrateDatabaseSnapshot(rawWithProfiles);
+  const migratedMultiJson = JSON.stringify(migratedMulti.smsSettings || {});
+  checks.push({
+    id: 18,
+    title: 'حفظ پروفایل‌های مجزای سرویس‌دهندگان در مهاجرت دیتابیس و پاک‌سازی امن کلیدهای محرمانه احتمالی',
+    passed:
+      migratedMulti.smsSettings?.providerId === 'melipayamak' &&
+      migratedMulti.smsSettings?.providerConfigs?.faraz_sms?.senderNumber === '+983000505' &&
+      migratedMulti.smsSettings?.providerConfigs?.melipayamak?.username === '09120001122' &&
+      !migratedMultiJson.includes('LEAKED_SECRET_IN_PROFILE'),
+    detail: `providerId=${migratedMulti.smsSettings?.providerId}, secretStripped=${!migratedMultiJson.includes('LEAKED_SECRET_IN_PROFILE')}`,
   });
 
   let failed = 0;

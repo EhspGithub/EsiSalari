@@ -15,6 +15,8 @@ import {
   SalaryItemConfig,
   SalarySettingsAuditLog,
   SmsDispatchLog,
+  SmsProviderId,
+  SmsProviderProfileConfig,
   SmsSettingsConfig,
   Workshop,
 } from '../types/payroll';
@@ -28,7 +30,7 @@ import {
 } from './payrollEngine';
 import { normalizeLegacyLoanRecord } from './loanEngine';
 import { BUILD_APP_VERSION } from './appVersion';
-import { getDefaultSmsSettings } from './smsService';
+import { createDefaultProviderProfile, getDefaultSmsSettings, SMS_PROVIDERS } from './smsService';
 
 export interface PayrollDatabaseSnapshot {
   version: string;
@@ -2672,16 +2674,117 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
     smsSettings: (() => {
       const defSms = getDefaultSmsSettings();
       const rawSms = (raw.smsSettings || {}) as Partial<SmsSettingsConfig>;
+      const validProviderId: SmsProviderId =
+        rawSms.providerId && rawSms.providerId in SMS_PROVIDERS
+          ? rawSms.providerId
+          : 'faraz_sms';
+      const activeProviderDef = SMS_PROVIDERS[validProviderId];
+
+      const sanitizedConfigs: Partial<Record<SmsProviderId, SmsProviderProfileConfig>> = {};
+      if (rawSms.providerConfigs && typeof rawSms.providerConfigs === 'object') {
+        for (const [k, prof] of Object.entries(rawSms.providerConfigs)) {
+          if (!(k in SMS_PROVIDERS) || !prof || typeof prof !== 'object') continue;
+          const pid = k as SmsProviderId;
+          const defProf = createDefaultProviderProfile(pid);
+          sanitizedConfigs[pid] = {
+            providerId: pid,
+            customProviderTitle:
+              typeof prof.customProviderTitle === 'string' ? prof.customProviderTitle : defProf.customProviderTitle,
+            adapterType: prof.adapterType || defProf.adapterType,
+            apiBaseUrl:
+              typeof prof.apiBaseUrl === 'string' && prof.apiBaseUrl.trim()
+                ? prof.apiBaseUrl.trim()
+                : defProf.apiBaseUrl,
+            username: typeof prof.username === 'string' ? prof.username : '',
+            senderNumber: typeof prof.senderNumber === 'string' ? prof.senderNumber : '',
+            authHeaderName:
+              typeof prof.authHeaderName === 'string' ? prof.authHeaderName : defProf.authHeaderName,
+            sendPath: typeof prof.sendPath === 'string' ? prof.sendPath : defProf.sendPath,
+            creditPath: typeof prof.creditPath === 'string' ? prof.creditPath : defProf.creditPath,
+            deliveryPath:
+              typeof prof.deliveryPath === 'string' ? prof.deliveryPath : defProf.deliveryPath,
+            supportsDeliveryCheck:
+              typeof prof.supportsDeliveryCheck === 'boolean'
+                ? prof.supportsDeliveryCheck
+                : defProf.supportsDeliveryCheck,
+            lastTestAt: prof.lastTestAt,
+            lastTestSuccess: prof.lastTestSuccess,
+            lastTestMessage: prof.lastTestMessage,
+            lastTestCredit: prof.lastTestCredit,
+          };
+        }
+      }
+
+      const resolvedBaseUrl =
+        typeof rawSms.apiBaseUrl === 'string' && rawSms.apiBaseUrl.trim()
+          ? rawSms.apiBaseUrl.trim()
+          : sanitizedConfigs[validProviderId]?.apiBaseUrl || activeProviderDef.defaultBaseUrl;
+
+      const activeDefProf = createDefaultProviderProfile(validProviderId);
+      sanitizedConfigs[validProviderId] = {
+        ...activeDefProf,
+        ...(sanitizedConfigs[validProviderId] || {}),
+        providerId: validProviderId,
+        customProviderTitle:
+          typeof rawSms.customProviderTitle === 'string'
+            ? rawSms.customProviderTitle
+            : sanitizedConfigs[validProviderId]?.customProviderTitle,
+        adapterType:
+          rawSms.adapterType ||
+          sanitizedConfigs[validProviderId]?.adapterType ||
+          activeDefProf.adapterType,
+        apiBaseUrl: resolvedBaseUrl,
+        username:
+          typeof rawSms.username === 'string'
+            ? rawSms.username
+            : sanitizedConfigs[validProviderId]?.username || '',
+        senderNumber:
+          typeof rawSms.senderNumber === 'string'
+            ? rawSms.senderNumber
+            : sanitizedConfigs[validProviderId]?.senderNumber || '',
+        authHeaderName:
+          typeof rawSms.authHeaderName === 'string'
+            ? rawSms.authHeaderName
+            : sanitizedConfigs[validProviderId]?.authHeaderName || activeDefProf.authHeaderName,
+        sendPath:
+          typeof rawSms.sendPath === 'string'
+            ? rawSms.sendPath
+            : sanitizedConfigs[validProviderId]?.sendPath || activeDefProf.sendPath,
+        creditPath:
+          typeof rawSms.creditPath === 'string'
+            ? rawSms.creditPath
+            : sanitizedConfigs[validProviderId]?.creditPath || activeDefProf.creditPath,
+        deliveryPath:
+          typeof rawSms.deliveryPath === 'string'
+            ? rawSms.deliveryPath
+            : sanitizedConfigs[validProviderId]?.deliveryPath || activeDefProf.deliveryPath,
+        supportsDeliveryCheck:
+          typeof rawSms.supportsDeliveryCheck === 'boolean'
+            ? rawSms.supportsDeliveryCheck
+            : sanitizedConfigs[validProviderId]?.supportsDeliveryCheck ??
+              activeDefProf.supportsDeliveryCheck,
+        lastTestAt: rawSms.lastTestAt ?? sanitizedConfigs[validProviderId]?.lastTestAt,
+        lastTestSuccess:
+          rawSms.lastTestSuccess ?? sanitizedConfigs[validProviderId]?.lastTestSuccess,
+        lastTestMessage:
+          rawSms.lastTestMessage ?? sanitizedConfigs[validProviderId]?.lastTestMessage,
+        lastTestCredit: rawSms.lastTestCredit ?? sanitizedConfigs[validProviderId]?.lastTestCredit,
+      };
+
       // تنها فیلدهای مجاز و غیرمحرمانه ذخیره و بازیابی می‌شوند (حذف کامل هرگونه کلید یا رمز احتمالی)
       return {
         enabled: Boolean(rawSms.enabled),
-        providerId: rawSms.providerId === 'custom_rest' ? 'custom_rest' : 'faraz_sms',
-        apiBaseUrl:
-          typeof rawSms.apiBaseUrl === 'string' && rawSms.apiBaseUrl.trim()
-            ? rawSms.apiBaseUrl.trim()
-            : defSms.apiBaseUrl,
-        username: typeof rawSms.username === 'string' ? rawSms.username : '',
-        senderNumber: typeof rawSms.senderNumber === 'string' ? rawSms.senderNumber : '',
+        providerId: validProviderId,
+        customProviderTitle: sanitizedConfigs[validProviderId]?.customProviderTitle,
+        adapterType: sanitizedConfigs[validProviderId]?.adapterType,
+        apiBaseUrl: resolvedBaseUrl,
+        username: sanitizedConfigs[validProviderId]?.username || '',
+        senderNumber: sanitizedConfigs[validProviderId]?.senderNumber || '',
+        authHeaderName: sanitizedConfigs[validProviderId]?.authHeaderName,
+        sendPath: sanitizedConfigs[validProviderId]?.sendPath,
+        creditPath: sanitizedConfigs[validProviderId]?.creditPath,
+        deliveryPath: sanitizedConfigs[validProviderId]?.deliveryPath,
+        supportsDeliveryCheck: sanitizedConfigs[validProviderId]?.supportsDeliveryCheck,
         templateText:
           typeof rawSms.templateText === 'string' && rawSms.templateText.trim()
             ? rawSms.templateText
@@ -2690,6 +2793,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
           typeof rawSms.autoPromptAfterPayment === 'boolean'
             ? rawSms.autoPromptAfterPayment
             : true,
+        providerConfigs: sanitizedConfigs,
         lastTestAt: rawSms.lastTestAt,
         lastTestSuccess: rawSms.lastTestSuccess,
         lastTestMessage: rawSms.lastTestMessage,

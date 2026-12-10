@@ -921,13 +921,55 @@ export interface FinalizedPayslipRecord {
   isSeedData?: boolean;
 }
 
-export type SmsProviderId = 'faraz_sms' | 'custom_rest';
+export type SmsProviderId =
+  | 'faraz_sms'
+  | 'idehpardazan'
+  | 'melipayamak'
+  | 'ippanel'
+  | 'modirpayamak'
+  | 'tabannegar'
+  | 'custom_rest'
+  | 'other_provider';
+
+export type SmsAdapterType =
+  | 'ippanel_edge'
+  | 'sms_ir_v1'
+  | 'melipayamak_rest'
+  | 'generic_rest_json';
+
+export type SmsSendStatus = 'not_sent' | 'sending' | 'sent' | 'failed';
 
 export type SmsDeliveryStatus =
-  | 'sent_to_provider'
+  | 'not_sent'
+  | 'sending'
+  | 'accepted_by_provider'
+  | 'sent_to_operator'
+  | 'delivered'
+  | 'delivery_failed'
   | 'failed'
-  | 'pending_delivery'
-  | 'delivered';
+  | 'delivery_unknown'
+  | 'sent_to_provider'
+  | 'pending_delivery';
+
+export interface SmsProviderProfileConfig {
+  providerId: SmsProviderId;
+  customProviderTitle?: string;
+  adapterType?: SmsAdapterType;
+  apiBaseUrl: string;
+  /** نام کاربری پنل (برای سرویس‌دهندگانی مانند ملی پیامک که احراز هویت نام کاربری + رمز دارند) */
+  username?: string;
+  senderNumber: string;
+  /** نام هدر احراز هویت سفارشی برای سرویس‌های سازگار با REST (مانند Authorization یا X-API-KEY) */
+  authHeaderName?: string;
+  sendPath?: string;
+  creditPath?: string;
+  deliveryPath?: string;
+  supportsDeliveryCheck?: boolean;
+  lastTestAt?: string;
+  lastTestSuccess?: boolean;
+  lastTestMessage?: string;
+  lastTestCredit?: string;
+}
 
 /**
  * تنظیمات غیرمحرمانه سامانه پیامکی (کلید API / رمز عبور هرگز در این ساختار یا فایل پشتیبان ذخیره نمی‌شود)
@@ -941,6 +983,15 @@ export interface SmsSettingsConfig {
   senderNumber: string;
   templateText: string;
   autoPromptAfterPayment: boolean;
+  customProviderTitle?: string;
+  adapterType?: SmsAdapterType;
+  authHeaderName?: string;
+  sendPath?: string;
+  creditPath?: string;
+  deliveryPath?: string;
+  supportsDeliveryCheck?: boolean;
+  /** پروفایل مجزای تنظیمات غیرمحرمانه هر سرویس‌دهنده جهت جلوگیری از تداخل تنظیمات هنگام جابه‌جایی بین درگاه‌ها */
+  providerConfigs?: Partial<Record<SmsProviderId, SmsProviderProfileConfig>>;
   lastTestAt?: string;
   lastTestSuccess?: boolean;
   lastTestMessage?: string;
@@ -960,6 +1011,10 @@ export interface SmsDispatchLog {
   segmentCount: number;
   providerId: SmsProviderId;
   status: SmsDeliveryStatus;
+  /** وضعیت مستقل ارسال به درگاه پیامکی */
+  sendStatus?: SmsSendStatus;
+  /** برچسب خوانای وضعیت تحویل به گیرنده */
+  deliveryStatusLabel?: string;
   providerMessageId?: string;
   providerResultMessage?: string;
   errorMessage?: string;
