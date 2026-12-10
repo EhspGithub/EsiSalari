@@ -45,6 +45,8 @@ import {
 import {
   getJalaliMonthCalendarBreakdown,
   getJalaliMonthLength,
+  getTodayJalaliDateString,
+  gregorianToJalali,
   JalaliMonthCalendarBreakdown,
   normalizeWorkingDaysList,
 } from './jalaliCalendar';
@@ -6712,6 +6714,29 @@ export function runAllTwentyTestScenarios(
     expectedSummary:
       'کدهای استاندارد base_salary و مزایای قانونی (بن، مسکن، تأهل، اولاد، پایه سنوات) شناسایی شده و مجموع سه دسته دقیقاً برابر حقوق ناخالص باشد',
     actualSummary: `پایه=${baseSum52} | مزایای قانونی=${allowancesSum52} | سایر=${otherSum52} | ناخالص=${payrollReverted50.grossSalary}`,
+  });
+
+  // -------------------------------------------------------------------------
+  // ۵۳. تبدیل دقیق تاریخ روز جاری میلادی به شمسی (سال عادی و کبیسه) برای ثبت مستقل تاریخ پرداخت حقوق
+  // -------------------------------------------------------------------------
+  const nowruz1404 = gregorianToJalali(2025, 3, 21); // 1404/01/01
+  const leapEnd1403 = gregorianToJalali(2025, 3, 20); // 1403/12/30 (کبیسه)
+  const sampleDate1405 = getTodayJalaliDateString(new Date(2026, 10, 21)); // 2026-11-21 => 1405/08/30
+  const jalaliDatesValid53 =
+    nowruz1404.jy === 1404 &&
+    nowruz1404.jm === 1 &&
+    nowruz1404.jd === 1 &&
+    leapEnd1403.jy === 1403 &&
+    leapEnd1403.jm === 12 &&
+    leapEnd1403.jd === 30 &&
+    sampleDate1405 === '1405/08/30';
+  results.push({
+    id: 53,
+    title: '۵۳. تبدیل دقیق تاریخ میلادی به شمسی (سال کبیسه و عادی) برای تاریخ پیش‌فرض ثبت پرداخت مستقل فیش',
+    passed: jalaliDatesValid53,
+    expectedSummary:
+      '۲۰ مارس ۲۰۲۵ برابر ۱۴۰۳/۱۲/۳۰ (کبیسه)، ۲۱ مارس ۲۰۲۵ برابر ۱۴۰۴/۰۱/۰۱ و ۲۱ نوامبر ۲۰۲۶ برابر ۱۴۰۵/۰۸/۳۰ باشد',
+    actualSummary: `کبیسه=${leapEnd1403.jy}/${leapEnd1403.jm}/${leapEnd1403.jd} | نوروز=${nowruz1404.jy}/${nowruz1404.jm}/${nowruz1404.jd} | نمونه=${sampleDate1405}`,
   });
 
   return results;

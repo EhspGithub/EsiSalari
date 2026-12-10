@@ -92,6 +92,59 @@ export function jalaliToJdn(jy: number, jm: number, jd: number): number {
   return gregorianToJdn(r.gy, 3, r.march) + (jm - 1) * 31 - div(jm, 7) * (jm - 7) + jd - 1;
 }
 
+function jdnToGregorian(jdn: number): { gy: number; gm: number; gd: number } {
+  let j = 4 * jdn + 139361631;
+  j = j + div(div(4 * jdn + 183187720, 146097) * 3, 4) * 4 - 3908;
+  const i = div(mod(j, 1461), 4) * 5 + 308;
+  const gd = div(mod(i, 153), 5) + 1;
+  const gm = mod(div(i, 153), 12) + 1;
+  const gy = div(j, 1461) - 100100 + div(8 - gm, 6);
+  return { gy, gm, gd };
+}
+
+/**
+ * تبدیل دقیق تاریخ میلادی به هجری شمسی رسمی ایران (الگوریتم نجومی Borkowski)
+ */
+export function gregorianToJalali(
+  gy: number,
+  gm: number,
+  gd: number
+): { jy: number; jm: number; jd: number } {
+  const jdn = gregorianToJdn(gy, gm, gd);
+  const g = jdnToGregorian(jdn);
+  let jy = g.gy - 621;
+  const r = jalCal(jy);
+  const jdn1f = gregorianToJdn(g.gy, 3, r.march);
+  let k = jdn - jdn1f;
+  if (k >= 0) {
+    if (k <= 185) {
+      const jm = 1 + div(k, 31);
+      const jd = mod(k, 31) + 1;
+      return { jy, jm, jd };
+    }
+    k -= 186;
+  } else {
+    jy -= 1;
+    k += 179;
+    if (r.leap === 1) k += 1;
+  }
+  const jm = 7 + div(k, 30);
+  const jd = mod(k, 30) + 1;
+  return { jy, jm, jd };
+}
+
+/**
+ * تاریخ امروز به تقویم هجری شمسی در قالب استاندارد YYYY/MM/DD (ارقام انگلیسی برای ذخیره‌سازی یکپارچه)
+ */
+export function getTodayJalaliDateString(now: Date = new Date()): string {
+  const { jy, jm, jd } = gregorianToJalali(
+    now.getFullYear(),
+    now.getMonth() + 1,
+    now.getDate()
+  );
+  return `${jy}/${String(jm).padStart(2, '0')}/${String(jd).padStart(2, '0')}`;
+}
+
 /**
  * اندیس روز هفته در تقویم ایران:
  * 0 = شنبه، 1 = یکشنبه، 2 = دوشنبه، 3 = سه‌شنبه، 4 = چهارشنبه، 5 = پنجشنبه، 6 = جمعه

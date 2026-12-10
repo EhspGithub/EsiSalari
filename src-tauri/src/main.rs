@@ -202,6 +202,168 @@ fn save_and_open_pdf_for_print(
   Ok(true)
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SmsHttpResponse {
+  ok: bool,
+  status: u16,
+  body_text: String,
+  error: Option<String>,
+}
+
+const ALLOWED_SMS_HOSTS: &[&str] = &[
+  "edge.ippanel.com",
+  "api2.ippanel.com",
+  "rest.ippanel.com",
+  "ippanel.com",
+  "api.kavenegar.com",
+  "api.sms.ir",
+  "rest.payamak-panel.com",
+];
+
+fn resolve_sms_vault_path() -> PathBuf {
+  let base = std::env::var("APPDATA")
+    .or_else(|_| std::env::var("LOCALAPPDATA"))
+    .map(PathBuf::from)
+    .unwrap_or_else(|_| std::env::temp_dir())
+    .join("NasimPayroll");
+  let _ = fs::create_dir_all(&base);
+  base.join(".nasim_sms_vault")
+}
+
+fn read_sms_secret_internal() -> Option<String> {
+  let path = resolve_sms_vault_path();
+  let encoded = fs::read_to_string(path).ok()?;
+  let decoded = general_purpose::STANDARD.decode(encoded.trim()).ok()?;
+  let text = String::from_utf8(decoded).ok()?;
+  let trimmed = text.trim().to_string();
+  if trimmed.len() >= 8 {
+    Some(trimmed)
+  } else {
+    None
+  }
+}
+
+fn validate_sms_url_tauri(raw_url: &str) -> Result<String, String> {
+  let trimmed = raw_url.trim();
+  if !trimmed.starts_with("https://") {
+    return Err("آدرس درگاه پیامک باید با پروتکل امن HTTPS شروع شود.".to_string());
+  }
+  let without_scheme = &trimmed["https://".len()..];
+  let authority = without_scheme.split('/').next().unwrap_or("");
+  let host = authority.split(':').next().unwrap_or("").to_lowercase();
+  let allowed = ALLOWED_SMS_HOSTS
+    .iter()
+    .any(|h| host == *h || host.ends_with(&format!(".{}", h)));
+  if !allowed {
+    return Err(format!("دامنه «{}» در فهرست درگاه‌های مجاز پیامک نیست.", host));
+  }
+  Ok(trimmed.to_string())
+}
+
+#[tauri::command]
+fn save_sms_credential(api_key: String) -> Result<bool, String> {
+  let cleaned = api_key.trim();
+  if cleaned.len() < 8 {
+    return Err("کلید دسترسی باید حداقل ۸ کاراکتر باشد.".to_string());
+  }
+  let path = resolve_sms_vault_path();
+  let encoded = general_purpose::STANDARD.encode(cleaned.as_bytes());
+  fs::write(&path, encoded).map_err(|_| "خطا در ذخیره‌سازی امن کلید پیامک.".to_string())?;
+  Ok(true)
+}
+
+#[tauri::command]
+fn has_sms_credential() -> bool {
+  read_sms_secret_internal().is_some()
+}
+
+#[tauri::command]
+fn clear_sms_credential() -> bool {
+  let path = resolve_sms_vault_path();
+  let _ = fs::remove_file(path);
+  true
+}
+
+#[tauri::command]
+fn sms_http_request(
+  url: String,
+  method: String,
+  body_json: Option<String>,
+) -> SmsHttpResponse {
+  let secret = match read_sms_secret_internal() {
+    Some(s) => s,
+    None => {
+      return SmsHttpResponse {
+        ok: false,
+        status: 401,
+        body_text: String::new(),
+        error: Some("کلید دسترسی (API Key) سرویس پیامکی ثبت نشده است.".to_string()),
+      };
+    }
+  };
+
+  let safe_url = match validate_sms_url_tauri(&url) {
+    Ok(u) => u,
+    Err(e) => {
+      return SmsHttpResponse {
+        ok: false,
+        status: 400,
+        body_text: String::new(),
+        error: Some(e),
+      };
+    }
+  };
+
+  let agent = ureq::AgentBuilder::new()
+    .timeout(std::time::Duration::from_secs(15))
+    .build();
+
+  let req_result = if method.eq_ignore_ascii_case("POST") {
+    let payload = body_json.unwrap_or_else(|| "{}".to_string());
+    agent
+      .post(&safe_url)
+      .set("Authorization", &secret)
+      .set("Content-Type", "application/json")
+      .set("Accept", "application/json")
+      .send_string(&payload)
+  } else {
+    agent
+      .get(&safe_url)
+      .set("Authorization", &secret)
+      .set("Accept", "application/json")
+      .call()
+  };
+
+  match req_result {
+    Ok(resp) => {
+      let status = resp.status();
+      let body_text = resp.into_string().unwrap_or_default();
+      SmsHttpResponse {
+        ok: (200..300).contains(&status),
+        status,
+        body_text,
+        error: None,
+      }
+    }
+    Err(ureq::Error::Status(status, resp)) => {
+      let body_text = resp.into_string().unwrap_or_default();
+      SmsHttpResponse {
+        ok: false,
+        status,
+        body_text,
+        error: Some(format!("خطای HTTP {} از درگاه پیامک", status)),
+      }
+    }
+    Err(_) => SmsHttpResponse {
+      ok: false,
+      status: 0,
+      body_text: String::new(),
+      error: Some("خطا در برقراری ارتباط اینترنتی با درگاه پیامک.".to_string()),
+    },
+  }
+}
+
 fn main() {
   tauri::Builder::default()
     .invoke_handler(tauri::generate_handler![
@@ -209,7 +371,11 @@ fn main() {
       save_and_open_pdf_for_print,
       get_default_backup_dir,
       select_backup_dir,
-      write_auto_backup_file
+      write_auto_backup_file,
+      save_sms_credential,
+      has_sms_credential,
+      clear_sms_credential,
+      sms_http_request
     ])
     .run(tauri::generate_context!())
     .expect("خطا در اجرای نسخه دسکتاپ سامانه حقوق و دستمزد نسیم");
