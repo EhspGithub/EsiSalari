@@ -220,9 +220,18 @@ export interface EmployeeContractAssignment {
   assignedAt: string;
 }
 
+export interface EmployeeGroup {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export interface Employee {
   id: string;
   workshopId: string;
+  /** شناسه گروه پرسنلی تعریف‌شده توسط کاربر در تب «ثبت گروه» تنظیمات */
+  groupId?: string;
   currentContractId: string;
   contractStartDate: string;
   contractEndDate: string;

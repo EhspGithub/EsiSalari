@@ -249,7 +249,7 @@ export async function saveExportedFileCrossPlatform(params: {
       if (typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [file] }))) {
         await nav.share({
           title: defaultFileName,
-          text: `اپلیکیشن حقوق و دستمزد نسیم — ${defaultFileName}`,
+          text: `حقوق و دستمزد نسیم — ${defaultFileName}`,
           files: [file],
         });
         return {
@@ -1256,7 +1256,7 @@ export function buildStandalonePayslipHtml(
   const bodyMarkup = buildStandalonePayslipBodyHtml(payroll, hasExplicitAttendance, orientation);
   const toolbarHtml = includeToolbar
     ? `<div class="standalone-toolbar ${orientationClass}">
-        <span>${escapeHtml(title)} (${orientationLabel}) — اپلیکیشن حقوق و دستمزد نسیم</span>
+        <span>${escapeHtml(title)} (${orientationLabel}) — حقوق و دستمزد نسیم</span>
         <button type="button" onclick="window.print()">چاپ / ذخیره PDF (${orientationLabel})</button>
       </div>`
     : '';
@@ -1881,7 +1881,7 @@ export function buildPayrollPeriodReportHtml(params: {
         <div><strong>سال مالی و دوره:</strong> ${escapeHtml(periodReport.periodLabel)}</div>
       </div>
       <div class="hdr-center">
-        <div class="hdr-kicker">اپلیکیشن حقوق و دستمزد نسیم</div>
+        <div class="hdr-kicker">حقوق و دستمزد نسیم</div>
         <h1 class="hdr-title">گزارش حقوق و دستمزد</h1>
         <div class="hdr-sub">لیست تجمیعی حقوق، بیمه، مالیات و خالص پرداختی کارکنان</div>
       </div>

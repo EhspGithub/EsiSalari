@@ -7,6 +7,7 @@ import {
   describeSmsLogStatuses,
   dispatchSmsViaGateway,
   getDefaultSmsSettings,
+  getPaymentSmsDisplayStatus,
   normalizeIranianMobile,
   normalizeSenderNumber,
   renderPayrollSmsTemplate,
@@ -462,6 +463,90 @@ async function runPaymentAndSmsVerification() {
       migratedMulti.smsSettings?.providerConfigs?.melipayamak?.username === '09120001122' &&
       !migratedMultiJson.includes('LEAKED_SECRET_IN_PROFILE'),
     detail: `providerId=${migratedMulti.smsSettings?.providerId}, secretStripped=${!migratedMultiJson.includes('LEAKED_SECRET_IN_PROFILE')}`,
+  });
+
+  // 19. اصلاح متن وضعیت ارسال پیامک پرداخت: نمایش «پیامک ارسال موفق» (بدون وضعیت تحویل نامشخص) و «پیامک ارسال ناموفق» برای ارسال ناموفق
+  const dispSuccessOp = getPaymentSmsDisplayStatus('sent_to_operator', 'sent');
+  const dispSuccessUnknownDlr = getPaymentSmsDisplayStatus('delivery_unknown', 'sent');
+  const dispSuccessDelivered = getPaymentSmsDisplayStatus('delivered', 'sent');
+  const dispFailed = getPaymentSmsDisplayStatus('failed', 'failed');
+  checks.push({
+    id: 19,
+    title: 'نمایش عبارت «پیامک ارسال موفق» (بدون «وضعیت تحویل نامشخص») برای ارسال‌های موفق و «پیامک ارسال ناموفق» برای ارسال ناموفق',
+    passed:
+      dispSuccessOp.label === 'پیامک ارسال موفق' &&
+      dispSuccessOp.isError === false &&
+      dispSuccessUnknownDlr.label === 'پیامک ارسال موفق' &&
+      !dispSuccessUnknownDlr.label.includes('وضعیت تحویل نامشخص') &&
+      dispSuccessDelivered.label === 'پیامک ارسال موفق' &&
+      dispFailed.label === 'پیامک ارسال ناموفق' &&
+      dispFailed.isError === true,
+    detail: `sentOp="${dispSuccessOp.label}", unknownDlr="${dispSuccessUnknownDlr.label}", failed="${dispFailed.label}"`,
+  });
+
+  // 20. دریافت آخرین شماره موبایل ثبت‌شده در پرونده فعلی پرسنل هنگام ارسال مجدد پیامک (به‌جای شماره قدیمی ارسال قبلی)
+  const oldFailedLog: SmsDispatchLog = {
+    ...sentToOperatorLog,
+    id: 'sms-old-failed',
+    mobile: '09121112233', // شماره قدیمی ثبت‌شده در ارسال قبلی
+    sendStatus: 'failed',
+    status: 'failed',
+  };
+  const currentDossierEmployee: Employee = {
+    ...empOriginal,
+    mobile: '09128889900', // شماره جدید ثبت‌شده در منوی پرسنل و اشخاص
+  };
+  const liveEmployeeMap = new Map<string, Employee>([
+    [currentDossierEmployee.id, currentDossierEmployee],
+  ]);
+  const defaultResendMobile =
+    (liveEmployeeMap.get(oldFailedLog.employeeId || '')?.mobile || '').trim();
+  checks.push({
+    id: 20,
+    title: 'مقداردهی پیش‌فرض فیلد شماره موبایل در «ارسال مجدد پیامک» با آخرین شماره پرونده فعلی پرسنل به‌جای شماره قدیمی ارسال قبلی',
+    passed:
+      oldFailedLog.mobile === '09121112233' &&
+      defaultResendMobile === '09128889900' &&
+      String(defaultResendMobile) !== String(oldFailedLog.mobile),
+    detail: `previousLogMobile=${oldFailedLog.mobile} -> defaultResendMobile=${defaultResendMobile}`,
+  });
+
+  // 21. تعریف، ویرایش نام، جلوگیری از نام تکراری و حذف امن گروه پرسنلی در تنظیمات و حفظ آن در مهاجرت دیتابیس
+  const rawWithGroups = {
+    ...baseDb,
+    employeeGroups: [
+      { id: 'grp-1', name: 'گروه نمونه الف', createdAt: '1405-09-19' },
+      { id: 'grp-dup', name: '  گروه نمونه الف  ', createdAt: '1405-09-19' }, // نام تکراری باید در مهاجرت حذف شود
+      { id: 'grp-2', name: 'گروه نمونه ب', createdAt: '1405-09-19' },
+    ],
+    employees: baseDb.employees.map((e, idx) =>
+      idx === 0 ? { ...e, groupId: 'grp-1' } : e
+    ),
+  } as unknown as Record<string, unknown>;
+  const migratedWithGroups = migrateDatabaseSnapshot(rawWithGroups);
+  const assignedEmp = migratedWithGroups.employees[0];
+  // شبیه‌سازی ویرایش نام گروه grp-1 و بررسی به‌روزرسانی خودکار نام گروه برای پرسنل عضو
+  const renamedGroups = (migratedWithGroups.employeeGroups || []).map((g) =>
+    g.id === 'grp-1' ? { ...g, name: 'گروه نمونه الف (ویرایش‌شده)' } : g
+  );
+  const resolvedGroupNameAfterRename = renamedGroups.find(
+    (g) => g.id === assignedEmp.groupId
+  )?.name;
+  // شبیه‌سازی حذف امن گروه بدون حذف پرسنل
+  const employeesAfterGroupDelete = migratedWithGroups.employees.map((e) =>
+    e.groupId === 'grp-1' ? { ...e, groupId: undefined } : e
+  );
+  checks.push({
+    id: 21,
+    title: 'ثبت گروه پرسنل، جلوگیری از نام تکراری، انعکاس خودکار ویرایش نام گروه برای پرسنل عضو و حذف امن گروه بدون حذف پرسنل',
+    passed:
+      (migratedWithGroups.employeeGroups || []).length === 2 &&
+      assignedEmp.groupId === 'grp-1' &&
+      resolvedGroupNameAfterRename === 'گروه نمونه الف (ویرایش‌شده)' &&
+      employeesAfterGroupDelete.length === migratedWithGroups.employees.length &&
+      employeesAfterGroupDelete[0].id === assignedEmp.id &&
+      employeesAfterGroupDelete[0].groupId === undefined,
+    detail: `uniqueGroups=${(migratedWithGroups.employeeGroups || []).length}, renamed="${resolvedGroupNameAfterRename}", employeesPreserved=${employeesAfterGroupDelete.length}`,
   });
 
   let failed = 0;

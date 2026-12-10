@@ -163,7 +163,27 @@ if (fs.existsSync(androidIconsSrcRoot)) {
     `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#12335D</color>\n</resources>\n`,
     'utf8'
   );
-  console.log(`  Synced ${copiedIconFiles} unified Android launcher/adaptive icons + #12335D background.`);
+  const stringsXmlPath = path.join(valuesDir, 'strings.xml');
+  const appDisplayName = 'حقوق و دستمزد نسیم';
+  if (fs.existsSync(stringsXmlPath)) {
+    let stringsXml = fs.readFileSync(stringsXmlPath, 'utf8');
+    stringsXml = stringsXml.replace(
+      /<string name="app_name">[\s\S]*?<\/string>/,
+      `<string name="app_name">${appDisplayName}</string>`
+    );
+    stringsXml = stringsXml.replace(
+      /<string name="title_activity_main">[\s\S]*?<\/string>/,
+      `<string name="title_activity_main">${appDisplayName}</string>`
+    );
+    fs.writeFileSync(stringsXmlPath, stringsXml, 'utf8');
+  } else {
+    fs.writeFileSync(
+      stringsXmlPath,
+      `<?xml version='1.0' encoding='utf-8'?>\n<resources>\n    <string name="app_name">${appDisplayName}</string>\n    <string name="title_activity_main">${appDisplayName}</string>\n    <string name="package_name">ir.nasim.payroll</string>\n    <string name="custom_url_scheme">ir.nasim.payroll</string>\n</resources>\n`,
+      'utf8'
+    );
+  }
+  console.log(`  Synced ${copiedIconFiles} unified Android launcher/adaptive icons + #12335D background + app_name="${appDisplayName}".`);
 }
 
 // ۴. تزریق پل بومی (NasimAndroidBridge) در MainActivity.java برای:
