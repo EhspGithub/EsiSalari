@@ -33,6 +33,7 @@ import {
   FileText,
   Building2,
   Briefcase,
+  MessageSquare,
 } from 'lucide-react';
 import {
   AnnualLaw,
@@ -42,6 +43,8 @@ import {
   FiscalYearRecord,
   PayslipStampAlignment,
   SalaryItemConfig,
+  SmsDispatchLog,
+  SmsSettingsConfig,
   Workshop,
   WorkshopPayslipAppearance,
 } from '../types/payroll';
@@ -81,11 +84,14 @@ import {
 import { validateAndReadImageFile } from '../utils/imageUpload';
 import { GuideAndEducationView } from './GuideAndEducationView';
 import { PayslipA4View } from './PayslipA4View';
+import { SmsSettingsView } from './SmsSettingsView';
+import { getDefaultSmsSettings } from '../utils/smsService';
 
 export type SettingsTabId =
   | 'backup'
   | 'fiscal_years'
   | 'payslip_appearance'
+  | 'sms'
   | 'guide'
   | 'about';
 
@@ -115,6 +121,16 @@ interface ReportsAndTestsViewProps {
   onUpdateAutoBackupSettings?: (next: AutoBackupSettings) => void;
   onSelectAutoBackupFolder?: () => Promise<void>;
   onRunAutoBackupNow?: () => Promise<void>;
+  smsSettings?: SmsSettingsConfig;
+  smsHistory?: SmsDispatchLog[];
+  onUpdateSmsSettings?: (next: SmsSettingsConfig) => void;
+  onSendTestSms?: (params: {
+    mobile: string;
+    message: string;
+    employeeName: string;
+  }) => Promise<{ ok: boolean; message: string }>;
+  onResendSmsLog?: (log: SmsDispatchLog) => Promise<{ ok: boolean; message: string }>;
+  onCheckSmsDeliveryStatus?: (log: SmsDispatchLog) => Promise<{ ok: boolean; message: string }>;
 }
 
 const DEFAULT_STAMP_APPEARANCE: WorkshopPayslipAppearance = {
@@ -152,6 +168,12 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
   onUpdateAutoBackupSettings,
   onSelectAutoBackupFolder,
   onRunAutoBackupNow,
+  smsSettings,
+  smsHistory = [],
+  onUpdateSmsSettings,
+  onSendTestSms,
+  onResendSmsLog,
+  onCheckSmsDeliveryStatus,
 }) => {
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>(
     initialSettingsTab || 'backup'
@@ -1805,6 +1827,19 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
 
           <button
             type="button"
+            onClick={() => handleSelectSettingsTab('sms')}
+            className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              settingsTab === 'sms'
+                ? 'bg-white text-[#12335D] shadow-xs'
+                : 'text-white/90 hover:bg-white/15'
+            }`}
+          >
+            <MessageSquare className="w-4 h-4 shrink-0" />
+            <span>تنظیمات پیامک (SMS)</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => handleSelectSettingsTab('about')}
             className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
               settingsTab === 'about'
@@ -2952,6 +2987,19 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* تب تنظیمات پیامک (SMS) و تاریخچه ارسال */}
+      {settingsTab === 'sms' && onUpdateSmsSettings && onSendTestSms && onResendSmsLog && onCheckSmsDeliveryStatus && (
+        <SmsSettingsView
+          smsSettings={smsSettings || getDefaultSmsSettings()}
+          smsHistory={smsHistory}
+          samplePayrolls={allPayrolls}
+          onUpdateSmsSettings={onUpdateSmsSettings}
+          onSendTestSms={onSendTestSms}
+          onResendSmsLog={onResendSmsLog}
+          onCheckDeliveryStatus={onCheckSmsDeliveryStatus}
+        />
       )}
 
       {/* تب ۴: راهنما و آموزش */}

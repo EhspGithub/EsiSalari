@@ -1,8 +1,9 @@
-const { app, BrowserWindow, shell, dialog, ipcMain } = require('electron');
+const { app, BrowserWindow, shell, dialog, ipcMain, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const https = require('https');
 
-const APP_TITLE = 'نرم‌افزار جامع حقوق و دستمزد نسیم - نسخه ۱.۲۹.۱';
+const APP_TITLE = 'نرم‌افزار جامع حقوق و دستمزد نسیم - نسخه ۱.۳۰.۰';
 const DEFAULT_BACKUP_FOLDER_NAME = 'Nasim Backups';
 
 function resolveDefaultBackupDir() {
@@ -114,6 +115,148 @@ function registerAutoBackupIpcHandlers() {
   });
 }
 
+const ALLOWED_SMS_HOSTS = [
+  'edge.ippanel.com',
+  'api2.ippanel.com',
+  'rest.ippanel.com',
+  'ippanel.com',
+  'api.kavenegar.com',
+  'api.sms.ir',
+  'rest.payamak-panel.com',
+];
+
+function getSmsSecretFilePath() {
+  return path.join(app.getPath('userData'), 'nasim-sms-cred.enc');
+}
+
+function readStoredSmsSecret() {
+  try {
+    const filePath = getSmsSecretFilePath();
+    if (!fs.existsSync(filePath)) return '';
+    const buf = fs.readFileSync(filePath);
+    if (!buf || buf.length === 0) return '';
+    if (safeStorage && safeStorage.isEncryptionAvailable()) {
+      return safeStorage.decryptString(buf).trim();
+    }
+    return Buffer.from(buf.toString('utf8'), 'base64').toString('utf8').trim();
+  } catch {
+    return '';
+  }
+}
+
+function validateSmsUrlElectron(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    if (parsed.protocol !== 'https:') return { valid: false, error: 'فقط پروتکل امن HTTPS مجاز است.' };
+    const host = parsed.hostname.toLowerCase();
+    const allowed = ALLOWED_SMS_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+    if (!allowed) return { valid: false, error: 'دامنه درگاه پیامک در فهرست مجاز نیست.' };
+    return { valid: true, parsed };
+  } catch {
+    return { valid: false, error: 'آدرس درگاه پیامک معتبر نیست.' };
+  }
+}
+
+function registerSmsIpcHandlers() {
+  ipcMain.handle('nasim:sms-save-secret', async (_event, apiKey) => {
+    try {
+      const cleaned = String(apiKey || '').trim();
+      if (cleaned.length < 8) {
+        return { ok: false, error: 'کلید دسترسی باید حداقل ۸ کاراکتر باشد.' };
+      }
+      const filePath = getSmsSecretFilePath();
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      const data =
+        safeStorage && safeStorage.isEncryptionAvailable()
+          ? safeStorage.encryptString(cleaned)
+          : Buffer.from(cleaned, 'utf8').toString('base64');
+      fs.writeFileSync(filePath, data, { mode: 0o600 });
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'خطا در ذخیره رمزنگاری‌شده کلید دسترسی پیامک.' };
+    }
+  });
+
+  ipcMain.handle('nasim:sms-has-secret', async () => {
+    const key = readStoredSmsSecret();
+    return { hasCredential: key.length >= 8, source: key.length >= 8 ? 'os_encrypted' : 'none' };
+  });
+
+  ipcMain.handle('nasim:sms-clear-secret', async () => {
+    try {
+      const filePath = getSmsSecretFilePath();
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    } catch {
+      // ignore
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle('nasim:sms-http-request', async (_event, payload) => {
+    const secret = readStoredSmsSecret();
+    if (!secret) {
+      return { ok: false, status: 401, error: 'کلید دسترسی (API Key) سرویس پیامکی ثبت نشده است.' };
+    }
+    const urlCheck = validateSmsUrlElectron(payload?.url);
+    if (!urlCheck.valid) {
+      return { ok: false, status: 400, error: urlCheck.error };
+    }
+    const method = payload?.method === 'POST' ? 'POST' : 'GET';
+    const bodyStr = method === 'POST' && payload?.body ? JSON.stringify(payload.body) : '';
+
+    return new Promise((resolve) => {
+      const req = https.request(
+        urlCheck.parsed,
+        {
+          method,
+          timeout: 15000,
+          headers: {
+            Authorization: secret,
+            Accept: 'application/json',
+            ...(method === 'POST'
+              ? {
+                  'Content-Type': 'application/json',
+                  'Content-Length': Buffer.byteLength(bodyStr),
+                }
+              : {}),
+          },
+        },
+        (res) => {
+          const chunks = [];
+          res.on('data', (chunk) => chunks.push(chunk));
+          res.on('end', () => {
+            const rawText = Buffer.concat(chunks).toString('utf8');
+            let parsedData = undefined;
+            try {
+              parsedData = rawText ? JSON.parse(rawText) : undefined;
+            } catch {
+              parsedData = { raw: rawText };
+            }
+            const status = res.statusCode || 0;
+            resolve({
+              ok: status >= 200 && status < 300,
+              status,
+              data: parsedData,
+              error: status >= 200 && status < 300 ? undefined : `خطای HTTP ${status} از درگاه پیامک`,
+            });
+          });
+        }
+      );
+      req.on('timeout', () => {
+        req.destroy();
+        resolve({ ok: false, status: 0, error: 'زمان انتظار پاسخ درگاه پیامک به پایان رسید.' });
+      });
+      req.on('error', () => {
+        resolve({ ok: false, status: 0, error: 'خطا در برقراری ارتباط اینترنتی با درگاه پیامک.' });
+      });
+      if (bodyStr) {
+        req.write(bodyStr);
+      }
+      req.end();
+    });
+  });
+}
+
 function createMainWindow() {
   const iconPngPath = path.join(__dirname, '..', 'build', 'icon.png');
   const iconIcoPath = path.join(__dirname, '..', 'build', 'icon.ico');
@@ -179,6 +322,7 @@ if (!gotTheLock) {
 
   app.whenReady().then(() => {
     registerAutoBackupIpcHandlers();
+    registerSmsIpcHandlers();
     createMainWindow();
 
     app.on('activate', () => {

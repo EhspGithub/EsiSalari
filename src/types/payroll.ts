@@ -882,6 +882,32 @@ export interface CalculatedPayrollResult {
   finalizedAt?: string;
 }
 
+export type PayslipPaymentStatus = 'unpaid' | 'paid';
+
+export interface PayslipPaymentRevisionEntry {
+  id: string;
+  editedAt: string;
+  editedBy: string;
+  reason: string;
+  previousPaidAtJalali: string;
+  newPaidAtJalali: string;
+  previousNote?: string;
+  newNote?: string;
+}
+
+export interface PayslipPaymentRecord {
+  status: PayslipPaymentStatus;
+  /** تاریخ پرداخت حقوق به تقویم شمسی (مستقل از تاریخ صدور فیش) */
+  paidAtJalali: string;
+  /** زمان واقعی ثبت پرداخت در سیستم (ISO) */
+  recordedAt: string;
+  recordedBy: string;
+  /** مبلغ خالص قابل پرداخت در زمان ثبت پرداخت */
+  paidAmount: number;
+  note?: string;
+  revisionHistory: PayslipPaymentRevisionEntry[];
+}
+
 export interface FinalizedPayslipRecord {
   id: string; // `${employeeId}-${year}-${month}`
   employeeId: string;
@@ -890,7 +916,59 @@ export interface FinalizedPayslipRecord {
   month: number;
   finalizedAt: string;
   snapshot: CalculatedPayrollResult;
+  /** وضعیت و اطلاعات مستقل پرداخت حقوق این فیش (بدون تغییر در اسنپ‌شات مالی فیش) */
+  payment?: PayslipPaymentRecord;
   isSeedData?: boolean;
+}
+
+export type SmsProviderId = 'faraz_sms' | 'custom_rest';
+
+export type SmsDeliveryStatus =
+  | 'sent_to_provider'
+  | 'failed'
+  | 'pending_delivery'
+  | 'delivered';
+
+/**
+ * تنظیمات غیرمحرمانه سامانه پیامکی (کلید API / رمز عبور هرگز در این ساختار یا فایل پشتیبان ذخیره نمی‌شود)
+ */
+export interface SmsSettingsConfig {
+  enabled: boolean;
+  providerId: SmsProviderId;
+  apiBaseUrl: string;
+  /** نام کاربری اختیاری پنل یا برچسب حساب (اطلاعات محرمانه در مخزن امن سمت سرور/سیستم‌عامل نگهداری می‌شود) */
+  username?: string;
+  senderNumber: string;
+  templateText: string;
+  autoPromptAfterPayment: boolean;
+  lastTestAt?: string;
+  lastTestSuccess?: boolean;
+  lastTestMessage?: string;
+  lastTestCredit?: string;
+}
+
+export interface SmsDispatchLog {
+  id: string;
+  payslipId?: string;
+  employeeId?: string;
+  employeeName: string;
+  year?: number;
+  month?: number;
+  mobile: string;
+  message: string;
+  charCount: number;
+  segmentCount: number;
+  providerId: SmsProviderId;
+  status: SmsDeliveryStatus;
+  providerMessageId?: string;
+  providerResultMessage?: string;
+  errorMessage?: string;
+  deliveryStatusText?: string;
+  deliveryCheckedAt?: string;
+  sentAt: string;
+  isTest?: boolean;
+  isResend?: boolean;
+  attemptNumber?: number;
 }
 
 export interface EndOfServiceSettlement {

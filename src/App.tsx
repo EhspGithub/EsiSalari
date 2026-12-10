@@ -40,8 +40,11 @@ import {
   EndOfServiceSettlement,
   FinalizedPayslipRecord,
   FiscalYearRecord,
+  PayslipPaymentRevisionEntry,
   SalaryItemConfig,
   SalarySettingsAuditLog,
+  SmsDispatchLog,
+  SmsSettingsConfig,
   Workshop,
 } from './types/payroll';
 import {
@@ -75,6 +78,14 @@ import {
   applyPayrollFinalizationToLoans,
   reversePayrollFinalizationFromLoans,
 } from './utils/loanEngine';
+import {
+  calculateSmsSegments,
+  checkSmsDeliveryStatus,
+  dispatchSmsViaGateway,
+  getDefaultSmsSettings,
+  normalizeIranianMobile,
+  renderPayrollSmsTemplate,
+} from './utils/smsService';
 import { PayslipA4View } from './components/PayslipA4View';
 import { LawsCenterView } from './components/LawsCenterView';
 import { WorkshopsAndPersonnelView } from './components/WorkshopsAndPersonnelView';
@@ -1331,6 +1342,7 @@ export default function App() {
             finalizedAt: nowIso,
           })
         );
+        const existingFin = prev.finalizedPayslips.find((fp) => fp.id === finalizedId);
         const finalizedRec: FinalizedPayslipRecord = {
           id: finalizedId,
           employeeId: att.employeeId,
@@ -1339,10 +1351,11 @@ export default function App() {
           month: att.month,
           finalizedAt: nowIso,
           snapshot: frozenSnapshot,
+          payment: existingFin?.payment,
           isSeedData: false,
         };
         if (hasExistingFinalized) {
-          // جایگزینی درجا بدون ایجاد رکورد تکراری
+          // جایگزینی درجا بدون ایجاد رکورد تکراری (با حفظ سابقه مستقل پرداخت در صورت وجود)
           nextFinalizedPayslips = prev.finalizedPayslips.map((fp) =>
             fp.id === finalizedId ? finalizedRec : fp
           );
@@ -1528,6 +1541,7 @@ export default function App() {
             isFinalized: true,
             finalizedAt: nowIso,
           };
+          const existingPayment = existingFinIdx >= 0 ? nextFinalized[existingFinIdx]?.payment : undefined;
           const finRecord: FinalizedPayslipRecord = {
             id: finalizedId,
             employeeId: normalizedAtt.employeeId,
@@ -1536,6 +1550,7 @@ export default function App() {
             month: normalizedAtt.month,
             finalizedAt: nowIso,
             snapshot: frozenSnapshot,
+            payment: existingPayment,
             isSeedData: false,
           };
           if (existingFinIdx >= 0) {
@@ -1778,6 +1793,281 @@ export default function App() {
         ),
       };
     });
+  };
+
+  /**
+   * ثبت مستقل پرداخت حقوق برای یک فیش نهایی‌شده (کاملاً جدا از وضعیت ثبت نهایی و تاریخ صدور فیش)
+   */
+  const handleRegisterPayslipPayment = (
+    payslipId: string,
+    payload: { paidAtJalali: string; note?: string }
+  ): { ok: boolean; error?: string } => {
+    const target = db.finalizedPayslips.find((fp) => fp.id === payslipId);
+    if (!target) {
+      return {
+        ok: false,
+        error: 'فقط برای فیش‌های حقوقی ثبت نهایی‌شده می‌توان پرداخت ثبت کرد.',
+      };
+    }
+    if (target.payment?.status === 'paid') {
+      return {
+        ok: false,
+        error: 'پرداخت این فیش قبلاً ثبت شده است. برای اصلاح تاریخ پرداخت از گزینه «جزئیات و اصلاح پرداخت» استفاده کنید.',
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    setDb((prev) => ({
+      ...prev,
+      finalizedPayslips: prev.finalizedPayslips.map((fp) => {
+        if (fp.id !== payslipId || fp.payment?.status === 'paid') return fp;
+        return {
+          ...fp,
+          payment: {
+            status: 'paid',
+            paidAtJalali: payload.paidAtJalali.trim(),
+            recordedAt: nowIso,
+            recordedBy: 'مدیر سیستم',
+            paidAmount: fp.snapshot.netPayable,
+            note: payload.note?.trim() || undefined,
+            revisionHistory: [],
+          },
+        };
+      }),
+    }));
+
+    return { ok: true };
+  };
+
+  /**
+   * اصلاح کنترل‌شده تاریخ یا توضیحات پرداخت با ثبت کامل در تاریخچه ممیزی (بدون تغییر در اسنپ‌شات مالی فیش)
+   */
+  const handleUpdatePayslipPayment = (
+    payslipId: string,
+    payload: { paidAtJalali: string; note?: string; reason: string }
+  ): { ok: boolean; error?: string } => {
+    const target = db.finalizedPayslips.find((fp) => fp.id === payslipId);
+    if (!target || target.payment?.status !== 'paid') {
+      return {
+        ok: false,
+        error: 'رکورد پرداخت معتبری برای این فیش یافت نشد.',
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const revEntry: PayslipPaymentRevisionEntry = {
+      id: `pay-rev-${payslipId}-${Date.now()}`,
+      editedAt: nowIso,
+      editedBy: 'مدیر سیستم',
+      reason: payload.reason.trim(),
+      previousPaidAtJalali: target.payment.paidAtJalali,
+      newPaidAtJalali: payload.paidAtJalali.trim(),
+      previousNote: target.payment.note,
+      newNote: payload.note?.trim() || undefined,
+    };
+
+    setDb((prev) => ({
+      ...prev,
+      finalizedPayslips: prev.finalizedPayslips.map((fp) => {
+        if (fp.id !== payslipId || !fp.payment) return fp;
+        return {
+          ...fp,
+          payment: {
+            ...fp.payment,
+            paidAtJalali: payload.paidAtJalali.trim(),
+            note: payload.note?.trim() || undefined,
+            revisionHistory: [revEntry, ...(fp.payment.revisionHistory || [])],
+          },
+        };
+      }),
+    }));
+
+    return { ok: true };
+  };
+
+  const handleUpdateSmsSettings = (next: SmsSettingsConfig) => {
+    setDb((prev) => ({
+      ...prev,
+      smsSettings: {
+        ...getDefaultSmsSettings(),
+        ...next,
+      },
+    }));
+  };
+
+  const appendSmsLog = (entry: SmsDispatchLog) => {
+    setDb((prev) => ({
+      ...prev,
+      smsHistory: [entry, ...(prev.smsHistory || [])].slice(0, 500),
+    }));
+  };
+
+  const handleSendPaymentSms = async (
+    payroll: CalculatedPayrollResult,
+    paidAtJalali: string,
+    options?: { isResend?: boolean }
+  ): Promise<{ ok: boolean; message: string }> => {
+    const activeSms = db.smsSettings || getDefaultSmsSettings();
+    const payslipId = `${payroll.employee.id}-${payroll.attendance.year}-${payroll.attendance.month}`;
+    const renderedText = renderPayrollSmsTemplate(
+      activeSms.templateText,
+      payroll,
+      paidAtJalali
+    );
+    const segs = calculateSmsSegments(renderedText);
+    const mobileInfo = normalizeIranianMobile(payroll.employee.mobile || '');
+    const previousAttempts = (db.smsHistory || []).filter((l) => l.payslipId === payslipId).length;
+    const nowIso = new Date().toISOString();
+
+    const result = await dispatchSmsViaGateway(activeSms, {
+      mobile: payroll.employee.mobile || '',
+      message: renderedText,
+    });
+
+    const logEntry: SmsDispatchLog = {
+      id: `sms-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      payslipId,
+      employeeId: payroll.employee.id,
+      employeeName: payroll.employee.fullName,
+      year: payroll.attendance.year,
+      month: payroll.attendance.month,
+      mobile: mobileInfo.valid ? mobileInfo.localDisplay : payroll.employee.mobile || 'ثبت‌نشده',
+      message: renderedText,
+      charCount: segs.charCount,
+      segmentCount: segs.segmentCount,
+      providerId: activeSms.providerId,
+      status: result.status,
+      providerMessageId: result.providerMessageId,
+      providerResultMessage: result.providerResultMessage,
+      errorMessage: result.errorMessage,
+      sentAt: nowIso,
+      isResend: Boolean(options?.isResend || previousAttempts > 0),
+      attemptNumber: previousAttempts + 1,
+    };
+
+    appendSmsLog(logEntry);
+
+    if (result.ok) {
+      return {
+        ok: true,
+        message:
+          result.providerResultMessage ||
+          `پیامک اطلاع‌رسانی پرداخت برای «${payroll.employee.fullName}» به سرویس پیامکی تحویل داده شد.`,
+      };
+    }
+
+    return {
+      ok: false,
+      message:
+        result.errorMessage ||
+        'ارسال پیامک ناموفق بود و در تاریخچه برای تلاش مجدد ثبت شد.',
+    };
+  };
+
+  const handleSendTestSms = async (params: {
+    mobile: string;
+    message: string;
+    employeeName: string;
+  }): Promise<{ ok: boolean; message: string }> => {
+    const activeSms = db.smsSettings || getDefaultSmsSettings();
+    const segs = calculateSmsSegments(params.message);
+    const mobileInfo = normalizeIranianMobile(params.mobile);
+    const nowIso = new Date().toISOString();
+
+    const result = await dispatchSmsViaGateway(activeSms, {
+      mobile: params.mobile,
+      message: params.message,
+    });
+
+    const logEntry: SmsDispatchLog = {
+      id: `sms-test-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      employeeName: params.employeeName || 'گیرنده آزمایشی',
+      mobile: mobileInfo.valid ? mobileInfo.localDisplay : params.mobile,
+      message: params.message,
+      charCount: segs.charCount,
+      segmentCount: segs.segmentCount,
+      providerId: activeSms.providerId,
+      status: result.status,
+      providerMessageId: result.providerMessageId,
+      providerResultMessage: result.providerResultMessage,
+      errorMessage: result.errorMessage,
+      sentAt: nowIso,
+      isTest: true,
+      attemptNumber: 1,
+    };
+
+    appendSmsLog(logEntry);
+
+    return {
+      ok: result.ok,
+      message: result.ok
+        ? result.providerResultMessage || 'پیامک آزمایشی با موفقیت به درگاه تحویل داده شد.'
+        : result.errorMessage || 'ارسال پیامک آزمایشی ناموفق بود.',
+    };
+  };
+
+  const handleResendSmsLog = async (
+    log: SmsDispatchLog
+  ): Promise<{ ok: boolean; message: string }> => {
+    const activeSms = db.smsSettings || getDefaultSmsSettings();
+    const nowIso = new Date().toISOString();
+
+    const result = await dispatchSmsViaGateway(activeSms, {
+      mobile: log.mobile,
+      message: log.message,
+    });
+
+    const newLog: SmsDispatchLog = {
+      ...log,
+      id: `sms-resend-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      providerId: activeSms.providerId,
+      status: result.status,
+      providerMessageId: result.providerMessageId,
+      providerResultMessage: result.providerResultMessage,
+      errorMessage: result.errorMessage,
+      deliveryStatusText: undefined,
+      deliveryCheckedAt: undefined,
+      sentAt: nowIso,
+      isResend: true,
+      attemptNumber: (log.attemptNumber || 1) + 1,
+    };
+
+    appendSmsLog(newLog);
+
+    return {
+      ok: result.ok,
+      message: result.ok
+        ? `ارسال مجدد پیامک برای «${log.employeeName}» با موفقیت انجام شد.`
+        : result.errorMessage || 'ارسال مجدد پیامک ناموفق بود.',
+    };
+  };
+
+  const handleCheckSmsDeliveryStatus = async (
+    log: SmsDispatchLog
+  ): Promise<{ ok: boolean; message: string }> => {
+    const activeSms = db.smsSettings || getDefaultSmsSettings();
+    const res = await checkSmsDeliveryStatus(activeSms, log.providerMessageId || '');
+    const nowIso = new Date().toISOString();
+
+    setDb((prev) => ({
+      ...prev,
+      smsHistory: (prev.smsHistory || []).map((item) =>
+        item.id === log.id
+          ? {
+              ...item,
+              status: res.status,
+              deliveryStatusText: res.deliveryStatusText,
+              deliveryCheckedAt: nowIso,
+              errorMessage: res.status === 'failed' ? res.deliveryStatusText : item.errorMessage,
+            }
+          : item
+      ),
+    }));
+
+    return {
+      ok: res.ok,
+      message: res.deliveryStatusText,
+    };
   };
 
   const handleAddSettlement = (s: EndOfServiceSettlement) => {
@@ -2273,6 +2563,9 @@ export default function App() {
               payroll={currentPayroll}
               allPayrolls={allPayrolls}
               registeredYearPayrolls={registeredYearPayrolls}
+              finalizedPayslips={db.finalizedPayslips}
+              smsSettings={db.smsSettings || getDefaultSmsSettings()}
+              smsHistory={db.smsHistory || []}
               resetSignal={payslipResetSignal}
               workshops={db.workshops}
               fiscalYears={db.fiscalYears}
@@ -2287,6 +2580,13 @@ export default function App() {
               onEditAttendance={handleEditFromPayslip}
               onRegisterAttendanceForPeriod={handleOpenAttendanceFormFromPayslip}
               onUpdateIssueDate={handleUpdatePayslipIssueDate}
+              onRegisterPayment={handleRegisterPayslipPayment}
+              onUpdatePayment={handleUpdatePayslipPayment}
+              onSendPaymentSms={handleSendPaymentSms}
+              onOpenSmsSettings={() => {
+                setRequestedSettingsTab('sms');
+                setActiveTab('settings');
+              }}
               attendanceRecords={db.attendanceRecords}
             />
           )}
@@ -2327,6 +2627,12 @@ export default function App() {
               onUpdateAutoBackupSettings={handleUpdateAutoBackupSettings}
               onSelectAutoBackupFolder={handleSelectAutoBackupFolder}
               onRunAutoBackupNow={handleRunAutoBackupNow}
+              smsSettings={db.smsSettings || getDefaultSmsSettings()}
+              smsHistory={db.smsHistory || []}
+              onUpdateSmsSettings={handleUpdateSmsSettings}
+              onSendTestSms={handleSendTestSms}
+              onResendSmsLog={handleResendSmsLog}
+              onCheckSmsDeliveryStatus={handleCheckSmsDeliveryStatus}
             />
           )}
           </div>

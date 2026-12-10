@@ -19,12 +19,23 @@ import {
   FileEdit,
   Loader2,
   Search,
+  CreditCard,
+  MessageSquare,
+  Send,
+  History,
+  X,
+  AlertTriangle,
+  WifiOff,
+  Check,
 } from 'lucide-react';
 import {
   AttendanceRecord,
   CalculatedPayrollResult,
+  FinalizedPayslipRecord,
   FiscalYearRecord,
   PayslipStampAlignment,
+  SmsDispatchLog,
+  SmsSettingsConfig,
   Workshop,
 } from '../types/payroll';
 import {
@@ -38,6 +49,12 @@ import {
   getShiftRotationLabel,
   splitPersianFullName,
 } from '../utils/payrollEngine';
+import { getTodayJalaliDateString } from '../utils/jalaliCalendar';
+import {
+  calculateSmsSegments,
+  normalizeIranianMobile,
+  renderPayrollSmsTemplate,
+} from '../utils/smsService';
 import { buildUnifiedPayslipNotes } from '../utils/payslipHelpers';
 import {
   downloadPayslipHtml,
@@ -47,11 +64,15 @@ import {
   printPayslipDesktopLayout,
 } from '../utils/payslipExport';
 import { PersianDatePicker } from './PersianDatePicker';
+import { getSmsStatusMeta } from './SmsSettingsView';
 
 interface PayslipA4ViewProps {
   payroll?: CalculatedPayrollResult;
   allPayrolls?: CalculatedPayrollResult[];
   registeredYearPayrolls?: CalculatedPayrollResult[];
+  finalizedPayslips?: FinalizedPayslipRecord[];
+  smsSettings?: SmsSettingsConfig;
+  smsHistory?: SmsDispatchLog[];
   resetSignal?: number;
   workshops?: Workshop[];
   fiscalYears?: FiscalYearRecord[];
@@ -71,6 +92,20 @@ interface PayslipA4ViewProps {
     month: number,
     newIssueDate: string
   ) => void;
+  onRegisterPayment?: (
+    payslipId: string,
+    payload: { paidAtJalali: string; note?: string }
+  ) => { ok: boolean; error?: string };
+  onUpdatePayment?: (
+    payslipId: string,
+    payload: { paidAtJalali: string; note?: string; reason: string }
+  ) => { ok: boolean; error?: string };
+  onSendPaymentSms?: (
+    payroll: CalculatedPayrollResult,
+    paidAtJalali: string,
+    options?: { isResend?: boolean }
+  ) => Promise<{ ok: boolean; message: string }>;
+  onOpenSmsSettings?: () => void;
   attendanceRecords?: AttendanceRecord[];
   compactPreview?: boolean;
 }
@@ -79,6 +114,9 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   payroll: payrollProp,
   allPayrolls = [],
   registeredYearPayrolls,
+  finalizedPayslips = [],
+  smsSettings,
+  smsHistory = [],
   resetSignal = 0,
   workshops = [],
   fiscalYears = [],
@@ -93,6 +131,10 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   onEditAttendance,
   onRegisterAttendanceForPeriod,
   onUpdateIssueDate,
+  onRegisterPayment,
+  onUpdatePayment,
+  onSendPaymentSms,
+  onOpenSmsSettings,
   attendanceRecords = [],
   compactPreview = false,
 }) => {
@@ -107,6 +149,51 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   );
   const [busyExport, setBusyExport] = useState<'print' | 'pdf' | 'html' | 'image' | null>(null);
 
+  // وضعیت مودال‌های مستقل ثبت پرداخت، جزئیات/اصلاح پرداخت و تأیید ارسال مجدد پیامک
+  const [paymentModalTarget, setPaymentModalTarget] = useState<CalculatedPayrollResult | null>(null);
+  const [paymentDateInput, setPaymentDateInput] = useState<string>('');
+  const [paymentNoteInput, setPaymentNoteInput] = useState<string>('');
+  const [paymentSendSmsChecked, setPaymentSendSmsChecked] = useState<boolean>(false);
+  const [paymentModalError, setPaymentModalError] = useState<string | null>(null);
+  const [submittingPayment, setSubmittingPayment] = useState<boolean>(false);
+
+  const [paymentDetailsTarget, setPaymentDetailsTarget] = useState<CalculatedPayrollResult | null>(
+    null
+  );
+  const [editingPaymentMode, setEditingPaymentMode] = useState<boolean>(false);
+  const [editPaymentDateInput, setEditPaymentDateInput] = useState<string>('');
+  const [editPaymentNoteInput, setEditPaymentNoteInput] = useState<string>('');
+  const [editPaymentReasonInput, setEditPaymentReasonInput] = useState<string>('');
+  const [editPaymentError, setEditPaymentError] = useState<string | null>(null);
+
+  const [resendSmsModalTarget, setResendSmsModalTarget] = useState<{
+    payroll: CalculatedPayrollResult;
+    paidAtJalali: string;
+    previousLog: SmsDispatchLog;
+  } | null>(null);
+  const [busySmsPayslipId, setBusySmsPayslipId] = useState<string | null>(null);
+
+  // نقشه سریع فیش‌های نهایی‌شده (برای خواندن وضعیت مستقل پرداخت با پیچیدگی O(1))
+  const finalizedById = useMemo(() => {
+    const map = new Map<string, FinalizedPayslipRecord>();
+    for (const fp of finalizedPayslips) {
+      map.set(fp.id, fp);
+    }
+    return map;
+  }, [finalizedPayslips]);
+
+  // نقشه تاریخچه پیامک‌های ارسال‌شده به تفکیک شناسه فیش حقوقی (جدیدترین ابتدا)
+  const smsLogsByPayslipId = useMemo(() => {
+    const map = new Map<string, SmsDispatchLog[]>();
+    for (const log of smsHistory) {
+      if (!log.payslipId) continue;
+      const list = map.get(log.payslipId) || [];
+      list.push(log);
+      map.set(log.payslipId, list);
+    }
+    return map;
+  }, [smsHistory]);
+
   // بازنشانی فیلترها و عدم انتخاب پیش‌فرض فیش هنگام ورود به منوی «فیش حقوقی»
   useEffect(() => {
     if (compactPreview) return;
@@ -120,6 +207,147 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
 
   const getPayslipKey = (p: CalculatedPayrollResult) =>
     `${p.employee.id}-${p.attendance.year}-${p.attendance.month}`;
+
+  const showQuickNotice = (text: string, type: 'success' | 'error' = 'success') => {
+    setActionNotice({ type, text });
+    setTimeout(() => setActionNotice(null), 5500);
+  };
+
+  const openPaymentModal = (p: CalculatedPayrollResult) => {
+    const key = getPayslipKey(p);
+    const finRec = finalizedById.get(key);
+    if (!p.isFinalized || finRec?.payment?.status === 'paid') {
+      return;
+    }
+    const mobileValid = normalizeIranianMobile(p.employee.mobile || '').valid;
+    setPaymentModalTarget(p);
+    setPaymentDateInput(getTodayJalaliDateString());
+    setPaymentNoteInput('');
+    setPaymentSendSmsChecked(
+      Boolean(smsSettings?.enabled && smsSettings.autoPromptAfterPayment && mobileValid)
+    );
+    setPaymentModalError(null);
+  };
+
+  const openPaymentDetailsModal = (p: CalculatedPayrollResult) => {
+    const key = getPayslipKey(p);
+    const finRec = finalizedById.get(key);
+    setPaymentDetailsTarget(p);
+    setEditingPaymentMode(false);
+    setEditPaymentDateInput(finRec?.payment?.paidAtJalali || getTodayJalaliDateString());
+    setEditPaymentNoteInput(finRec?.payment?.note || '');
+    setEditPaymentReasonInput('');
+    setEditPaymentError(null);
+  };
+
+  const triggerSmsForPaidPayslip = async (
+    p: CalculatedPayrollResult,
+    paidAtJalali: string,
+    forceResend = false
+  ) => {
+    if (!onSendPaymentSms) return;
+    const key = getPayslipKey(p);
+    const existingLogs = smsLogsByPayslipId.get(key) || [];
+    const existingSuccessful = existingLogs.find((l) => l.status !== 'failed');
+    if (existingSuccessful && !forceResend) {
+      setResendSmsModalTarget({
+        payroll: p,
+        paidAtJalali,
+        previousLog: existingSuccessful,
+      });
+      return;
+    }
+    setBusySmsPayslipId(key);
+    try {
+      const res = await onSendPaymentSms(p, paidAtJalali, {
+        isResend: existingLogs.length > 0,
+      });
+      showQuickNotice(res.message, res.ok ? 'success' : 'error');
+    } finally {
+      setBusySmsPayslipId(null);
+    }
+  };
+
+  const handleConfirmRegisterPayment = async () => {
+    if (!paymentModalTarget || !onRegisterPayment) return;
+    const trimmedDate = paymentDateInput.trim();
+    if (!/^\d{4}\/\d{2}\/\d{2}$/.test(trimmedDate)) {
+      setPaymentModalError('لطفاً تاریخ پرداخت شمسی معتبر (مانند 1405/08/30) انتخاب یا وارد کنید.');
+      return;
+    }
+    const payslipId = getPayslipKey(paymentModalTarget);
+    setSubmittingPayment(true);
+    setPaymentModalError(null);
+    try {
+      const res = onRegisterPayment(payslipId, {
+        paidAtJalali: trimmedDate,
+        note: paymentNoteInput.trim() || undefined,
+      });
+      if (!res.ok) {
+        setPaymentModalError(res.error || 'ثبت پرداخت انجام نشد.');
+        return;
+      }
+
+      const targetPayroll = paymentModalTarget;
+      const shouldSendSms = paymentSendSmsChecked && Boolean(onSendPaymentSms);
+      setPaymentModalTarget(null);
+
+      if (shouldSendSms && onSendPaymentSms) {
+        setBusySmsPayslipId(payslipId);
+        try {
+          const smsRes = await onSendPaymentSms(targetPayroll, trimmedDate, { isResend: false });
+          if (smsRes.ok) {
+            showQuickNotice(
+              `پرداخت حقوق «${targetPayroll.employee.fullName}» در تاریخ ${toPersianDigits(trimmedDate)} ثبت شد و پیامک اطلاع‌رسانی ارسال گردید.`
+            );
+          } else {
+            showQuickNotice(
+              `پرداخت حقوق «${targetPayroll.employee.fullName}» در تاریخ ${toPersianDigits(trimmedDate)} با موفقیت ثبت شد، اما ارسال پیامک انجام نشد: ${smsRes.message}`,
+              'error'
+            );
+          }
+        } finally {
+          setBusySmsPayslipId(null);
+        }
+      } else {
+        showQuickNotice(
+          `پرداخت حقوق «${targetPayroll.employee.fullName}» در تاریخ ${toPersianDigits(trimmedDate)} با موفقیت ثبت شد.`
+        );
+      }
+    } finally {
+      setSubmittingPayment(false);
+    }
+  };
+
+  const handleConfirmEditPayment = () => {
+    if (!paymentDetailsTarget || !onUpdatePayment) return;
+    const trimmedDate = editPaymentDateInput.trim();
+    const trimmedReason = editPaymentReasonInput.trim();
+    if (!/^\d{4}\/\d{2}\/\d{2}$/.test(trimmedDate)) {
+      setEditPaymentError('فرمت تاریخ پرداخت معتبر نیست (مثال: 1405/09/02).');
+      return;
+    }
+    if (trimmedReason.length < 3) {
+      setEditPaymentError('برای اصلاح اطلاعات پرداخت، وارد کردن علت اصلاح الزامی است.');
+      return;
+    }
+    const payslipId = getPayslipKey(paymentDetailsTarget);
+    const res = onUpdatePayment(payslipId, {
+      paidAtJalali: trimmedDate,
+      note: editPaymentNoteInput.trim() || undefined,
+      reason: trimmedReason,
+    });
+    if (!res.ok) {
+      setEditPaymentError(res.error || 'اصلاح اطلاعات پرداخت انجام نشد.');
+      return;
+    }
+    setEditingPaymentMode(false);
+    setEditPaymentReasonInput('');
+    setEditPaymentError(null);
+    showQuickNotice(
+      `اطلاعات پرداخت فیش «${paymentDetailsTarget.employee.fullName}» به تاریخ ${toPersianDigits(trimmedDate)} اصلاح و در تاریخچه ثبت شد.`
+    );
+  };
 
   const handleSelectPayslipRow = (p: CalculatedPayrollResult) => {
     const key = getPayslipKey(p);
@@ -330,6 +558,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                   <th className="py-2.5 px-3 text-center">سال</th>
                   <th className="py-2.5 px-3 text-center">ماه</th>
                   <th className="py-2.5 px-3 text-center">وضعیت فیش دریافتی</th>
+                  <th className="py-2.5 px-3 text-center">وضعیت پرداخت</th>
                   <th className="py-2.5 px-3 text-center">مبلغ قابل پرداخت نهایی</th>
                   <th className="py-2.5 px-3 text-center">عملیات</th>
                 </tr>
@@ -338,6 +567,11 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                 {filteredPayrolls.map((p) => {
                   const rowKey = getPayslipKey(p);
                   const isSelected = selectedPayslipKey === rowKey;
+                  const finRec = finalizedById.get(rowKey);
+                  const payment = finRec?.payment;
+                  const isPaid = payment?.status === 'paid';
+                  const rowSmsLogs = smsLogsByPayslipId.get(rowKey) || [];
+                  const latestSms = rowSmsLogs[0];
                   const hasSavedAtt =
                     attendanceRecords.length === 0
                       ? true
@@ -377,7 +611,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                       <td className="py-2.5 px-3 text-center font-bold text-slate-800 dark:text-slate-200">
                         {getMonthName(p.attendance.month)}
                       </td>
-                      <td className="py-2.5 px-3 text-center">
+                      <td className="py-2.5 px-3 text-center whitespace-nowrap">
                         {p.isFinalized ? (
                           <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 text-[11px] font-bold">
                             ثبت نهایی
@@ -392,22 +626,84 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                           </span>
                         )}
                       </td>
+                      <td
+                        className="py-2.5 px-3 text-center whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {!p.isFinalized ? (
+                          <span className="text-[10.5px] font-semibold text-slate-400">
+                            نیازمند ثبت نهایی
+                          </span>
+                        ) : isPaid && payment ? (
+                          <div className="inline-flex flex-col items-center gap-1">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 text-[11px] font-extrabold">
+                              <Check className="w-3 h-3" />
+                              <span>پرداخت شده</span>
+                            </span>
+                            <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+                              {toPersianDigits(payment.paidAtJalali)}
+                            </span>
+                            {latestSms && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded border text-[9.5px] font-bold ${
+                                  getSmsStatusMeta(latestSms.status).badgeClass
+                                }`}
+                              >
+                                پیامک: {getSmsStatusMeta(latestSms.status).label}
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="inline-flex flex-col items-center gap-1">
+                            <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 text-[11px] font-bold">
+                              پرداخت نشده
+                            </span>
+                            {onRegisterPayment && (
+                              <button
+                                type="button"
+                                onClick={() => openPaymentModal(p)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#163B6D] hover:bg-[#102C54] text-white text-[10.5px] font-bold shadow-xs cursor-pointer"
+                              >
+                                <CreditCard className="w-3 h-3" />
+                                <span>ثبت پرداخت</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </td>
                       <td className="py-2.5 px-3 text-center whitespace-nowrap">
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200/80 dark:border-emerald-800/70 font-black tabular-nums text-emerald-800 dark:text-emerald-300">
                           <span>{formatToman(p.netPayable)}</span>
                           <span className="text-[10px] font-bold opacity-80">تومان</span>
                         </span>
                       </td>
-                      <td className="py-2.5 px-3 text-center">
-                        <span
-                          className={`inline-block px-2.5 py-1 rounded-lg text-[11px] font-bold ${
-                            isSelected
-                              ? 'bg-[#163B6D] text-white'
-                              : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
-                          }`}
-                        >
-                          {isSelected ? 'در حال نمایش' : 'مشاهده فیش'}
-                        </span>
+                      <td
+                        className="py-2.5 px-3 text-center whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectPayslipRow(p)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                              isSelected
+                                ? 'bg-[#163B6D] text-white'
+                                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
+                            }`}
+                          >
+                            {isSelected ? 'در حال نمایش' : 'مشاهده فیش'}
+                          </button>
+                          {p.isFinalized && isPaid && (
+                            <button
+                              type="button"
+                              onClick={() => openPaymentDetailsModal(p)}
+                              title="جزئیات و اصلاح پرداخت / پیامک"
+                              className="px-2 py-1 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 text-emerald-800 dark:text-emerald-300 text-[10.5px] font-bold cursor-pointer"
+                            >
+                              جزئیات پرداخت
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -420,6 +716,9 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
             {filteredPayrolls.map((p) => {
               const rowKey = getPayslipKey(p);
               const isSelected = selectedPayslipKey === rowKey;
+              const finRec = finalizedById.get(rowKey);
+              const payment = finRec?.payment;
+              const isPaid = payment?.status === 'paid';
               const hasSavedAtt =
                 attendanceRecords.length === 0
                   ? true
@@ -430,51 +729,92 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                         a.month === p.attendance.month
                     );
               return (
-                <button
+                <div
                   key={rowKey}
-                  type="button"
                   onClick={() => handleSelectPayslipRow(p)}
-                  className={`p-3 rounded-xl border text-right flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                  className={`p-3 rounded-xl border text-right space-y-2 cursor-pointer transition-colors ${
                     isSelected
                       ? 'border-[#163B6D] bg-blue-50/80 dark:bg-blue-950/40 ring-1 ring-[#163B6D]/30'
                       : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40'
                   }`}
                 >
-                  <div className="min-w-0">
-                    <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
-                      {p.employee.fullName}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                        {p.employee.fullName}
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                        {p.workshop.name} · {p.employee.jobTitle}
+                      </div>
+                      <div className="text-[10.5px] text-[#163B6D] dark:text-sky-300 font-bold tabular-nums mt-0.5">
+                        {getMonthName(p.attendance.month)} {toPersianDigits(p.attendance.year)}
+                      </div>
+                      <div className="text-[11px] font-black text-emerald-700 dark:text-emerald-300 tabular-nums mt-1">
+                        مبلغ قابل پرداخت نهایی: {formatToman(p.netPayable)} تومان
+                      </div>
                     </div>
-                    <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                      {p.workshop.name} · {p.employee.jobTitle}
-                    </div>
-                    <div className="text-[10.5px] text-[#163B6D] dark:text-sky-300 font-bold tabular-nums mt-0.5">
-                      {getMonthName(p.attendance.month)} {toPersianDigits(p.attendance.year)}
-                    </div>
-                    <div className="text-[11px] font-black text-emerald-700 dark:text-emerald-300 tabular-nums mt-1">
-                      مبلغ قابل پرداخت نهایی: {formatToman(p.netPayable)} تومان
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                          p.isFinalized
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : hasSavedAtt
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {p.isFinalized ? 'ثبت نهایی' : hasSavedAtt ? 'ثبت موقت' : 'پیش‌نویس'}
+                      </span>
+                      {p.isFinalized && (
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                            isPaid
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                              : 'bg-rose-100 text-rose-800'
+                          }`}
+                        >
+                          {isPaid && payment
+                            ? `پرداخت شده (${toPersianDigits(payment.paidAtJalali)})`
+                            : 'پرداخت نشده'}
+                        </span>
+                      )}
                     </div>
                   </div>
-                  <div className="flex flex-col items-end gap-1 shrink-0">
-                    <span
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                        p.isFinalized
-                          ? 'bg-emerald-100 text-emerald-800'
-                          : hasSavedAtt
-                          ? 'bg-amber-100 text-amber-800'
-                          : 'bg-slate-200 text-slate-700'
+
+                  <div
+                    className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-700/80"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleSelectPayslipRow(p)}
+                      className={`text-[11px] font-bold cursor-pointer ${
+                        isSelected ? 'text-[#163B6D] dark:text-sky-300' : 'text-slate-600 dark:text-slate-300'
                       }`}
                     >
-                      {p.isFinalized ? 'ثبت نهایی' : hasSavedAtt ? 'ثبت موقت' : 'پیش‌نویس'}
-                    </span>
-                    <span
-                      className={`text-[10px] font-bold ${
-                        isSelected ? 'text-[#163B6D] dark:text-sky-300' : 'text-slate-400'
-                      }`}
-                    >
-                      {isSelected ? 'در حال نمایش' : 'مشاهده فیش'}
-                    </span>
+                      {isSelected ? 'در حال نمایش فیش' : 'مشاهده فیش'}
+                    </button>
+                    {p.isFinalized && !isPaid && onRegisterPayment && (
+                      <button
+                        type="button"
+                        onClick={() => openPaymentModal(p)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#163B6D] text-white text-[11px] font-bold cursor-pointer"
+                      >
+                        <CreditCard className="w-3 h-3" />
+                        <span>ثبت پرداخت</span>
+                      </button>
+                    )}
+                    {p.isFinalized && isPaid && (
+                      <button
+                        type="button"
+                        onClick={() => openPaymentDetailsModal(p)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-[11px] font-bold cursor-pointer"
+                      >
+                        <span>جزئیات / اصلاح پرداخت</span>
+                      </button>
+                    )}
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -486,6 +826,585 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
       )}
     </div>
   );
+
+  const formatIsoFa = (iso: string) => {
+    try {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return toPersianDigits(iso);
+      return new Intl.DateTimeFormat('fa-IR', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(d);
+    } catch {
+      return toPersianDigits(iso);
+    }
+  };
+
+  const renderPaymentAndSmsModals = () => {
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+    const paymentModalMobileCheck = paymentModalTarget
+      ? normalizeIranianMobile(paymentModalTarget.employee.mobile || '')
+      : null;
+
+    const paymentModalSmsPreview =
+      paymentModalTarget && paymentSendSmsChecked
+        ? renderPayrollSmsTemplate(
+            smsSettings?.templateText || '',
+            paymentModalTarget,
+            paymentDateInput || getTodayJalaliDateString()
+          )
+        : '';
+    const paymentModalSmsSegs = paymentModalSmsPreview
+      ? calculateSmsSegments(paymentModalSmsPreview)
+      : null;
+
+    const detailKey = paymentDetailsTarget ? getPayslipKey(paymentDetailsTarget) : '';
+    const detailFin = detailKey ? finalizedById.get(detailKey) : undefined;
+    const detailPayment = detailFin?.payment;
+    const detailSmsLogs = detailKey ? smsLogsByPayslipId.get(detailKey) || [] : [];
+
+    return (
+      <>
+        {/* مودال الف: ثبت پرداخت حقوق */}
+        {paymentModalTarget && (
+          <div
+            className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 no-print"
+            onClick={() => !submittingPayment && setPaymentModalTarget(null)}
+          >
+            <div
+              className="w-full max-w-lg bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl p-5 space-y-4 max-h-[92vh] overflow-y-auto"
+              dir="rtl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-[#163B6D]/10 dark:bg-sky-500/20 text-[#163B6D] dark:text-sky-300 flex items-center justify-center shrink-0">
+                    <CreditCard className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                      ثبت پرداخت حقوق (واریز فیش نهایی)
+                    </h4>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      ثبت تاریخ واقعی واریز مستقل از تاریخ صدور فیش حقوقی است.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={submittingPayment}
+                  onClick={() => setPaymentModalTarget(null)}
+                  className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* مشخصات پرسنل و مبلغ خالص قابل پرداخت */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs">
+                <div>
+                  <div className="text-[10.5px] text-slate-500 font-bold">نام و نام خانوادگی پرسنل</div>
+                  <div className="font-extrabold text-slate-900 dark:text-white mt-0.5">
+                    {paymentModalTarget.employee.fullName}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10.5px] text-slate-500 font-bold">دوره حقوق و تاریخ صدور فیش</div>
+                  <div className="font-bold text-slate-800 dark:text-slate-200 mt-0.5 tabular-nums">
+                    {getMonthName(paymentModalTarget.attendance.month)}{' '}
+                    {toPersianDigits(paymentModalTarget.attendance.year)} · صدور:{' '}
+                    {toPersianDigits(paymentModalTarget.issueDate)}
+                  </div>
+                </div>
+                <div className="sm:col-span-2 pt-2 border-t border-slate-200 dark:border-slate-700 flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                    مبلغ خالص قابل پرداخت:
+                  </span>
+                  <span className="text-sm font-black text-emerald-700 dark:text-emerald-300 tabular-nums">
+                    {formatToman(paymentModalTarget.netPayable)} تومان
+                  </span>
+                </div>
+              </div>
+
+              {/* انتخاب تاریخ پرداخت شمسی (پیش‌فرض تاریخ روز جاری با امکان تغییر دستی) */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-extrabold text-slate-700 dark:text-slate-200">
+                  تاریخ پرداخت (شمسی)
+                </label>
+                <div className="flex items-center gap-2">
+                  <PersianDatePicker
+                    value={paymentDateInput}
+                    onChange={setPaymentDateInput}
+                    placeholder={getTodayJalaliDateString()}
+                    align="right"
+                    ariaLabel="تاریخ پرداخت حقوق"
+                    className="flex-1"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setPaymentDateInput(getTodayJalaliDateString())}
+                    className="h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer whitespace-nowrap"
+                  >
+                    تاریخ امروز
+                  </button>
+                </div>
+              </div>
+
+              {/* توضیحات اختیاری پرداخت */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                  توضیحات پرداخت / شماره پیگیری بانکی (اختیاری)
+                </label>
+                <input
+                  type="text"
+                  value={paymentNoteInput}
+                  onChange={(e) => setPaymentNoteInput(e.target.value)}
+                  placeholder="مثلاً واریز پایا / شماره پیگیری ۱۲۳۴۵۶"
+                  className="w-full h-9 px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
+                />
+              </div>
+
+              {/* گزینه اختیاری ارسال پیامک اطلاع‌رسانی پرداخت */}
+              {onSendPaymentSms && (
+                <div className="p-3.5 rounded-xl border border-sky-200 dark:border-sky-800/80 bg-sky-50/60 dark:bg-sky-950/25 space-y-2">
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={paymentSendSmsChecked}
+                      disabled={!smsSettings?.enabled || !paymentModalMobileCheck?.valid}
+                      onChange={(e) => setPaymentSendSmsChecked(e.target.checked)}
+                      className="w-4 h-4 mt-0.5 rounded border-slate-300 accent-[#163B6D]"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <MessageSquare className="w-3.5 h-3.5 text-[#163B6D] dark:text-sky-400" />
+                        <span>ارسال پیامک اطلاع‌رسانی پرداخت حقوق به پرسنل</span>
+                      </div>
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
+                        شماره موبایل ثبت‌شده:{' '}
+                        <strong dir="ltr" className="font-mono">
+                          {paymentModalMobileCheck?.valid
+                            ? paymentModalMobileCheck.localDisplay
+                            : paymentModalTarget.employee.mobile || 'ثبت نشده'}
+                        </strong>
+                      </div>
+                    </div>
+                  </label>
+
+                  {!smsSettings?.enabled && (
+                    <div className="text-[11px] text-amber-800 dark:text-amber-300 font-semibold flex items-center justify-between gap-2">
+                      <span>سرویس پیامک در تنظیمات غیرفعال است.</span>
+                      {onOpenSmsSettings && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPaymentModalTarget(null);
+                            onOpenSmsSettings();
+                          }}
+                          className="underline font-extrabold cursor-pointer"
+                        >
+                          تنظیمات پیامک
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {smsSettings?.enabled && !paymentModalMobileCheck?.valid && (
+                    <div className="text-[11px] text-rose-700 dark:text-rose-300 font-semibold">
+                      شماره موبایل معتبر برای این پرسنل ثبت نشده است (ثبت پرداخت بدون پیامک انجام می‌شود).
+                    </div>
+                  )}
+
+                  {isOffline && paymentSendSmsChecked && (
+                    <div className="text-[11px] text-amber-800 dark:text-amber-300 font-semibold flex items-center gap-1.5">
+                      <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        دستگاه آفلاین است؛ پرداخت با موفقیت ثبت می‌شود و پیامک برای ارسال مجدد در تاریخچه ثبت خواهد شد.
+                      </span>
+                    </div>
+                  )}
+
+                  {paymentSendSmsChecked && paymentModalSmsPreview && paymentModalSmsSegs && (
+                    <div className="p-2.5 rounded-lg bg-white dark:bg-slate-900 border border-sky-200/80 dark:border-sky-800 text-[11px] text-slate-700 dark:text-slate-200 whitespace-pre-wrap leading-5">
+                      {paymentModalSmsPreview}
+                      <div className="text-[10px] text-slate-400 mt-1.5 pt-1 border-t border-slate-100 dark:border-slate-800">
+                        {toPersianDigits(paymentModalSmsSegs.charCount)} کاراکتر ·{' '}
+                        {toPersianDigits(paymentModalSmsSegs.segmentCount)} پیامک
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {paymentModalError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-200 text-xs font-bold">
+                  {paymentModalError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  disabled={submittingPayment}
+                  onClick={() => setPaymentModalTarget(null)}
+                  className="h-9 px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  انصراف
+                </button>
+                <button
+                  type="button"
+                  disabled={submittingPayment}
+                  onClick={handleConfirmRegisterPayment}
+                  className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs cursor-pointer"
+                >
+                  {submittingPayment ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  )}
+                  <span>تأیید و ثبت پرداخت</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* مودال ب: جزئیات پرداخت، تاریخچه اصلاحات و وضعیت پیامک‌های فیش */}
+        {paymentDetailsTarget && detailPayment && (
+          <div
+            className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 no-print"
+            onClick={() => setPaymentDetailsTarget(null)}
+          >
+            <div
+              className="w-full max-w-xl bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl p-5 space-y-4 max-h-[92vh] overflow-y-auto"
+              dir="rtl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 flex items-center justify-center shrink-0">
+                    <CheckCircle2 className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                      جزئیات پرداخت حقوق — {paymentDetailsTarget.employee.fullName}
+                    </h4>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {getMonthName(paymentDetailsTarget.attendance.month)}{' '}
+                      {toPersianDigits(paymentDetailsTarget.attendance.year)}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPaymentDetailsTarget(null)}
+                  className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* اطلاعات تفکیک‌شده پرداخت و تاریخ صدور */}
+              <div className="grid grid-cols-2 gap-2.5 p-3.5 rounded-xl bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs">
+                <div>
+                  <div className="text-[10.5px] text-slate-500 font-bold">تاریخ پرداخت حقوق</div>
+                  <div className="text-sm font-black text-emerald-800 dark:text-emerald-300 tabular-nums mt-0.5">
+                    {toPersianDigits(detailPayment.paidAtJalali)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10.5px] text-slate-500 font-bold">تاریخ صدور فیش (مستقل)</div>
+                  <div className="text-sm font-extrabold text-slate-800 dark:text-slate-200 tabular-nums mt-0.5">
+                    {toPersianDigits(paymentDetailsTarget.issueDate)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10.5px] text-slate-500 font-bold">مبلغ پرداختی</div>
+                  <div className="font-black text-slate-900 dark:text-white tabular-nums mt-0.5">
+                    {formatToman(detailPayment.paidAmount)} تومان
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10.5px] text-slate-500 font-bold">زمان ثبت در سیستم</div>
+                  <div className="font-bold text-slate-700 dark:text-slate-300 tabular-nums mt-0.5">
+                    {formatIsoFa(detailPayment.recordedAt)}
+                  </div>
+                </div>
+                {detailPayment.note && (
+                  <div className="col-span-2 pt-2 border-t border-emerald-200/80 dark:border-emerald-800/80">
+                    <span className="text-[10.5px] text-slate-500 font-bold">توضیحات پرداخت: </span>
+                    <span className="font-bold text-slate-800 dark:text-slate-200">
+                      {detailPayment.note}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* اصلاح کنترل‌شده اطلاعات پرداخت */}
+              {onUpdatePayment && (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold text-slate-800 dark:text-slate-200">
+                      اصلاح کنترل‌شده تاریخ یا توضیحات پرداخت
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingPaymentMode((v) => !v);
+                        setEditPaymentDateInput(detailPayment.paidAtJalali);
+                        setEditPaymentNoteInput(detailPayment.note || '');
+                        setEditPaymentError(null);
+                      }}
+                      className="text-[11px] font-bold text-[#163B6D] dark:text-sky-400 hover:underline cursor-pointer"
+                    >
+                      {editingPaymentMode ? 'بستن فرم اصلاح' : 'اصلاح پرداخت'}
+                    </button>
+                  </div>
+
+                  {editingPaymentMode && (
+                    <div className="space-y-2.5 pt-1">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                            تاریخ جدید پرداخت (شمسی)
+                          </label>
+                          <PersianDatePicker
+                            value={editPaymentDateInput}
+                            onChange={setEditPaymentDateInput}
+                            align="right"
+                            ariaLabel="تاریخ جدید پرداخت"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                            توضیحات جدید (اختیاری)
+                          </label>
+                          <input
+                            type="text"
+                            value={editPaymentNoteInput}
+                            onChange={(e) => setEditPaymentNoteInput(e.target.value)}
+                            className="w-full h-9 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
+                          علت اصلاح پرداخت (الزامی برای ثبت در تاریخچه ممیزی)
+                        </label>
+                        <input
+                          type="text"
+                          value={editPaymentReasonInput}
+                          onChange={(e) => setEditPaymentReasonInput(e.target.value)}
+                          placeholder="مثلاً اصلاح تاریخ واریز بانکی مطابق رسید"
+                          className="w-full h-9 px-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
+                        />
+                      </div>
+                      {editPaymentError && (
+                        <div className="text-[11px] font-bold text-rose-600">{editPaymentError}</div>
+                      )}
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={handleConfirmEditPayment}
+                          className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold cursor-pointer"
+                        >
+                          <Save className="w-3.5 h-3.5" />
+                          <span>ثبت اصلاح پرداخت</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {detailPayment.revisionHistory.length > 0 && (
+                    <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-slate-800">
+                      <div className="text-[11px] font-extrabold text-slate-600 dark:text-slate-300">
+                        تاریخچه اصلاحات پرداخت ({toPersianDigits(detailPayment.revisionHistory.length)})
+                      </div>
+                      {detailPayment.revisionHistory.map((rev) => (
+                        <div
+                          key={rev.id}
+                          className="p-2 rounded-lg bg-slate-50 dark:bg-slate-800/70 text-[11px] text-slate-700 dark:text-slate-300 space-y-0.5"
+                        >
+                          <div className="font-bold">
+                            تاریخ از {toPersianDigits(rev.previousPaidAtJalali)} به{' '}
+                            {toPersianDigits(rev.newPaidAtJalali)} اصلاح شد
+                          </div>
+                          <div className="text-slate-500">
+                            علت: {rev.reason} · زمان: {formatIsoFa(rev.editedAt)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* وضعیت پیامک‌های اطلاع‌رسانی این فیش */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
+                    <MessageSquare className="w-4 h-4 text-[#163B6D] dark:text-sky-400" />
+                    <span>پیامک‌های اطلاع‌رسانی این فیش ({toPersianDigits(detailSmsLogs.length)})</span>
+                  </span>
+                  {onSendPaymentSms && (
+                    <button
+                      type="button"
+                      disabled={busySmsPayslipId === detailKey}
+                      onClick={() =>
+                        triggerSmsForPaidPayslip(paymentDetailsTarget, detailPayment.paidAtJalali)
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                    >
+                      <Send className="w-3 h-3" />
+                      <span>
+                        {detailSmsLogs.length === 0 ? 'ارسال پیامک' : 'ارسال مجدد پیامک'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                {detailSmsLogs.length > 0 ? (
+                  <div className="space-y-1.5">
+                    {detailSmsLogs.map((log) => {
+                      const st = getSmsStatusMeta(log.status);
+                      return (
+                        <div
+                          key={log.id}
+                          className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-[11px] space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-mono font-bold" dir="ltr">
+                              {log.mobile}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded border text-[10px] font-bold ${st.badgeClass}`}
+                            >
+                              {st.label}
+                            </span>
+                          </div>
+                          <div className="text-slate-500 text-[10.5px]">
+                            زمان: {formatIsoFa(log.sentAt)}
+                            {log.providerMessageId ? ` · شناسه: ${log.providerMessageId}` : ''}
+                          </div>
+                          {(log.errorMessage || log.deliveryStatusText || log.providerResultMessage) && (
+                            <div
+                              className={`text-[10.5px] font-semibold ${
+                                log.status === 'failed' ? 'text-rose-600' : 'text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {log.errorMessage || log.deliveryStatusText || log.providerResultMessage}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-500">
+                    هنوز پیامک اطلاع‌رسانی پرداخت برای این فیش ارسال نشده است.
+                  </p>
+                )}
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setPaymentDetailsTarget(null)}
+                  className="h-9 px-4 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-xs font-bold text-slate-800 dark:text-slate-200 cursor-pointer"
+                >
+                  بستن
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* مودال ج: محافظ جلوگیری از ارسال تکراری پیامک (تأیید صریح کاربر) */}
+        {resendSmsModalTarget && (
+          <div
+            className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 no-print"
+            onClick={() => setResendSmsModalTarget(null)}
+          >
+            <div
+              className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl p-5 space-y-4"
+              dir="rtl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h4 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                      هشدار ارسال مجدد پیامک پرداخت
+                    </h4>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      برای این فیش قبلاً پیامک اطلاع‌رسانی ارسال شده است.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setResendSmsModalTarget(null)}
+                  className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs space-y-1.5">
+                <div>
+                  <span className="text-slate-500">پرسنل: </span>
+                  <strong className="text-slate-900 dark:text-white">
+                    {resendSmsModalTarget.payroll.employee.fullName}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">شماره موبایل: </span>
+                  <strong dir="ltr" className="font-mono">
+                    {resendSmsModalTarget.previousLog.mobile}
+                  </strong>
+                </div>
+                <div>
+                  <span className="text-slate-500">زمان ارسال قبلی: </span>
+                  <strong className="tabular-nums">
+                    {formatIsoFa(resendSmsModalTarget.previousLog.sentAt)}
+                  </strong>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setResendSmsModalTarget(null)}
+                  className="h-9 px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 cursor-pointer"
+                >
+                  انصراف
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = resendSmsModalTarget;
+                    setResendSmsModalTarget(null);
+                    triggerSmsForPaidPayslip(target.payroll, target.paidAtJalali, true);
+                  }}
+                  className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>تأیید و ارسال مجدد</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  };
 
   if (!activePayroll) {
     if (compactPreview) {
@@ -510,6 +1429,19 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
 
           {renderFilterAndListCard()}
 
+          {actionNotice && (
+            <div
+              className={`p-3 rounded-xl border text-xs font-bold flex items-center gap-2 ${
+                actionNotice.type === 'error'
+                  ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+                  : 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+              }`}
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{actionNotice.text}</span>
+            </div>
+          )}
+
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center space-y-3">
             <div className="w-14 h-14 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mx-auto">
               <FileText className="w-7 h-7" />
@@ -524,6 +1456,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
             </p>
           </div>
         </div>
+        {renderPaymentAndSmsModals()}
       </div>
     );
   }
@@ -999,6 +1932,115 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                 )}
               </div>
             </div>
+
+            {/* ردیف ۳: نوار مدیریت مستقل وضعیت پرداخت حقوق و ارسال پیامک اطلاع‌رسانی */}
+            {payroll.isFinalized && (() => {
+              const activeKey = getPayslipKey(payroll);
+              const activeFin = finalizedById.get(activeKey);
+              const activePayment = activeFin?.payment;
+              const isActivePaid = activePayment?.status === 'paid';
+              const activeSmsLogs = smsLogsByPayslipId.get(activeKey) || [];
+              const latestActiveSms = activeSmsLogs[0];
+              const isSendingSmsNow = busySmsPayslipId === activeKey;
+
+              return (
+                <div
+                  className={`p-3 rounded-xl border flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 ${
+                    isActivePaid
+                      ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800'
+                      : 'bg-rose-50/60 dark:bg-rose-950/25 border-rose-200 dark:border-rose-800'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-extrabold text-slate-800 dark:text-slate-100">
+                      <CreditCard className="w-4 h-4 text-[#163B6D] dark:text-sky-400" />
+                      <span>وضعیت پرداخت:</span>
+                    </span>
+                    {isActivePaid && activePayment ? (
+                      <>
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[11px] font-extrabold">
+                          پرداخت شده
+                        </span>
+                        <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200 tabular-nums">
+                          تاریخ پرداخت: <strong>{toPersianDigits(activePayment.paidAtJalali)}</strong>
+                        </span>
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                          (تاریخ صدور فیش: {toPersianDigits(payroll.issueDate)})
+                        </span>
+                        {latestActiveSms && (
+                          <span
+                            className={`px-2 py-0.5 rounded-md border text-[10.5px] font-bold ${
+                              getSmsStatusMeta(latestActiveSms.status).badgeClass
+                            }`}
+                          >
+                            پیامک: {getSmsStatusMeta(latestActiveSms.status).label}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white text-[11px] font-extrabold">
+                          پرداخت نشده
+                        </span>
+                        <span className="text-[11px] text-slate-600 dark:text-slate-300">
+                          ثبت نهایی فیش مستقل از واریز است؛ پس از واریز واقعی، پرداخت را ثبت کنید.
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!isActivePaid && onRegisterPayment && (
+                      <button
+                        type="button"
+                        onClick={() => openPaymentModal(payroll)}
+                        className="inline-flex items-center gap-1.5 h-8 px-3.5 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white text-xs font-bold shadow-xs cursor-pointer"
+                      >
+                        <CreditCard className="w-3.5 h-3.5" />
+                        <span>ثبت پرداخت حقوق</span>
+                      </button>
+                    )}
+
+                    {isActivePaid && activePayment && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openPaymentDetailsModal(payroll)}
+                          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl border border-emerald-400 dark:border-emerald-700 bg-white dark:bg-slate-900 hover:bg-emerald-50 text-emerald-800 dark:text-emerald-200 text-xs font-bold cursor-pointer"
+                        >
+                          <History className="w-3.5 h-3.5" />
+                          <span>جزئیات و اصلاح پرداخت</span>
+                        </button>
+
+                        {onSendPaymentSms && (
+                          <button
+                            type="button"
+                            disabled={isSendingSmsNow}
+                            onClick={() =>
+                              triggerSmsForPaidPayslip(payroll, activePayment.paidAtJalali)
+                            }
+                            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-60 text-white text-xs font-bold shadow-xs cursor-pointer"
+                          >
+                            {isSendingSmsNow ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Send className="w-3.5 h-3.5" />
+                            )}
+                            <span>
+                              {activeSmsLogs.length === 0
+                                ? 'ارسال پیامک پرداخت'
+                                : latestActiveSms?.status === 'failed'
+                                ? 'تلاش مجدد ارسال پیامک'
+                                : 'ارسال مجدد پیامک'}
+                            </span>
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {actionNotice && (
@@ -1653,6 +2695,8 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
         {/* نوار پایین فیش حقوقی */}
         <div className="h-3.5 w-full bg-gradient-to-l from-[#102C54] via-[#1D4ED8] to-[#38BDF8]" />
       </div>
+
+      {!compactPreview && renderPaymentAndSmsModals()}
     </div>
   );
 };

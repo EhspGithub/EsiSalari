@@ -14,6 +14,8 @@ import {
   FiscalYearRecord,
   SalaryItemConfig,
   SalarySettingsAuditLog,
+  SmsDispatchLog,
+  SmsSettingsConfig,
   Workshop,
 } from '../types/payroll';
 import { formatToman, toPersianDigits } from './numberToPersianWords';
@@ -26,6 +28,7 @@ import {
 } from './payrollEngine';
 import { normalizeLegacyLoanRecord } from './loanEngine';
 import { BUILD_APP_VERSION } from './appVersion';
+import { getDefaultSmsSettings } from './smsService';
 
 export interface PayrollDatabaseSnapshot {
   version: string;
@@ -45,6 +48,10 @@ export interface PayrollDatabaseSnapshot {
   loans: EmployeeLoan[];
   settlements: EndOfServiceSettlement[];
   finalizedPayslips: FinalizedPayslipRecord[];
+  /** تنظیمات غیرمحرمانه سامانه پیامکی (کلید API هرگز در این شیء یا پشتیبان JSON ذخیره نمی‌شود) */
+  smsSettings?: SmsSettingsConfig;
+  /** تاریخچه ارسال و وضعیت تحویل پیامک‌های حقوق */
+  smsHistory?: SmsDispatchLog[];
 }
 
 export const INITIAL_FISCAL_YEARS: FiscalYearRecord[] = [
@@ -2005,6 +2012,8 @@ export function getDefaultSnapshot(): PayrollDatabaseSnapshot {
     loans: INITIAL_LOANS.map((l) => normalizeLegacyLoanRecord({ ...l }, defaultEmployees)),
     settlements: INITIAL_SETTLEMENTS.map((s) => ({ ...s })),
     finalizedPayslips: [],
+    smsSettings: getDefaultSmsSettings(),
+    smsHistory: [],
   };
 }
 
@@ -2646,7 +2655,48 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
     attendanceRecords,
     loans,
     settlements,
-    finalizedPayslips: Array.isArray(raw.finalizedPayslips) ? raw.finalizedPayslips : [],
+    finalizedPayslips: Array.isArray(raw.finalizedPayslips)
+      ? raw.finalizedPayslips.map((fp) => ({
+          ...fp,
+          payment: fp.payment
+            ? {
+                ...fp.payment,
+                status: fp.payment.status === 'paid' ? 'paid' : 'unpaid',
+                revisionHistory: Array.isArray(fp.payment.revisionHistory)
+                  ? fp.payment.revisionHistory
+                  : [],
+              }
+            : undefined,
+        }))
+      : [],
+    smsSettings: (() => {
+      const defSms = getDefaultSmsSettings();
+      const rawSms = (raw.smsSettings || {}) as Partial<SmsSettingsConfig>;
+      // تنها فیلدهای مجاز و غیرمحرمانه ذخیره و بازیابی می‌شوند (حذف کامل هرگونه کلید یا رمز احتمالی)
+      return {
+        enabled: Boolean(rawSms.enabled),
+        providerId: rawSms.providerId === 'custom_rest' ? 'custom_rest' : 'faraz_sms',
+        apiBaseUrl:
+          typeof rawSms.apiBaseUrl === 'string' && rawSms.apiBaseUrl.trim()
+            ? rawSms.apiBaseUrl.trim()
+            : defSms.apiBaseUrl,
+        username: typeof rawSms.username === 'string' ? rawSms.username : '',
+        senderNumber: typeof rawSms.senderNumber === 'string' ? rawSms.senderNumber : '',
+        templateText:
+          typeof rawSms.templateText === 'string' && rawSms.templateText.trim()
+            ? rawSms.templateText
+            : defSms.templateText,
+        autoPromptAfterPayment:
+          typeof rawSms.autoPromptAfterPayment === 'boolean'
+            ? rawSms.autoPromptAfterPayment
+            : true,
+        lastTestAt: rawSms.lastTestAt,
+        lastTestSuccess: rawSms.lastTestSuccess,
+        lastTestMessage: rawSms.lastTestMessage,
+        lastTestCredit: rawSms.lastTestCredit,
+      };
+    })(),
+    smsHistory: Array.isArray(raw.smsHistory) ? raw.smsHistory : [],
   };
 }
 

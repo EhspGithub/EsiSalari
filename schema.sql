@@ -1,5 +1,5 @@
 -- ============================================================================
--- اپلیکیشن حقوق و دستمزد نسیم (Nasim Payroll System v1.29.1)
+-- اپلیکیشن حقوق و دستمزد نسیم (Nasim Payroll System v1.30.0)
 -- ساختار استاندارد پایگاه داده رابطه‌ای SQLite ویژه نسخه‌های نصبی ویندوز و موبایل
 -- شامل تفکیک الگوی قرارداد از تاریخ تخصیص پرسنل، قراردادهای چندساله با تطبیق خودکار قوانین سالانه و تاریخچه مستقل قراردادهای پرسنلی
 -- ============================================================================
@@ -440,3 +440,73 @@ CREATE TABLE IF NOT EXISTS settlements (
     created_at TEXT DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE RESTRICT
 );
+
+-- ۱۱. جدول وضعیت مستقل پرداخت فیش‌های حقوقی (Payslip Payments - مستقل از صدور و نهایی‌سازی فیش)
+CREATE TABLE IF NOT EXISTS payslip_payments (
+    payslip_id TEXT PRIMARY KEY,
+    employee_id TEXT NOT NULL,
+    payment_status TEXT NOT NULL DEFAULT 'unpaid' CHECK (payment_status IN ('unpaid', 'paid')),
+    paid_at_jalali TEXT,
+    paid_amount INTEGER NOT NULL DEFAULT 0,
+    recorded_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    recorded_by TEXT,
+    note TEXT,
+    FOREIGN KEY (payslip_id) REFERENCES payslips(id) ON DELETE CASCADE,
+    FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE RESTRICT
+);
+
+-- ۱۲. جدول تاریخچه اصلاحات پرداخت حقوق (Payslip Payment Revisions)
+CREATE TABLE IF NOT EXISTS payslip_payment_revisions (
+    id TEXT PRIMARY KEY,
+    payslip_id TEXT NOT NULL,
+    edited_at TEXT NOT NULL,
+    edited_by TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    previous_paid_at_jalali TEXT NOT NULL,
+    new_paid_at_jalali TEXT NOT NULL,
+    previous_note TEXT,
+    new_note TEXT,
+    FOREIGN KEY (payslip_id) REFERENCES payslip_payments(payslip_id) ON DELETE CASCADE
+);
+
+-- ۱۳. جدول تنظیمات غیرمحرمانه سامانه پیامکی (SMS Settings - کلید API در مخزن امن سیستم‌عامل/سرور ذخیره می‌شود)
+CREATE TABLE IF NOT EXISTS sms_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL DEFAULT 0,
+    provider_id TEXT NOT NULL DEFAULT 'faraz_sms',
+    api_base_url TEXT NOT NULL DEFAULT 'https://edge.ippanel.com/v1',
+    username TEXT,
+    sender_number TEXT,
+    template_text TEXT NOT NULL,
+    auto_prompt_after_payment INTEGER NOT NULL DEFAULT 1,
+    last_test_at TEXT,
+    last_test_success INTEGER,
+    last_test_message TEXT,
+    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ۱۴. جدول سابقه ارسال و وضعیت تحویل پیامک‌ها (SMS Dispatch Logs)
+CREATE TABLE IF NOT EXISTS sms_dispatch_logs (
+    id TEXT PRIMARY KEY,
+    payslip_id TEXT,
+    employee_id TEXT,
+    employee_name TEXT NOT NULL,
+    year INTEGER,
+    month INTEGER,
+    mobile TEXT NOT NULL,
+    message TEXT NOT NULL,
+    char_count INTEGER NOT NULL DEFAULT 0,
+    segment_count INTEGER NOT NULL DEFAULT 1,
+    provider_id TEXT NOT NULL DEFAULT 'faraz_sms',
+    status TEXT NOT NULL CHECK (status IN ('sent_to_provider', 'failed', 'pending_delivery', 'delivered')),
+    provider_message_id TEXT,
+    provider_result_message TEXT,
+    error_message TEXT,
+    delivery_status_text TEXT,
+    delivery_checked_at TEXT,
+    sent_at TEXT NOT NULL,
+    is_test INTEGER DEFAULT 0,
+    is_resend INTEGER DEFAULT 0,
+    attempt_number INTEGER DEFAULT 1
+);
+
