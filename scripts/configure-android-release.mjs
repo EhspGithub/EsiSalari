@@ -166,9 +166,28 @@ if (fs.existsSync(androidIconsSrcRoot)) {
   const bgColorXmlPath = path.join(valuesDir, 'ic_launcher_background.xml');
   fs.writeFileSync(
     bgColorXmlPath,
-    `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#12335D</color>\n</resources>\n`,
+    `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#143462</color>\n</resources>\n`,
     'utf8'
   );
+
+  // همگام‌سازی تصویر صفحه شروع (Splash Screen) اندروید با هویت بصری جدید نسیم
+  const androidSplashSrcDir = path.join(rootDir, 'scripts', 'android-splash');
+  const splashPortSrc = path.join(androidSplashSrcDir, 'splash-port.png');
+  const splashLandSrc = path.join(androidSplashSrcDir, 'splash-land.png');
+  let copiedSplashFiles = 0;
+  if (fs.existsSync(splashPortSrc) && fs.existsSync(splashLandSrc)) {
+    const resEntries = fs.readdirSync(androidResDir, { withFileTypes: true });
+    for (const entry of resEntries) {
+      if (!entry.isDirectory() || !entry.name.startsWith('drawable')) continue;
+      const targetSplash = path.join(androidResDir, entry.name, 'splash.png');
+      if (fs.existsSync(targetSplash) || entry.name === 'drawable') {
+        const srcSplash = entry.name.includes('land') ? splashLandSrc : splashPortSrc;
+        fs.copyFileSync(srcSplash, targetSplash);
+        copiedSplashFiles += 1;
+      }
+    }
+  }
+
   const stringsXmlPath = path.join(valuesDir, 'strings.xml');
   const appDisplayName = 'حقوق و دستمزد نسیم';
   if (fs.existsSync(stringsXmlPath)) {
@@ -189,7 +208,7 @@ if (fs.existsSync(androidIconsSrcRoot)) {
       'utf8'
     );
   }
-  console.log(`  Synced ${copiedIconFiles} unified Android launcher/adaptive icons + #12335D background + app_name="${appDisplayName}".`);
+  console.log(`  Synced ${copiedIconFiles} unified Android icons + ${copiedSplashFiles} splash screens + #143462 background + app_name="${appDisplayName}".`);
 }
 
 // ۴. تزریق پل بومی (NasimAndroidBridge) در MainActivity.java برای:

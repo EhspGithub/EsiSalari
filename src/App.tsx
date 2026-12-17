@@ -5,7 +5,6 @@ import {
   Clock,
   Sliders,
   ShieldCheck,
-  Calculator,
   FileBarChart2,
   Settings,
   Calendar,
@@ -24,6 +23,8 @@ import {
   BookOpen,
   Database,
 } from 'lucide-react';
+import nasimIconImg from './assets/brand/nasim-icon.png';
+import nasimMarkImg from './assets/brand/nasim-mark.png';
 import {
   AnnualLaw,
   AttendanceDeletionAuditLog,
@@ -2333,15 +2334,17 @@ export default function App() {
             onClick={() => setActiveTab('dashboard')}
             className="flex items-center gap-2.5 overflow-hidden cursor-pointer"
           >
-            <div className="w-9 h-9 rounded-xl bg-sky-500/20 border border-sky-400/25 flex items-center justify-center shrink-0">
-              <Calculator className="w-5 h-5 text-sky-300" />
-            </div>
+            <img
+              src={nasimIconImg}
+              alt="لوگوی حقوق و دستمزد نسیم"
+              className="w-10 h-10 rounded-xl shadow-xs shrink-0 object-contain"
+            />
             {!sidebarCollapsed && (
-              <div className="leading-tight">
+              <div className="leading-tight min-w-0">
                 <div className="font-extrabold text-[13px] text-white whitespace-nowrap">
                   حقوق و دستمزد
                 </div>
-                <div className="font-extrabold text-sm text-sky-300 whitespace-nowrap">
+                <div className="font-extrabold text-sm text-[#7CCBF5] whitespace-nowrap">
                   نسیم
                 </div>
               </div>
@@ -2543,9 +2546,13 @@ export default function App() {
           {/* صفحه اصلی («خانه»): کارت عنوان باریک و متمایز + شبکه ۴ ستونه دسکتاپ / ۳ ستونه موبایل */}
           {activeTab === 'dashboard' && (
             <div className="space-y-4">
-              <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 shadow-sm border border-[#1E4F8A]/40 flex items-center gap-3">
-                <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-white/15 border border-white/20 flex items-center justify-center shrink-0">
-                  <Calculator className="w-5 h-5 text-sky-200" />
+              <div className="bg-gradient-to-l from-[#193F70] to-[#0E254A] text-white rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 shadow-sm border border-[#1E4F8A]/40 flex items-center gap-3">
+                <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-white/10 border border-white/15 p-1.5 flex items-center justify-center shrink-0">
+                  <img
+                    src={nasimMarkImg}
+                    alt="نشان حقوق و دستمزد نسیم"
+                    className="w-full h-full object-contain"
+                  />
                 </div>
                 <h1 className="text-sm sm:text-base font-extrabold tracking-tight text-white whitespace-nowrap truncate">
                   حقوق و دستمزد نسیم
