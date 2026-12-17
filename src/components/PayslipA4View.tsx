@@ -335,7 +335,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   };
 
   const handleConfirmRegisterPayment = async () => {
-    if (!paymentModalTarget || !onRegisterPayment) return;
+    if (submittingPayment || !paymentModalTarget || !onRegisterPayment) return;
     const trimmedDate = paymentDateInput.trim();
     if (!/^\d{4}\/\d{2}\/\d{2}$/.test(trimmedDate)) {
       setPaymentModalError('لطفاً تاریخ پرداخت شمسی معتبر (مانند 1405/08/30) انتخاب یا وارد کنید.');
@@ -475,7 +475,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
     const byWorkshop =
       workshopFilter === 'all'
         ? validPayrolls
-        : validPayrolls.filter((p) => p.employee.workshopId === workshopFilter);
+        : validPayrolls.filter((p) => (p.workshop?.id || p.employee.workshopId) === workshopFilter);
     const q = payslipSearchQuery.trim().toLowerCase();
     if (!q) return byWorkshop;
     return byWorkshop.filter(

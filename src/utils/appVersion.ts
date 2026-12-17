@@ -4,7 +4,7 @@ declare const __APP_PACKAGE_ID__: string | undefined;
 declare const __APP_SIGNING_SHA256__: string | undefined;
 
 export function computeVersionCode(versionStr: string): number {
-  const clean = String(versionStr || '1.32.0').trim().replace(/^v/i, '');
+  const clean = String(versionStr || '1.33.0').trim().replace(/^v/i, '');
   const parts = clean.split('.').map((n) => parseInt(n, 10) || 0);
   const major = parts[0] || 1;
   const minor = parts[1] || 0;
@@ -13,7 +13,7 @@ export function computeVersionCode(versionStr: string): number {
 }
 
 export const BUILD_APP_VERSION: string =
-  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : '1.32.0';
+  typeof __APP_VERSION__ !== 'undefined' && __APP_VERSION__ ? __APP_VERSION__ : '1.33.0';
 
 export const BUILD_APP_VERSION_CODE: number =
   typeof __APP_VERSION_CODE__ !== 'undefined' && __APP_VERSION_CODE__
@@ -64,6 +64,14 @@ interface GlobalNativeWindow extends Window {
   Capacitor?: {
     isNativePlatform?: () => boolean;
     getPlatform?: () => string;
+  };
+  electronAPI?: {
+    isOfflineDesktop?: boolean;
+    getNativeAppInfo?: () => Promise<{
+      packageName?: string;
+      versionName?: string;
+      versionCode?: number;
+    }>;
   };
   nasimElectronAPI?: {
     isElectron?: boolean;
@@ -196,9 +204,10 @@ export async function resolveNativeAppRuntimeInfo(): Promise<AppRuntimeVersionIn
     }
 
     // ۲. بررسی محیط دسکتاپ Electron
-    if (win.nasimElectronAPI && typeof win.nasimElectronAPI.getNativeAppInfo === 'function') {
+    const electronBridge = win.electronAPI || win.nasimElectronAPI;
+    if (electronBridge && typeof electronBridge.getNativeAppInfo === 'function') {
       try {
-        const res = await win.nasimElectronAPI.getNativeAppInfo();
+        const res = await electronBridge.getNativeAppInfo();
         if (res && res.versionName) {
           return {
             packageName: res.packageName || 'ir.nasim.payroll.desktop',
@@ -215,6 +224,18 @@ export async function resolveNativeAppRuntimeInfo(): Promise<AppRuntimeVersionIn
       } catch {
         // Fallback below
       }
+    } else if (win.electronAPI?.isOfflineDesktop) {
+      return {
+        packageName: 'ir.nasim.payroll.desktop',
+        versionName: BUILD_APP_VERSION,
+        versionCode: BUILD_APP_VERSION_CODE,
+        platform: 'electron_windows',
+        platformLabel: 'نسخه دسکتاپ ویندوز (Electron)',
+        source: 'electron_app_getversion',
+        sourceLabel: 'خوانش مستقیم از نسخه دسکتاپ ویندوز (Electron)',
+        signingSha256: PERMANENT_ANDROID_SIGNING_SHA256,
+        inPlaceUpdateSupported: true,
+      };
     }
   }
 

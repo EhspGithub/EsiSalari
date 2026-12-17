@@ -2216,15 +2216,21 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
   const isCleared = raw.demoDataCleared === true;
 
   // مهاجرت کارگاه‌ها با حفظ کامل داده‌های واقعی و به‌روزرسانی ایمن کارگاه‌های نمونه قدیمی
+  const sanitizedRawWorkshops = Array.isArray(raw.workshops)
+    ? raw.workshops.filter((w): w is Workshop => Boolean(w && typeof w === 'object' && typeof w.id === 'string'))
+    : [];
   const rawWorkshops = Array.isArray(raw.workshops)
-    ? raw.workshops.length > 0 || isCleared
-      ? raw.workshops
+    ? sanitizedRawWorkshops.length > 0 || isCleared
+      ? sanitizedRawWorkshops
       : defaults.workshops
     : defaults.workshops;
 
+  const sanitizedRawEmployees = Array.isArray(raw.employees)
+    ? raw.employees.filter((e): e is Employee => Boolean(e && typeof e === 'object' && typeof e.id === 'string'))
+    : [];
   const rawEmployeesSource = Array.isArray(raw.employees)
-    ? raw.employees.length > 0 || isCleared
-      ? raw.employees
+    ? sanitizedRawEmployees.length > 0 || isCleared
+      ? sanitizedRawEmployees
       : defaults.employees
     : defaults.employees;
 
@@ -2293,9 +2299,12 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
       };
     });
 
+  const sanitizedRawContracts = Array.isArray(raw.contracts)
+    ? raw.contracts.filter((c): c is EmploymentContractTemplate => Boolean(c && typeof c === 'object' && typeof c.id === 'string'))
+    : [];
   const rawContracts = Array.isArray(raw.contracts)
-    ? raw.contracts.length > 0 || isCleared
-      ? raw.contracts
+    ? sanitizedRawContracts.length > 0 || isCleared
+      ? sanitizedRawContracts
       : defaults.contracts
     : defaults.contracts;
 
@@ -2575,6 +2584,14 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
     });
   }
 
+  // پاک‌سازی ارجاعات گروه پرسنلی نامعتبر (دیتای یتیم در بکاپ‌های قدیمی یا ویرایش‌شده)
+  for (let i = 0; i < migratedEmployees.length; i++) {
+    const gid = migratedEmployees[i].groupId;
+    if (gid && !seenGroupIds.has(gid)) {
+      migratedEmployees[i] = { ...migratedEmployees[i], groupId: undefined };
+    }
+  }
+
   // مهاجرت سال‌های مالی (حفظ تمام سال‌های موجود و پشتیبانی از افزودن سال‌های جدید مانند ۱۴۰۶)
   const rawAnnualLaws = raw.annualLaws
     ? { ...defaults.annualLaws, ...raw.annualLaws }
@@ -2619,9 +2636,12 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
         }))
       : rawFiscalYears;
 
+  const sanitizedRawAttendance = Array.isArray(raw.attendanceRecords)
+    ? raw.attendanceRecords.filter((a): a is AttendanceRecord => Boolean(a && typeof a === 'object' && typeof a.employeeId === 'string'))
+    : [];
   const rawAttendance = Array.isArray(raw.attendanceRecords)
-    ? raw.attendanceRecords.length > 0 || isCleared
-      ? raw.attendanceRecords
+    ? sanitizedRawAttendance.length > 0 || isCleared
+      ? sanitizedRawAttendance
       : defaults.attendanceRecords
     : defaults.attendanceRecords;
 
@@ -2631,7 +2651,9 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
     isSeedData: typeof a.isSeedData === 'boolean' ? a.isSeedData : KNOWN_SEED_ATTENDANCE_IDS.has(a.id),
   }));
 
-  const rawLoans = Array.isArray(raw.loans) ? raw.loans : defaults.loans;
+  const rawLoans = Array.isArray(raw.loans)
+    ? raw.loans.filter((l): l is EmployeeLoan => Boolean(l && typeof l === 'object' && typeof l.id === 'string'))
+    : defaults.loans;
   const loans: EmployeeLoan[] = rawLoans.map((l) =>
     normalizeLegacyLoanRecord(
       {
@@ -2642,7 +2664,9 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
     )
   );
 
-  const rawSettlements = Array.isArray(raw.settlements) ? raw.settlements : defaults.settlements;
+  const rawSettlements = Array.isArray(raw.settlements)
+    ? raw.settlements.filter((s): s is EndOfServiceSettlement => Boolean(s && typeof s === 'object' && typeof s.id === 'string'))
+    : defaults.settlements;
   const settlements: EndOfServiceSettlement[] = rawSettlements.map((s) => ({
     ...s,
     isSeedData:
@@ -2694,18 +2718,20 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
     loans,
     settlements,
     finalizedPayslips: Array.isArray(raw.finalizedPayslips)
-      ? raw.finalizedPayslips.map((fp) => ({
-          ...fp,
-          payment: fp.payment
-            ? {
-                ...fp.payment,
-                status: fp.payment.status === 'paid' ? 'paid' : 'unpaid',
-                revisionHistory: Array.isArray(fp.payment.revisionHistory)
-                  ? fp.payment.revisionHistory
-                  : [],
-              }
-            : undefined,
-        }))
+      ? raw.finalizedPayslips
+          .filter((fp): fp is FinalizedPayslipRecord => Boolean(fp && typeof fp === 'object' && typeof fp.id === 'string'))
+          .map((fp) => ({
+            ...fp,
+            payment: fp.payment
+              ? {
+                  ...fp.payment,
+                  status: fp.payment.status === 'paid' ? 'paid' : 'unpaid',
+                  revisionHistory: Array.isArray(fp.payment.revisionHistory)
+                    ? fp.payment.revisionHistory
+                    : [],
+                }
+              : undefined,
+          }))
       : [],
     smsSettings: (() => {
       const defSms = getDefaultSmsSettings();
@@ -2940,34 +2966,159 @@ function saveToLocalStorageFallback(snapshot: PayrollDatabaseSnapshot): void {
   }
 }
 
+const PRE_MIGRATION_BACKUP_KEY = 'payroll_pre_migration_safety_snapshot_v1';
+
+export interface PreMigrationBackupMeta {
+  savedAtIso: string;
+  fromVersion: string;
+  toVersion: string;
+  employeesCount: number;
+  workshopsCount: number;
+  payslipsCount: number;
+}
+
+interface StoredPreMigrationEnvelope {
+  meta: PreMigrationBackupMeta;
+  rawSnapshot: Partial<PayrollDatabaseSnapshot>;
+}
+
+export async function savePreMigrationSafetySnapshot(
+  rawSnapshot: Partial<PayrollDatabaseSnapshot>,
+  fromVersion?: string
+): Promise<PreMigrationBackupMeta | null> {
+  const meta: PreMigrationBackupMeta = {
+    savedAtIso: new Date().toISOString(),
+    fromVersion: String(fromVersion || rawSnapshot.version || 'نامشخص'),
+    toVersion: BUILD_APP_VERSION,
+    employeesCount: Array.isArray(rawSnapshot.employees) ? rawSnapshot.employees.length : 0,
+    workshopsCount: Array.isArray(rawSnapshot.workshops) ? rawSnapshot.workshops.length : 0,
+    payslipsCount: Array.isArray(rawSnapshot.finalizedPayslips)
+      ? rawSnapshot.finalizedPayslips.length
+      : 0,
+  };
+  const envelope: StoredPreMigrationEnvelope = { meta, rawSnapshot };
+  try {
+    const db = await openIndexedDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      store.put(envelope, PRE_MIGRATION_BACKUP_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('Failed to write pre-migration backup'));
+      tx.onabort = () => reject(tx.error || new Error('Pre-migration backup transaction aborted'));
+    });
+    return meta;
+  } catch {
+    return null;
+  }
+}
+
+export async function getPreMigrationSafetyBackupMeta(): Promise<PreMigrationBackupMeta | null> {
+  try {
+    const db = await openIndexedDB();
+    return await new Promise<PreMigrationBackupMeta | null>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.get(PRE_MIGRATION_BACKUP_KEY);
+      req.onsuccess = () => {
+        const env = req.result as StoredPreMigrationEnvelope | undefined;
+        resolve(env?.meta || null);
+      };
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function restorePreMigrationSafetySnapshot(): Promise<PayrollDatabaseSnapshot | null> {
+  try {
+    const db = await openIndexedDB();
+    const env = await new Promise<StoredPreMigrationEnvelope | null>((resolve) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.get(PRE_MIGRATION_BACKUP_KEY);
+      req.onsuccess = () => resolve((req.result as StoredPreMigrationEnvelope) || null);
+      req.onerror = () => resolve(null);
+    });
+    if (!env || !env.rawSnapshot) return null;
+    const restored = migrateDatabaseSnapshot(env.rawSnapshot);
+    await saveDatabaseToIndexedDB(restored);
+    return restored;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * اجرای مهاجرت ایمن دیتابیس با پشتیبانی از بازگشت خودکار در صورت بروز خطای غیرمنتظره
+ */
+export function runSafeDatabaseMigration(raw: Partial<PayrollDatabaseSnapshot>): {
+  ok: boolean;
+  snapshot: PayrollDatabaseSnapshot;
+  migratedFromVersion: string | null;
+  error?: string;
+} {
+  const fromVer = typeof raw?.version === 'string' ? raw.version : null;
+  try {
+    const migrated = migrateDatabaseSnapshot(raw);
+    if (!Array.isArray(migrated.employees) || !Array.isArray(migrated.workshops)) {
+      throw new Error('ساختار خروجی مهاجرت پایگاه داده نامعتبر است.');
+    }
+    return {
+      ok: true,
+      snapshot: migrated,
+      migratedFromVersion: fromVer && fromVer !== BUILD_APP_VERSION ? fromVer : null,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      snapshot: getDefaultSnapshot(),
+      migratedFromVersion: fromVer,
+      error: err instanceof Error ? err.message : 'خطا در مهاجرت پایگاه داده',
+    };
+  }
+}
+
 export async function loadDatabaseFromIndexedDB(): Promise<PayrollDatabaseSnapshot> {
   try {
     const db = await openIndexedDB();
-    return await new Promise((resolve, reject) => {
+    const rawLoaded = await new Promise<Partial<PayrollDatabaseSnapshot> | null>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const store = tx.objectStore(STORE_NAME);
       const req = store.get(SNAPSHOT_KEY);
 
       req.onsuccess = () => {
-        if (req.result) {
-          const migrated = migrateDatabaseSnapshot(req.result as Partial<PayrollDatabaseSnapshot>);
-          saveToLocalStorageFallback(migrated);
-          resolve(migrated);
-        } else {
-          const fallback = loadFromLocalStorageFallback();
-          if (fallback) {
-            saveDatabaseToIndexedDB(fallback).catch(() => {});
-            resolve(fallback);
-            return;
-          }
-          const def = getDefaultSnapshot();
-          saveDatabaseToIndexedDB(def).catch(() => {});
-          resolve(def);
-        }
+        resolve((req.result as Partial<PayrollDatabaseSnapshot>) || null);
       };
       req.onerror = () => reject(req.error);
       tx.onabort = () => reject(tx.error || new Error('IndexedDB read transaction aborted'));
     });
+
+    if (rawLoaded) {
+      // اگر نسخه پایگاه داده ذخیره شده قدیمی‌تر یا متفاوت از نسخه فعلی است،
+      // پیش از اجرای Migration یک نسخه پشتیبان ایمن و قابل بازیابی ذخیره می‌کنیم
+      if (rawLoaded.version && rawLoaded.version !== BUILD_APP_VERSION) {
+        await savePreMigrationSafetySnapshot(rawLoaded, rawLoaded.version);
+      }
+      const migrationRes = runSafeDatabaseMigration(rawLoaded);
+      if (migrationRes.ok) {
+        saveToLocalStorageFallback(migrationRes.snapshot);
+        return migrationRes.snapshot;
+      }
+      // در صورت شکست غیرمنتظره Migration، از آخرین نسخه پشتیبان امن یا Fallback بازیابی می‌کنیم
+      const fallback = loadFromLocalStorageFallback();
+      return fallback || getDefaultSnapshot();
+    }
+
+    const fallback = loadFromLocalStorageFallback();
+    if (fallback) {
+      saveDatabaseToIndexedDB(fallback).catch(() => {});
+      return fallback;
+    }
+    const def = getDefaultSnapshot();
+    saveDatabaseToIndexedDB(def).catch(() => {});
+    return def;
   } catch {
     return loadFromLocalStorageFallback() || getDefaultSnapshot();
   }

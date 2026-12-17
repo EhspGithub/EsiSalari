@@ -13,6 +13,7 @@ import {
   LoanInstallment,
 } from '../types/payroll';
 import { formatToman, getMonthName, toPersianDigits } from './numberToPersianWords';
+import { getJalaliMonthLength } from './jalaliCalendar';
 
 /**
  * تبدیل سال و ماه شمسی به کلید استاندارد مرتب‌سازی‌شدنی YYYY-MM
@@ -46,7 +47,8 @@ export function addMonthsToJalaliPeriod(
  * تولید رشته تاریخ شمسی استاندارد YYYY/MM/DD
  */
 export function formatJalaliDateString(year: number, month: number, day: number = 1): string {
-  const clampedDay = Math.max(1, Math.min(month <= 6 ? 31 : month <= 11 ? 30 : 29, day));
+  const maxDay = getJalaliMonthLength(year, month);
+  const clampedDay = Math.max(1, Math.min(maxDay, day));
   return `${year}/${String(month).padStart(2, '0')}/${String(clampedDay).padStart(2, '0')}`;
 }
 

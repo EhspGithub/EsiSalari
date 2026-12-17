@@ -2,8 +2,10 @@ const { app, BrowserWindow, shell, dialog, ipcMain, safeStorage } = require('ele
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
 
-const APP_TITLE = 'حقوق و دستمزد نسیم - نسخه ۱.۳۲.۰';
+const APP_TITLE = 'نرم‌افزار جامع حقوق و دستمزد نسیم - نسخه ۱.۳۳.۰';
 const DEFAULT_BACKUP_FOLDER_NAME = 'Nasim Backups';
 
 function resolveDefaultBackupDir() {
@@ -392,9 +394,266 @@ if (!gotTheLock) {
     }
   });
 
+const ALLOWED_UPDATE_HOSTS = [
+  'github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+];
+
+function computeElectronVersionCode(versionStr) {
+  const clean = String(versionStr || '1.33.0').trim().replace(/^v/i, '');
+  const parts = clean.split('.').map((n) => parseInt(n, 10) || 0);
+  return (parts[0] || 1) * 10000 + (parts[1] || 0) * 100 + (parts[2] || 0);
+}
+
+function getElectronUpdatesDir() {
+  const dir = path.join(app.getPath('userData'), 'updates');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function registerAutoUpdateIpcHandlers() {
+  ipcMain.handle('nasim:get-native-app-info', async () => {
+    const versionName = app.getVersion() || '1.33.0';
+    return {
+      packageName: 'ir.nasim.payroll.desktop',
+      versionName,
+      versionCode: computeElectronVersionCode(versionName),
+    };
+  });
+
+  ipcMain.handle('nasim:download-and-verify-update', async (event, payload) => {
+    const downloadUrl = String(payload?.downloadUrl || '').trim();
+    const rawFileName = path.basename(String(payload?.fileName || '').trim());
+    const expectedSha256 = String(payload?.expectedSha256 || '')
+      .trim()
+      .replace(/^sha256:/i, '')
+      .toLowerCase();
+    const expectedSizeBytes = Math.max(0, Number(payload?.expectedSizeBytes) || 0);
+
+    if (!downloadUrl.startsWith('https://github.com/EhspGithub/EsiSalari/releases/download/')) {
+      return { ok: false, error: 'آدرس دانلود متعلق به مخزن رسمی سامانه نسیم نیست.' };
+    }
+    if (!/^NasimPayroll-[A-Za-z0-9._-]+\.(exe|html|zip|apk)$/i.test(rawFileName)) {
+      return { ok: false, error: 'نام فایل بروزرسانی معتبر نیست.' };
+    }
+
+    const updatesDir = getElectronUpdatesDir();
+    const finalPath = path.resolve(updatesDir, rawFileName);
+    const tmpPath = `${finalPath}.tmp`;
+    if (!finalPath.startsWith(path.resolve(updatesDir) + path.sep)) {
+      return { ok: false, error: 'مسیر ذخیره فایل بروزرسانی معتبر نیست.' };
+    }
+
+    const emitProgress = (ev) => {
+      try {
+        event.sender.send('nasim:update-progress', ev);
+      } catch {
+        // ignore if window closed
+      }
+    };
+
+    const cleanupFiles = () => {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // ignore
+      }
+    };
+
+    return new Promise((resolve) => {
+      const downloadRecursive = (targetUrl, redirectCount) => {
+        if (redirectCount > 6) {
+          cleanupFiles();
+          resolve({ ok: false, error: 'تعداد انتقال‌های آدرس دانلود بیش از حد مجاز بود.' });
+          return;
+        }
+        let parsed;
+        try {
+          parsed = new URL(targetUrl);
+        } catch {
+          cleanupFiles();
+          resolve({ ok: false, error: 'آدرس فایل بروزرسانی معتبر نیست.' });
+          return;
+        }
+        const host = parsed.hostname.toLowerCase();
+        if (parsed.protocol !== 'https:' || !ALLOWED_UPDATE_HOSTS.includes(host)) {
+          cleanupFiles();
+          resolve({ ok: false, error: 'مسیر دانلود خارج از سرورهای رسمی است و مسدود شد.' });
+          return;
+        }
+
+        const req = https.get(
+          parsed,
+          {
+            timeout: 60000,
+            headers: { 'User-Agent': 'NasimPayroll-Desktop-Updater' },
+          },
+          (res) => {
+            const status = res.statusCode || 0;
+            if ([301, 302, 303, 307, 308].includes(status) && res.headers.location) {
+              res.resume();
+              downloadRecursive(res.headers.location, redirectCount + 1);
+              return;
+            }
+            if (status < 200 || status >= 300) {
+              res.resume();
+              cleanupFiles();
+              resolve({ ok: false, error: `خطای HTTP ${status} هنگام دریافت فایل بروزرسانی.` });
+              return;
+            }
+
+            const totalBytes = Number(res.headers['content-length']) || expectedSizeBytes || 0;
+            const hash = crypto.createHash('sha256');
+            const ws = fs.createWriteStream(tmpPath);
+            let downloaded = 0;
+            let lastEmit = 0;
+            let settled = false;
+
+            const fail = (errMsg) => {
+              if (settled) return;
+              settled = true;
+              ws.destroy();
+              cleanupFiles();
+              resolve({ ok: false, error: errMsg });
+            };
+
+            res.on('data', (chunk) => {
+              downloaded += chunk.length;
+              hash.update(chunk);
+              const now = Date.now();
+              if (now - lastEmit > 200) {
+                lastEmit = now;
+                const pct = totalBytes > 0 ? Math.min(85, Math.round(12 + (downloaded / totalBytes) * 73)) : 45;
+                emitProgress({
+                  stage: 'downloading',
+                  percent: pct,
+                  downloadedBytes: downloaded,
+                  totalBytes: totalBytes || undefined,
+                  message: 'در حال دریافت بسته بروزرسانی دسکتاپ در پس‌زمینه...',
+                });
+              }
+            });
+
+            res.on('error', () => fail('قطع اتصال اینترنت هنگام دریافت فایل بروزرسانی.'));
+            ws.on('error', () => fail('خطا در ذخیره فایل بروزرسانی روی دیسک.'));
+            res.pipe(ws);
+
+            ws.on('finish', () => {
+              if (settled) return;
+              settled = true;
+              emitProgress({
+                stage: 'verifying',
+                percent: 90,
+                downloadedBytes: downloaded,
+                totalBytes: totalBytes || undefined,
+                message: 'در حال بررسی صحت فایل و تطابق امضای SHA-256...',
+              });
+
+              if (downloaded < 1024) {
+                cleanupFiles();
+                resolve({ ok: false, error: 'فایل دریافت‌شده ناقص یا خالی است.' });
+                return;
+              }
+              if (expectedSizeBytes > 0 && downloaded !== expectedSizeBytes) {
+                cleanupFiles();
+                resolve({ ok: false, error: 'حجم فایل دریافتی با حجم رسمی بسته مطابقت ندارد.' });
+                return;
+              }
+
+              const computedSha = hash.digest('hex');
+              if (expectedSha256 && computedSha !== expectedSha256) {
+                cleanupFiles();
+                resolve({
+                  ok: false,
+                  error: 'عدم تطابق امضای SHA-256 فایل دریافتی! نصب به دلایل امنیتی متوقف شد.',
+                });
+                return;
+              }
+
+              if (rawFileName.toLowerCase().endsWith('.exe')) {
+                try {
+                  const fd = fs.openSync(tmpPath, 'r');
+                  const header = Buffer.alloc(2);
+                  fs.readSync(fd, header, 0, 2, 0);
+                  fs.closeSync(fd);
+                  if (header[0] !== 0x4d || header[1] !== 0x5a) {
+                    cleanupFiles();
+                    resolve({ ok: false, error: 'ساختار فایل نصبی ویندوز (EXE) معتبر نیست.' });
+                    return;
+                  }
+                } catch {
+                  cleanupFiles();
+                  resolve({ ok: false, error: 'خطا در اعتبارسنجی فایل نصبی دریافت‌شده.' });
+                  return;
+                }
+              }
+
+              try {
+                if (fs.existsSync(finalPath)) fs.unlinkSync(finalPath);
+                fs.renameSync(tmpPath, finalPath);
+                resolve({
+                  ok: true,
+                  filePath: finalPath,
+                  sha256: computedSha,
+                  sizeBytes: downloaded,
+                });
+              } catch {
+                cleanupFiles();
+                resolve({ ok: false, error: 'خطا در نهایی‌سازی فایل بروزرسانی.' });
+              }
+            });
+          }
+        );
+
+        req.on('timeout', () => {
+          req.destroy();
+          cleanupFiles();
+          resolve({ ok: false, error: 'زمان انتظار دریافت فایل بروزرسانی به پایان رسید.' });
+        });
+        req.on('error', () => {
+          cleanupFiles();
+          resolve({ ok: false, error: 'خطا در اتصال اینترنتی جهت دریافت بروزرسانی.' });
+        });
+      };
+
+      downloadRecursive(downloadUrl, 0);
+    });
+  });
+
+  ipcMain.handle('nasim:install-downloaded-update', async (_event, filePath) => {
+    try {
+      const updatesDir = path.resolve(getElectronUpdatesDir());
+      const resolved = path.resolve(String(filePath || ''));
+      if (!resolved.startsWith(updatesDir + path.sep) || !resolved.toLowerCase().endsWith('.exe')) {
+        return { ok: false, error: 'فایل نصب انتخاب‌شده خارج از پوشه تأییدشده بروزرسانی است.' };
+      }
+      if (!fs.existsSync(resolved)) {
+        return { ok: false, error: 'فایل بروزرسانی یافت نشد.' };
+      }
+      const child = spawn(resolved, [], {
+        detached: true,
+        stdio: 'ignore',
+        shell: false,
+      });
+      child.unref();
+      setTimeout(() => {
+        app.quit();
+      }, 900);
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err && err.message ? err.message : 'خطا در اجرای نصب‌کننده بروزرسانی.',
+      };
+    }
+  });
+}
+
   app.whenReady().then(() => {
     registerAutoBackupIpcHandlers();
     registerSmsIpcHandlers();
+    registerAutoUpdateIpcHandlers();
     createMainWindow();
 
     app.on('activate', () => {

@@ -132,8 +132,14 @@ if (fs.existsSync(manifestPath)) {
       '<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />\n    <application'
     );
   }
+  if (!manifest.includes('REQUEST_INSTALL_PACKAGES')) {
+    manifest = manifest.replace(
+      '<application',
+      '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    <application'
+    );
+  }
   fs.writeFileSync(manifestPath, manifest, 'utf8');
-  console.log(`  Verified AndroidManifest.xml allowBackup=true and storage permissions.`);
+  console.log(`  Verified AndroidManifest.xml allowBackup=true, storage & REQUEST_INSTALL_PACKAGES permissions.`);
 }
 
 // ۳.۵. جایگزینی خودکار آیکن یکپارچه اپلیکیشن در تمام چگالی‌های اندروید (Launcher و Adaptive)
@@ -218,6 +224,7 @@ import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
 import android.print.PrintManager;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
@@ -226,9 +233,14 @@ import android.webkit.WebViewClient;
 import android.widget.Toast;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.BridgeActivity;
+import java.io.BufferedInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.security.MessageDigest;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
@@ -428,6 +440,253 @@ public class MainActivity extends BridgeActivity {
                 return true;
             } catch (Exception e) {
                 return false;
+            }
+        }
+
+        private void emitUpdateProgress(String stage, int percent, long downloadedBytes, long totalBytes, String message, String sha256) {
+            try {
+                JSONObject ev = new JSONObject();
+                ev.put("stage", stage);
+                ev.put("percent", percent);
+                ev.put("downloadedBytes", downloadedBytes);
+                ev.put("totalBytes", totalBytes);
+                ev.put("message", message);
+                if (sha256 != null && !sha256.isEmpty()) {
+                    ev.put("sha256", sha256);
+                }
+                final String payloadLiteral = JSONObject.quote(ev.toString());
+                runOnUiThread(() -> {
+                    if (MainActivity.this.bridge != null && MainActivity.this.bridge.getWebView() != null) {
+                        MainActivity.this.bridge.getWebView().evaluateJavascript(
+                            "if (window.__nasimOnAndroidUpdateProgress) { window.__nasimOnAndroidUpdateProgress(" + payloadLiteral + "); }",
+                            null
+                        );
+                    }
+                });
+            } catch (Exception ignored) {
+            }
+        }
+
+        private boolean isAllowedOfficialUpdateHost(String host) {
+            if (host == null) return false;
+            String h = host.toLowerCase();
+            return h.equals("github.com")
+                || h.equals("objects.githubusercontent.com")
+                || h.equals("release-assets.githubusercontent.com");
+        }
+
+        @JavascriptInterface
+        public String downloadAndInstallApkUpdate(String downloadUrl, String fileName, String expectedSha256, long expectedSizeBytes) {
+            JSONObject startRes = new JSONObject();
+            try {
+                final String trimmedUrl = downloadUrl != null ? downloadUrl.trim() : "";
+                if (!trimmedUrl.startsWith("https://github.com/EhspGithub/EsiSalari/releases/download/")) {
+                    startRes.put("started", false);
+                    startRes.put("error", "آدرس فایل بروزرسانی متعلق به منبع رسمی پروژه نیست.");
+                    return startRes.toString();
+                }
+
+                final String rawName = (fileName != null && !fileName.trim().isEmpty())
+                    ? new File(fileName.trim()).getName()
+                    : "NasimPayroll-Android-Update.apk";
+                if (!rawName.matches("^NasimPayroll-[A-Za-z0-9._-]+\\\\.apk$")) {
+                    startRes.put("started", false);
+                    startRes.put("error", "نام فایل بسته بروزرسانی اندروید معتبر نیست.");
+                    return startRes.toString();
+                }
+
+                final String cleanExpectedSha = expectedSha256 != null
+                    ? expectedSha256.trim().replaceFirst("(?i)^sha256:", "").toLowerCase()
+                    : "";
+
+                new Thread(() -> {
+                    File tmpFile = null;
+                    File finalApk = null;
+                    try {
+                        emitUpdateProgress("downloading", 10, 0, expectedSizeBytes, "در حال اتصال به سرور رسمی بروزرسانی...", null);
+
+                        File updatesDir = new File(getCacheDir(), "updates");
+                        if (!updatesDir.exists()) {
+                            updatesDir.mkdirs();
+                        }
+                        tmpFile = new File(updatesDir, rawName + ".tmp");
+                        finalApk = new File(updatesDir, rawName);
+                        if (tmpFile.exists()) tmpFile.delete();
+                        if (finalApk.exists()) finalApk.delete();
+
+                        String currentUrlStr = trimmedUrl;
+                        HttpURLConnection conn = null;
+                        for (int redirect = 0; redirect < 6; redirect++) {
+                            URL u = new URL(currentUrlStr);
+                            if (!"https".equalsIgnoreCase(u.getProtocol()) || !isAllowedOfficialUpdateHost(u.getHost())) {
+                                throw new SecurityException("مسیر انتقال دانلود خارج از دامنه‌های رسمی و مجاز است.");
+                            }
+                            conn = (HttpURLConnection) u.openConnection();
+                            conn.setInstanceFollowRedirects(false);
+                            conn.setConnectTimeout(20000);
+                            conn.setReadTimeout(60000);
+                            conn.setRequestProperty("User-Agent", "NasimPayroll-Android-Updater");
+                            int code = conn.getResponseCode();
+                            if (code == HttpURLConnection.HTTP_MOVED_TEMP
+                                || code == HttpURLConnection.HTTP_MOVED_PERM
+                                || code == 307
+                                || code == 308) {
+                                String location = conn.getHeaderField("Location");
+                                conn.disconnect();
+                                if (location == null || location.trim().isEmpty()) {
+                                    throw new Exception("پاسخ انتقال سرور نامعتبر است.");
+                                }
+                                currentUrlStr = location.trim();
+                                continue;
+                            }
+                            if (code < 200 || code >= 300) {
+                                throw new Exception("خطای HTTP " + code + " هنگام دریافت فایل بروزرسانی.");
+                            }
+                            break;
+                        }
+
+                        if (conn == null) {
+                            throw new Exception("امکان برقراری اتصال برای دریافت بروزرسانی وجود ندارد.");
+                        }
+
+                        long totalBytes = conn.getContentLengthLong() > 0 ? conn.getContentLengthLong() : expectedSizeBytes;
+                        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                        long downloaded = 0;
+                        byte[] headerMagic = new byte[4];
+                        int headerRead = 0;
+
+                        try (InputStream is = new BufferedInputStream(conn.getInputStream());
+                             FileOutputStream fos = new FileOutputStream(tmpFile)) {
+                            byte[] buffer = new byte[16384];
+                            int len;
+                            long lastEmitMs = 0;
+                            while ((len = is.read(buffer)) != -1) {
+                                if (headerRead < 4) {
+                                    int toCopy = Math.min(4 - headerRead, len);
+                                    System.arraycopy(buffer, 0, headerMagic, headerRead, toCopy);
+                                    headerRead += toCopy;
+                                }
+                                fos.write(buffer, 0, len);
+                                digest.update(buffer, 0, len);
+                                downloaded += len;
+
+                                long nowMs = System.currentTimeMillis();
+                                if (nowMs - lastEmitMs > 250) {
+                                    lastEmitMs = nowMs;
+                                    int pct = totalBytes > 0
+                                        ? (int) Math.min(85, 10 + ((downloaded * 75) / totalBytes))
+                                        : 45;
+                                    emitUpdateProgress("downloading", pct, downloaded, totalBytes, "در حال دریافت بسته بروزرسانی اندروید...", null);
+                                }
+                            }
+                            fos.flush();
+                        } finally {
+                            conn.disconnect();
+                        }
+
+                        emitUpdateProgress("verifying", 88, downloaded, totalBytes, "در حال اعتبارسنجی فایل APK، امضای SHA-256 و شناسه بسته...", null);
+
+                        if (downloaded < 65536) {
+                            throw new Exception("فایل دریافت‌شده ناقص است (حجم کمتر از حد مجاز).");
+                        }
+                        if (expectedSizeBytes > 0 && downloaded != expectedSizeBytes) {
+                            throw new Exception("حجم فایل دریافتی با حجم رسمی بسته مطابقت ندارد.");
+                        }
+                        if (headerRead < 2 || headerMagic[0] != 0x50 || headerMagic[1] != 0x4B) {
+                            throw new Exception("ساختار فایل APK دریافت‌شده معتبر نیست.");
+                        }
+
+                        byte[] hashBytes = digest.digest();
+                        StringBuilder hex = new StringBuilder();
+                        for (byte b : hashBytes) {
+                            hex.append(String.format("%02x", b));
+                        }
+                        String computedSha256 = hex.toString();
+                        if (!cleanExpectedSha.isEmpty() && !computedSha256.equals(cleanExpectedSha)) {
+                            throw new SecurityException("عدم تطابق هش SHA-256! نصب بسته متوقف شد تا امنیت برنامه حفظ شود.");
+                        }
+
+                        if (!tmpFile.renameTo(finalApk)) {
+                            throw new Exception("خطا در آماده‌سازی فایل بروزرسانی در حافظه موقت.");
+                        }
+
+                        // راستی‌آزمایی Package ID و صعودی بودن versionCode پیش از فراخوانی نصب‌کننده سیستم‌عامل
+                        PackageManager pm = getPackageManager();
+                        PackageInfo currentInfo = pm.getPackageInfo(getPackageName(), 0);
+                        long currentCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                            ? currentInfo.getLongVersionCode()
+                            : currentInfo.versionCode;
+                        PackageInfo archiveInfo = pm.getPackageArchiveInfo(finalApk.getAbsolutePath(), 0);
+                        if (archiveInfo == null || !getPackageName().equals(archiveInfo.packageName)) {
+                            throw new SecurityException("شناسه بسته APK دریافتی با شناسه رسمی سامانه نسیم مطابقت ندارد.");
+                        }
+                        long archiveCode = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                            ? archiveInfo.getLongVersionCode()
+                            : archiveInfo.versionCode;
+                        if (archiveCode <= currentCode) {
+                            throw new Exception("نسخه بسته دریافتی جدیدتر از نسخه فعلی نصب‌شده نیست.");
+                        }
+
+                        emitUpdateProgress("installing", 95, downloaded, totalBytes, "فایل تأیید شد. در حال باز کردن پنجره نصب بروزرسانی بدون حذف داده‌ها...", computedSha256);
+
+                        final Uri apkUri = FileProvider.getUriForFile(
+                            MainActivity.this,
+                            getPackageName() + ".fileprovider",
+                            finalApk
+                        );
+
+                        runOnUiThread(() -> {
+                            try {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
+                                    Toast.makeText(
+                                        MainActivity.this,
+                                        "لطفاً مجوز «نصب از این منبع» را برای حقوق و دستمزد نسیم فعال کرده و مجدداً نصب را ادامه دهید.",
+                                        Toast.LENGTH_LONG
+                                    ).show();
+                                    Intent permIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
+                                    permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                    startActivity(permIntent);
+                                }
+                                Intent installIntent = new Intent(Intent.ACTION_VIEW);
+                                installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+                                installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                                startActivity(installIntent);
+                            } catch (Exception uiErr) {
+                                emitUpdateProgress("error", 0, downloaded, totalBytes, "خطا در باز کردن نصب‌کننده اندروید: " + uiErr.getMessage(), null);
+                            }
+                        });
+
+                        emitUpdateProgress(
+                            "completed",
+                            100,
+                            downloaded,
+                            totalBytes,
+                            "بسته بروزرسانی تأیید شد و پنجره ارتقای مستقیم سیستم‌عامل (بدون حذف اطلاعات) باز گردید.",
+                            computedSha256
+                        );
+                    } catch (Exception ex) {
+                        if (tmpFile != null && tmpFile.exists()) tmpFile.delete();
+                        if (finalApk != null && finalApk.exists()) finalApk.delete();
+                        emitUpdateProgress(
+                            "error",
+                            0,
+                            0,
+                            expectedSizeBytes,
+                            ex.getMessage() != null ? ex.getMessage() : "خطا در دریافت یا اعتبارسنجی بسته بروزرسانی اندروید.",
+                            null
+                        );
+                    }
+                }).start();
+
+                startRes.put("started", true);
+                return startRes.toString();
+            } catch (Exception e) {
+                try {
+                    startRes.put("started", false);
+                    startRes.put("error", e.getMessage() != null ? e.getMessage() : "خطا در آغاز بروزرسانی");
+                } catch (Exception ignored) {
+                }
+                return startRes.toString();
             }
         }
     }

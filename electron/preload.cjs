@@ -11,4 +11,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   smsHasSecret: (providerId) => ipcRenderer.invoke('nasim:sms-has-secret', providerId),
   smsClearSecret: (providerId) => ipcRenderer.invoke('nasim:sms-clear-secret', providerId),
   smsHttpRequest: (payload) => ipcRenderer.invoke('nasim:sms-http-request', payload),
+  getNativeAppInfo: () => ipcRenderer.invoke('nasim:get-native-app-info'),
+  downloadAndVerifyUpdate: (payload) => ipcRenderer.invoke('nasim:download-and-verify-update', payload),
+  installDownloadedUpdate: (filePath) => ipcRenderer.invoke('nasim:install-downloaded-update', filePath),
+  onUpdateProgress: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('nasim:update-progress', handler);
+    return () => ipcRenderer.removeListener('nasim:update-progress', handler);
+  },
 });

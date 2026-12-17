@@ -57,6 +57,7 @@ import {
   PayrollDatabaseSnapshot,
   scheduleDatabaseSave,
 } from './utils/db';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   calculateContractPartTimeCoefficient,
   calculateMonthlyDutyBreakdown,
@@ -790,21 +791,27 @@ export default function App() {
   };
 
   const handleDeleteWorkshop = (wsId: string) => {
+    const current = dbRef.current;
+    const hasEmployees = current.employees.some((e) => e.workshopId === wsId);
+    const hasFinalized = current.finalizedPayslips.some((fp) => fp.workshopId === wsId);
+    if (hasEmployees || hasFinalized || current.workshops.length <= 1) {
+      return;
+    }
+    const nextFallbackWsId = current.workshops.find((w) => w.id !== wsId)?.id;
     setDb((prev) => {
-      const hasEmployees = prev.employees.some((e) => e.workshopId === wsId);
-      const hasFinalized = prev.finalizedPayslips.some((fp) => fp.workshopId === wsId);
-      if (hasEmployees || hasFinalized || prev.workshops.length <= 1) {
+      const stillHasEmployees = prev.employees.some((e) => e.workshopId === wsId);
+      const stillHasFinalized = prev.finalizedPayslips.some((fp) => fp.workshopId === wsId);
+      if (stillHasEmployees || stillHasFinalized || prev.workshops.length <= 1) {
         return prev;
-      }
-      const nextWorkshops = prev.workshops.filter((w) => w.id !== wsId);
-      if (selectedWorkshopId === wsId && nextWorkshops[0]) {
-        setSelectedWorkshopId(nextWorkshops[0].id);
       }
       return {
         ...prev,
-        workshops: nextWorkshops,
+        workshops: prev.workshops.filter((w) => w.id !== wsId),
       };
     });
+    if (selectedWorkshopId === wsId && nextFallbackWsId) {
+      setSelectedWorkshopId(nextFallbackWsId);
+    }
   };
 
   // قراردادها
@@ -1262,27 +1269,65 @@ export default function App() {
   };
 
   const handleToggleEmployeeActive = (empId: string) => {
-    setDb((prev) => {
-      const target = prev.employees.find((e) => e.id === empId);
-      const willBeInactive = target ? target.isActive : false;
-      if (willBeInactive && selectedEmployeeId === empId) {
+    const target = dbRef.current.employees.find((e) => e.id === empId);
+    const willBeInactive = target ? target.isActive : false;
+    setDb((prev) => ({
+      ...prev,
+      employees: prev.employees.map((e) =>
+        e.id === empId ? { ...e, isActive: !e.isActive } : e
+      ),
+    }));
+    if (willBeInactive && selectedEmployeeId === empId) {
+      setSelectedEmployeeId('');
+    }
+  };
+
+  const handleDeleteEmployeeWithoutHistory = (
+    empId: string
+  ): { deleted: boolean; deactivated: boolean; reason?: string } => {
+    const current = dbRef.current;
+    const target = current.employees.find((e) => e.id === empId);
+    const hasAttendance = current.attendanceRecords.some((a) => a.employeeId === empId);
+    const hasFinalized = current.finalizedPayslips.some((fp) => fp.employeeId === empId);
+    const hasLoans = current.loans.some((l) => l.employeeId === empId);
+    const hasSettlements = current.settlements.some((s) => s.employeeId === empId);
+    const hasHistory = Boolean(
+      target?.hasPayrollHistory || hasAttendance || hasFinalized || hasLoans || hasSettlements
+    );
+
+    if (hasHistory) {
+      const reasons: string[] = [];
+      if (hasFinalized || target?.hasPayrollHistory) reasons.push('فیش حقوقی');
+      if (hasAttendance) reasons.push('رکورد کارکرد');
+      if (hasLoans) reasons.push('وام/مساعده');
+      if (hasSettlements) reasons.push('تسویه‌حساب');
+      const reasonText = reasons.join('، ') || 'سابقه حقوقی';
+
+      if (target?.isActive) {
+        setDb((prev) => ({
+          ...prev,
+          employees: prev.employees.map((e) =>
+            e.id === empId ? { ...e, isActive: false } : e
+          ),
+        }));
+      }
+      if (selectedEmployeeId === empId) {
         setSelectedEmployeeId('');
       }
       return {
-        ...prev,
-        employees: prev.employees.map((e) =>
-          e.id === empId ? { ...e, isActive: !e.isActive } : e
-        ),
+        deleted: false,
+        deactivated: Boolean(target?.isActive),
+        reason: reasonText,
       };
-    });
-  };
+    }
 
-  const handleDeleteEmployeeWithoutHistory = (empId: string) => {
     setDb((prev) => {
-      const hasHistory =
+      const stillHasHistory =
         prev.attendanceRecords.some((a) => a.employeeId === empId) ||
-        prev.finalizedPayslips.some((fp) => fp.employeeId === empId);
-      if (hasHistory) {
+        prev.finalizedPayslips.some((fp) => fp.employeeId === empId) ||
+        prev.loans.some((l) => l.employeeId === empId) ||
+        prev.settlements.some((s) => s.employeeId === empId);
+      if (stillHasHistory) {
         return prev;
       }
       return {
@@ -1294,6 +1339,7 @@ export default function App() {
     if (selectedEmployeeId === empId) {
       setSelectedEmployeeId('');
     }
+    return { deleted: true, deactivated: false };
   };
 
   const handleEditFromPayslip = (empId: string, year: number, month: number) => {
@@ -2489,6 +2535,11 @@ export default function App() {
         {/* محتوای صفحه بر اساس تب فعال — ناحیه اسکرول‌شونده مستقل زیر هدر ثابت در موبایل و دسکتاپ */}
         <main className="flex-1 overflow-y-auto overflow-x-hidden">
           <div className="p-3 sm:p-5 max-w-[1440px] w-full mx-auto space-y-4">
+          <ErrorBoundary
+            resetKey={activeTab}
+            onResetToHome={() => setActiveTab('dashboard')}
+            title="خطای غیرمنتظره در نمایش این بخش"
+          >
           {/* صفحه اصلی («خانه»): کارت عنوان باریک و متمایز + شبکه ۴ ستونه دسکتاپ / ۳ ستونه موبایل */}
           {activeTab === 'dashboard' && (
             <div className="space-y-4">
@@ -2796,6 +2847,7 @@ export default function App() {
               onDeleteEmployeeGroup={handleDeleteEmployeeGroup}
             />
           )}
+          </ErrorBoundary>
           </div>
         </main>
 

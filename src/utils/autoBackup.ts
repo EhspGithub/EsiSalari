@@ -559,7 +559,8 @@ export async function runAutoBackupCycle(
       win.NasimAndroidBridge.saveBase64FileToDownloads(
         base64Data,
         fileName,
-        'application/json'
+        'application/json',
+        false
       );
       finalStorageLocation = `Download/NasimPayroll/${DEFAULT_BACKUP_FOLDER_NAME}`;
     }
