@@ -104,6 +104,7 @@ export const AutoUpdateSettingsView: React.FC<AutoUpdateSettingsViewProps> = ({
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [verifiedSha256, setVerifiedSha256] = useState<string | null>(null);
+  const [directDownloadUrl, setDirectDownloadUrl] = useState<string | null>(null);
   const [preMigrationMeta, setPreMigrationMeta] = useState<PreMigrationBackupMeta | null>(null);
   const [isRestoringRollback, setIsRestoringRollback] = useState(false);
 
@@ -189,6 +190,7 @@ export const AutoUpdateSettingsView: React.FC<AutoUpdateSettingsViewProps> = ({
     setFeedbackMessage(null);
     setProgress(null);
     setVerifiedSha256(null);
+    setDirectDownloadUrl(null);
     setStatus('checking');
 
     const res = await checkForAppUpdate(appVersionInfo);
@@ -270,6 +272,7 @@ export const AutoUpdateSettingsView: React.FC<AutoUpdateSettingsViewProps> = ({
 
     setStatus('installed');
     setVerifiedSha256(installResult.verifiedSha256 || null);
+    setDirectDownloadUrl(installResult.directDownloadUrl || null);
     setFeedbackMessage(installResult.message);
   };
 
@@ -430,7 +433,20 @@ export const AutoUpdateSettingsView: React.FC<AutoUpdateSettingsViewProps> = ({
               <div>{feedbackMessage}</div>
               {verifiedSha256 && (
                 <div className="text-[11px] text-emerald-700 dark:text-emerald-300 font-mono break-all" dir="ltr">
-                  SHA-256 Verified: {verifiedSha256}
+                  SHA-256: {verifiedSha256}
+                </div>
+              )}
+              {directDownloadUrl && release?.matchedAsset && (
+                <div className="pt-1.5">
+                  <a
+                    href={directDownloadUrl}
+                    download={release.matchedAsset.name}
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-extrabold transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>دانلود مستقیم فایل از مرورگر</span>
+                  </a>
                 </div>
               )}
             </div>

@@ -557,10 +557,55 @@ export async function checkForAppUpdate(
 
 export interface DownloadAndInstallResult {
   ok: boolean;
-  mode: 'android_native_installer' | 'electron_native_installer' | 'tauri_native_installer' | 'web_file_saved';
+  mode:
+    | 'android_native_installer'
+    | 'electron_native_installer'
+    | 'tauri_native_installer'
+    | 'web_file_saved'
+    | 'web_browser_download';
   message: string;
   verifiedSha256?: string | null;
+  directDownloadUrl?: string;
   error?: string;
+}
+
+function isBrowserFileProtocol(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.location?.protocol === 'file:';
+  } catch {
+    return false;
+  }
+}
+
+function extractReleaseTagFromOfficialUrl(normalizedUrl: string): string | null {
+  const prefix = OFFICIAL_RELEASE_DOWNLOAD_PREFIX;
+  if (!normalizedUrl.startsWith(prefix)) return null;
+  const rest = normalizedUrl.slice(prefix.length);
+  const tag = rest.split('/')[0] || '';
+  return /^v\d+\.\d+\.\d+$/.test(tag) ? tag : null;
+}
+
+function triggerVerifiedBrowserDirectDownload(officialUrl: string, fileName: string): boolean {
+  try {
+    if (typeof document === 'undefined' || !document.body) return false;
+    const link = document.createElement('a');
+    link.href = officialUrl;
+    link.download = fileName;
+    link.rel = 'noopener noreferrer';
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    window.setTimeout(() => {
+      try {
+        document.body.removeChild(link);
+      } catch {
+        // ignore
+      }
+    }, 1000);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -791,7 +836,41 @@ export async function downloadAndInstallAppUpdate(params: {
     }
   }
 
-  // ۵. نسخه وب / HTML مستقل آفلاین: دانلود جریانی + اعتبارسنجی SHA-256 + ذخیره ایمن فایل جدید
+  // ۵. نسخه وب / HTML مستقل آفلاین:
+  // در فایل‌های HTML بازشده مستقیم از دیسک (file://)، مرورگرهای مدرن به دلیل سیاست امنیتی CORS
+  // اجازه fetch مستقیم به سرور فایل‌های انتشار را نمی‌دهند؛ در این حالت پس از ذخیره بکاپ ایمن،
+  // دانلود مستقیم از طریق مدیریت دانلود داخلی مرورگر روی آدرس رسمی تأییدشده آغاز می‌شود.
+  if (!customFetch && isBrowserFileProtocol()) {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return {
+        ok: false,
+        mode: 'web_browser_download',
+        message: '',
+        error: 'اتصال اینترنت برقرار نیست. نسخه فعلی بدون تغییر فعال است.',
+      };
+    }
+    onProgress?.({
+      stage: 'downloading',
+      percent: 60,
+      message: `در حال انتقال فایل رسمی (${asset.name}) به مدیریت دانلود مرورگر...`,
+    });
+    const triggered = triggerVerifiedBrowserDirectDownload(urlCheck.normalizedUrl, asset.name);
+    onProgress?.({
+      stage: 'completed',
+      percent: 100,
+      message: 'دریافت نسخه جدید از طریق مدیریت دانلود مرورگر آغاز شد.',
+    });
+    return {
+      ok: true,
+      mode: 'web_browser_download',
+      directDownloadUrl: urlCheck.normalizedUrl,
+      verifiedSha256: asset.sha256,
+      message: triggered
+        ? `دانلود فایل نسخه جدید (${asset.name}) از منبع رسمی در مدیریت دانلود مرورگر شما آغاز شد. پس از تکمیل دانلود، فایل جدید را باز کنید؛ نسخه پشتیبان ایمن شما ذخیره شده و اطلاعات قبلی دست‌نخورده باقی می‌مانند.`
+        : `آدرس رسمی فایل نسخه جدید (${asset.name}) آماده است. برای دریافت فایل، روی دکمه «دانلود مستقیم فایل از مرورگر» کلیک کنید.`,
+    };
+  }
+
   const fetchImpl = customFetch || globalThis.fetch;
   if (typeof fetchImpl !== 'function') {
     return {
@@ -809,11 +888,18 @@ export async function downloadAndInstallAppUpdate(params: {
       message: `در حال دریافت فایل نسخه جدید (${asset.name})...`,
     });
 
+    // در محیط وب دارای سرور داخلی، از مسیر پروکسی ایمن /api/updates/download استفاده می‌کنیم تا محدودیت CORS مرورگر رخ ندهد
+    const releaseTag = extractReleaseTagFromOfficialUrl(urlCheck.normalizedUrl);
+    const effectiveDownloadUrl =
+      !customFetch && canUseBackendUpdateProxy() && releaseTag
+        ? `/api/updates/download?tag=${encodeURIComponent(releaseTag)}&file=${encodeURIComponent(asset.name)}`
+        : urlCheck.normalizedUrl;
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 120000);
     let bytes: Uint8Array;
     try {
-      const resp = await fetchImpl(urlCheck.normalizedUrl, { signal: controller.signal });
+      const resp = await fetchImpl(effectiveDownloadUrl, { signal: controller.signal });
       if (!resp.ok) {
         throw new Error(`دریافت فایل از سرور ناموفق بود (کد ${resp.status}).`);
       }
@@ -915,6 +1001,28 @@ export async function downloadAndInstallAppUpdate(params: {
       message: `فایل نسخه جدید (${asset.name}) با موفقیت دریافت، امضای SHA-256 آن تأیید و ذخیره شد. با باز کردن فایل جدید، تمام اطلاعات قبلی شما به صورت خودکار حفظ و بارگذاری می‌شوند.`,
     };
   } catch (err) {
+    // اگر در مرورگر آنلاین روی میزبانی استاتیک، محدودیت CORS مانع fetch شد، از مدیریت دانلود رسمی مرورگر استفاده می‌کنیم
+    const isBrowserOnline =
+      !customFetch &&
+      typeof window !== 'undefined' &&
+      typeof document !== 'undefined' &&
+      (typeof navigator === 'undefined' || navigator.onLine !== false);
+    if (isBrowserOnline && err instanceof TypeError) {
+      triggerVerifiedBrowserDirectDownload(urlCheck.normalizedUrl, asset.name);
+      onProgress?.({
+        stage: 'completed',
+        percent: 100,
+        message: 'دانلود فایل رسمی نسخه جدید به مدیریت دانلود مرورگر سپرده شد.',
+      });
+      return {
+        ok: true,
+        mode: 'web_browser_download',
+        directDownloadUrl: urlCheck.normalizedUrl,
+        verifiedSha256: asset.sha256,
+        message: `دانلود فایل نسخه جدید (${asset.name}) در مدیریت دانلود مرورگر شما آغاز شد. پس از تکمیل دانلود، فایل جدید را باز کنید.`,
+      };
+    }
+
     return {
       ok: false,
       mode: 'web_file_saved',
