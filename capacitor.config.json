@@ -1,6 +1,6 @@
 {
   "appId": "ir.nasim.payroll",
-  "appName": "اپلیکیشن حقوق و دستمزد نسیم",
+  "appName": "حقوق و دستمزد نسیم",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"

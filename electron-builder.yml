@@ -1,6 +1,6 @@
 appId: ir.nasim.payroll.desktop
-productName: NasimPayroll
-copyright: Copyright © 2026 Nasim Payroll System.
+productName: حقوق و دستمزد نسیم
+copyright: Copyright © 2026 حقوق و دستمزد نسیم.
 directories:
   output: release-builds
   buildResources: public
@@ -11,6 +11,7 @@ files:
   - package.json
 win:
   icon: electron/icon.ico
+  executableName: NasimPayroll
   target:
     - target: nsis
       arch:
@@ -24,6 +25,7 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: حقوق و دستمزد نسیم
+  uninstallDisplayName: حقوق و دستمزد نسیم
   installerIcon: electron/icon.ico
   uninstallerIcon: electron/icon.ico
   installerHeaderIcon: electron/icon.ico

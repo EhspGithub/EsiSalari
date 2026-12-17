@@ -210,6 +210,12 @@ jobs:
             cp "scripts/ios-icons/AppIcon-512@2x.png" "ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png"
             echo "Synced unified iOS AppIcon (1024x1024)"
           fi
+          if [ -f "scripts/ios-icons/Splash-2732.png" ] && [ -d "ios/App/App/Assets.xcassets/Splash.imageset" ]; then
+            for sp in ios/App/App/Assets.xcassets/Splash.imageset/*.png; do
+              [ -f "$sp" ] && cp "scripts/ios-icons/Splash-2732.png" "$sp"
+            done
+            echo "Synced unified iOS Splash screen"
+          fi
 
       - name: Archive iOS Xcode Workspace
         run: |
@@ -258,7 +264,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: "اپلیکیشن حقوق و دستمزد نسیم — نسخه ${{ steps.meta.outputs.tag }}"
+          name: "حقوق و دستمزد نسیم — نسخه ${{ steps.meta.outputs.tag }}"
           draft: false
           prerelease: false
           generate_release_notes: true

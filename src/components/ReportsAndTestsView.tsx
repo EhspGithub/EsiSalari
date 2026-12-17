@@ -91,6 +91,7 @@ import { PayslipA4View } from './PayslipA4View';
 import { SmsSettingsView } from './SmsSettingsView';
 import { AutoUpdateSettingsView } from './AutoUpdateSettingsView';
 import { getDefaultSmsSettings } from '../utils/smsService';
+import nasimIconImg from '../assets/brand/nasim-icon.png';
 
 export type SettingsTabId =
   | 'backup'
@@ -1789,7 +1790,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-extrabold text-white truncate">
-                راهنما و آموزش سامانه حقوق و دستمزد نسیم
+                راهنما و آموزش حقوق و دستمزد نسیم
               </h2>
             </div>
           </div>
@@ -3434,9 +3435,11 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-3.5">
-                <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#12335D] to-[#2574F5] text-white flex items-center justify-center shadow-md shrink-0">
-                  <Smartphone className="w-6 h-6" />
-                </div>
+                <img
+                  src={nasimIconImg}
+                  alt="لوگوی حقوق و دستمزد نسیم"
+                  className="w-12 h-12 rounded-2xl shadow-md shrink-0 object-contain"
+                />
                 <div>
                   <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
                     حقوق و دستمزد نسیم

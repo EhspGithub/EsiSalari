@@ -5,8 +5,16 @@ const https = require('https');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const APP_TITLE = 'نرم‌افزار جامع حقوق و دستمزد نسیم - نسخه ۱.۳۳.۰';
+const APP_TITLE = 'حقوق و دستمزد نسیم';
 const DEFAULT_BACKUP_FOLDER_NAME = 'Nasim Backups';
+
+// حفظ مسیر داده‌های ذخیره‌شده کاربران قبلی (%APPDATA%\NasimPayroll) هنگام فارسی‌سازی نام نمایشی برنامه
+try {
+  const stableUserDataDir = path.join(app.getPath('appData'), 'NasimPayroll');
+  app.setPath('userData', stableUserDataDir);
+} catch {
+  // ignore if unavailable
+}
 
 function resolveDefaultBackupDir() {
   // First try creating "Nasim Backups" next to the executable if writable (portable/user-dir install)
@@ -332,8 +340,8 @@ function registerSmsIpcHandlers() {
 }
 
 function createMainWindow() {
-  const iconPngPath = path.join(__dirname, '..', 'build', 'icon.png');
-  const iconIcoPath = path.join(__dirname, '..', 'build', 'icon.ico');
+  const iconIcoPath = path.join(__dirname, 'icon.ico');
+  const iconPngPath = path.join(__dirname, 'icon.png');
   const resolvedIcon = fs.existsSync(iconIcoPath) ? iconIcoPath : iconPngPath;
 
   const mainWindow = new BrowserWindow({
@@ -342,7 +350,7 @@ function createMainWindow() {
     minWidth: 1024,
     minHeight: 700,
     title: APP_TITLE,
-    backgroundColor: '#0f172a',
+    backgroundColor: '#0E254A',
     icon: resolvedIcon,
     autoHideMenuBar: true,
     show: false,
@@ -401,7 +409,7 @@ const ALLOWED_UPDATE_HOSTS = [
 ];
 
 function computeElectronVersionCode(versionStr) {
-  const clean = String(versionStr || '1.33.0').trim().replace(/^v/i, '');
+  const clean = String(versionStr || '1.34.0').trim().replace(/^v/i, '');
   const parts = clean.split('.').map((n) => parseInt(n, 10) || 0);
   return (parts[0] || 1) * 10000 + (parts[1] || 0) * 100 + (parts[2] || 0);
 }
@@ -414,7 +422,7 @@ function getElectronUpdatesDir() {
 
 function registerAutoUpdateIpcHandlers() {
   ipcMain.handle('nasim:get-native-app-info', async () => {
-    const versionName = app.getVersion() || '1.33.0';
+    const versionName = app.getVersion() || '1.34.0';
     return {
       packageName: 'ir.nasim.payroll.desktop',
       versionName,
