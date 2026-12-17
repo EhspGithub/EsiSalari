@@ -104,7 +104,9 @@ interface WorkshopsAndPersonnelViewProps {
     cancellationReason?: string
   ) => void;
   onToggleEmployeeActive: (empId: string) => void;
-  onDeleteEmployeeWithoutHistory: (empId: string) => void;
+  onDeleteEmployeeWithoutHistory: (
+    empId: string
+  ) => { deleted: boolean; deactivated: boolean; reason?: string } | void;
   onViewPayslipForEmployee?: (empId: string) => void;
   onNavigateToContracts?: () => void;
   onNavigateToGroupSettings?: () => void;
@@ -774,19 +776,31 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   };
 
   const handleAttemptDeleteEmployee = (emp: Employee) => {
-    const hasFinalized = finalizedPayslips.some((fp) => fp.employeeId === emp.id);
-    if (emp.hasPayrollHistory || hasFinalized) {
-      if (emp.isActive) {
-        onToggleEmployeeActive(emp.id);
-      }
+    const result = onDeleteEmployeeWithoutHistory(emp.id);
+    if (result && !result.deleted) {
+      const reasonLabel = result.reason ? ` (${result.reason})` : '';
       showNotice(
         'warning',
-        `منع قانونی حذف فیزیکی: کارمند «${emp.fullName}» دارای سابقه حقوقی/بیمه‌ای است. وضعیت وی به «غیرفعال» تغییر یافت تا گزارش‌های تاریخی حفظ شوند.`
+        result.deactivated
+          ? `منع قانونی حذف فیزیکی: کارمند «${emp.fullName}» دارای سابقه ثبت‌شده${reasonLabel} است. وضعیت وی به «غیرفعال» تغییر یافت تا سوابق و گزارش‌های تاریخی حفظ شوند.`
+          : `منع قانونی حذف فیزیکی: کارمند «${emp.fullName}» دارای سابقه ثبت‌شده${reasonLabel} است و امکان حذف فیزیکی وجود ندارد (وضعیت فعلی: غیرفعال).`
       );
-    } else {
-      onDeleteEmployeeWithoutHistory(emp.id);
-      showNotice('success', `کارمند «${emp.fullName}» (فاقد سابقه فیش حقوقی) حذف شد.`);
+      return;
     }
+    if (!result) {
+      const hasFinalized = finalizedPayslips.some((fp) => fp.employeeId === emp.id);
+      if (emp.hasPayrollHistory || hasFinalized) {
+        if (emp.isActive) {
+          onToggleEmployeeActive(emp.id);
+        }
+        showNotice(
+          'warning',
+          `منع قانونی حذف فیزیکی: کارمند «${emp.fullName}» دارای سابقه حقوقی/بیمه‌ای است. وضعیت وی به «غیرفعال» تغییر یافت تا گزارش‌های تاریخی حفظ شوند.`
+        );
+        return;
+      }
+    }
+    showNotice('success', `کارمند «${emp.fullName}» (فاقد سابقه مالی و کارکرد) با موفقیت حذف شد.`);
   };
 
   const handleCreateWorkshop = (e: React.FormEvent) => {

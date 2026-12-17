@@ -316,9 +316,7 @@ export function computePeriodReportRows(params: {
 
   const targetEmployees = employeeIdFilter
     ? dbSnapshot.employees.filter((e) => e.id === employeeIdFilter)
-    : workshopFilter === 'all'
-    ? dbSnapshot.employees
-    : dbSnapshot.employees.filter((e) => e.workshopId === workshopFilter);
+    : dbSnapshot.employees;
 
   const rows: AggregatedReportRow[] = [];
 
@@ -338,6 +336,14 @@ export function computePeriodReportRows(params: {
       // قانون اساسی بخش ۶: ماه‌هایی که هیچ سابقه واقعی (کارکرد موقت/نهایی یا فیش موقت/نهایی) ندارند،
       // اصلاً نباید در گزارش وارد شوند یا با مقادیر فرضی محاسبه گردند.
       if (!existingAtt && !finalizedRecord) {
+        continue;
+      }
+
+      const effectiveWorkshopId = finalizedRecord
+        ? finalizedRecord.workshopId || finalizedRecord.snapshot?.workshop?.id || emp.workshopId
+        : emp.workshopId;
+
+      if (workshopFilter !== 'all' && effectiveWorkshopId !== workshopFilter) {
         continue;
       }
 
@@ -419,9 +425,14 @@ export function computePeriodReportRows(params: {
     const avgCoeff =
       monthlyDetails.reduce((s, d) => s + d.finalCoefficient, 0) / monthlyDetails.length;
 
+    const resolvedRowWorkshop =
+      workshopFilter !== 'all'
+        ? workshopById.get(workshopFilter) || latestDetail?.workshop || empWorkshop
+        : latestDetail?.workshop || empWorkshop;
+
     rows.push({
       employee: emp,
-      workshop: empWorkshop,
+      workshop: resolvedRowWorkshop,
       contractCode: latestDetail?.contract?.code || '—',
       contractTitle: latestDetail?.contract?.title || '—',
       monthsCount: monthlyDetails.length,

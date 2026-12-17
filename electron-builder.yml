@@ -18,7 +18,9 @@ win:
   artifactName: NasimPayroll-Windows-Electron-v${version}.exe
 nsis:
   oneClick: false
+  perMachine: false
   allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: حقوق و دستمزد نسیم

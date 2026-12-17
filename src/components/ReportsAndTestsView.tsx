@@ -35,6 +35,7 @@ import {
   Briefcase,
   MessageSquare,
   Users,
+  ArrowUpCircle,
 } from 'lucide-react';
 import {
   AnnualLaw,
@@ -64,6 +65,7 @@ import {
   PERSIAN_MONTHS,
   toPersianDigits,
 } from '../utils/numberToPersianWords';
+import { getJalaliMonthLength } from '../utils/jalaliCalendar';
 import {
   classifyIndividualReportEarnings,
   computePeriodReportRows,
@@ -87,6 +89,7 @@ import { validateAndReadImageFile } from '../utils/imageUpload';
 import { GuideAndEducationView } from './GuideAndEducationView';
 import { PayslipA4View } from './PayslipA4View';
 import { SmsSettingsView } from './SmsSettingsView';
+import { AutoUpdateSettingsView } from './AutoUpdateSettingsView';
 import { getDefaultSmsSettings } from '../utils/smsService';
 
 export type SettingsTabId =
@@ -95,6 +98,7 @@ export type SettingsTabId =
   | 'payslip_appearance'
   | 'employee_groups'
   | 'sms'
+  | 'updates'
   | 'guide'
   | 'about';
 
@@ -657,18 +661,24 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
 
   const handleImportBackupFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     const reader = new FileReader();
     reader.onload = (ev) => {
       try {
         const parsed = JSON.parse(String(ev.target?.result));
-        if (parsed && Array.isArray(parsed.employees) && Array.isArray(parsed.workshops)) {
+        if (parsed && typeof parsed === 'object' && Array.isArray(parsed.employees) && Array.isArray(parsed.workshops)) {
           onRestoreSnapshot(parsed as PayrollDatabaseSnapshot);
           notify('بازیابی اطلاعات از فایل پشتیبان با موفقیت کامل در پایگاه داده انجام شد.');
+        } else {
+          notify('خطا: ساختار فایل انتخاب‌شده با فرمت استاندارد پشتیبان سامانه نسیم مطابقت ندارد (لیست پرسنل یا کارگاه یافت نشد).');
         }
       } catch {
-        notify('خطا: فرمت فایل پشتیبان معتبر نیست.');
+        notify('خطا: فرمت فایل پشتیبان معتبر نیست و قابل خواندن نمی‌باشد.');
       }
+    };
+    reader.onerror = () => {
+      notify('خطا در خواندن فایل پشتیبان از حافظه دستگاه.');
     };
     reader.readAsText(file);
   };
@@ -700,7 +710,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
       year: nextYear,
       title: `سال مالی ${toPersianDigits(nextYear)}`,
       startDate: `${nextYear}/01/01`,
-      endDate: `${nextYear}/12/29`,
+      endDate: `${nextYear}/12/${String(getJalaliMonthLength(nextYear, 12)).padStart(2, '0')}`,
       lawReferenceYear: availableLawYears[availableLawYears.length - 1] || 1405,
       isActive: true,
       isDefault: false,
@@ -1875,6 +1885,19 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
 
           <button
             type="button"
+            onClick={() => handleSelectSettingsTab('updates')}
+            className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              settingsTab === 'updates'
+                ? 'bg-white text-[#12335D] shadow-xs'
+                : 'text-white/90 hover:bg-white/15'
+            }`}
+          >
+            <ArrowUpCircle className="w-4 h-4 shrink-0" />
+            <span>بروزرسانی</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => handleSelectSettingsTab('about')}
             className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
               settingsTab === 'about'
@@ -2128,8 +2151,17 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                             onClick={() => {
                               try {
                                 const parsed = JSON.parse(item.jsonContent);
-                                onRestoreSnapshot(parsed as PayrollDatabaseSnapshot);
-                                notify(`اطلاعات از نسخه پشتیبان خودکار «${item.fileName}» با موفقیت بازیابی شد.`);
+                                if (
+                                  parsed &&
+                                  typeof parsed === 'object' &&
+                                  Array.isArray(parsed.employees) &&
+                                  Array.isArray(parsed.workshops)
+                                ) {
+                                  onRestoreSnapshot(parsed as PayrollDatabaseSnapshot);
+                                  notify(`اطلاعات از نسخه پشتیبان خودکار «${item.fileName}» با موفقیت بازیابی شد.`);
+                                } else {
+                                  notify('خطا: ساختار این نسخه پشتیبان معتبر نیست و بازیابی انجام نشد.');
+                                }
                               } catch {
                                 notify('خطا در بازیابی این نسخه پشتیبان.');
                               }
@@ -3372,6 +3404,17 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
           onSendTestSms={onSendTestSms}
           onResendSmsLog={onResendSmsLog}
           onCheckDeliveryStatus={onCheckSmsDeliveryStatus}
+        />
+      )}
+
+      {/* تب بروزرسانی هوشمند برنامه */}
+      {settingsTab === 'updates' && (
+        <AutoUpdateSettingsView
+          appVersionInfo={runtimeVersionInfo}
+          dbSnapshot={dbSnapshot}
+          onRestoreSnapshot={onRestoreSnapshot}
+          onRunAutoBackupNow={onRunAutoBackupNow}
+          upgradeHistory={upgradeHistory}
         />
       )}
 

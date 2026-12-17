@@ -1,10 +1,8 @@
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
-import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { GoogleGenAI, Type } from '@google/genai';
 
 dotenv.config();
 
@@ -319,14 +317,26 @@ function validateOutboundSmsUrl(rawUrl: string): { valid: boolean; normalizedUrl
     if (parsed.protocol !== 'https:') {
       return { valid: false, normalizedUrl: '', error: 'آدرس درگاه پیامک باید با پروتکل امن HTTPS باشد.' };
     }
-    const host = parsed.hostname.toLowerCase();
+    if (parsed.username || parsed.password) {
+      return { valid: false, normalizedUrl: '', error: 'قرار دادن اطلاعات احراز هویت در آدرس URL مجاز نیست.' };
+    }
+    if (parsed.port && parsed.port !== '443') {
+      return { valid: false, normalizedUrl: '', error: 'تنها پورت استاندارد HTTPS (443) برای درگاه پیامک مجاز است.' };
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
     const isBlockedLocal =
       host === 'localhost' ||
       host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
       host === '::1' ||
+      host === '::' ||
       host.startsWith('10.') ||
+      host.startsWith('127.') ||
       host.startsWith('192.168.') ||
       host.startsWith('169.254.') ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      host.startsWith('fe80:') ||
       /^172\.(1[6-9]|2\d|3[0-1])\./.test(host);
     if (isBlockedLocal) {
       return { valid: false, normalizedUrl: '', error: 'آدرس شبکه داخلی برای ارسال پیامک مجاز نیست.' };
@@ -432,23 +442,24 @@ app.post('/api/sms/proxy-request', async (req, res) => {
     bodyStr = JSON.stringify(rawBody);
   }
 
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 15000);
     const upstream = await fetch(urlCheck.normalizedUrl, {
       method,
       headers,
       body: bodyStr,
       signal: controller.signal,
     });
-    clearTimeout(timeout);
 
     const rawText = await upstream.text();
+    const safeRawText =
+      resolved.key.length >= 5 ? rawText.split(resolved.key).join('[***]') : rawText;
     let parsedData: any = undefined;
     try {
-      parsedData = rawText ? JSON.parse(rawText) : undefined;
+      parsedData = safeRawText ? JSON.parse(safeRawText) : undefined;
     } catch {
-      parsedData = { raw: scrubSecretFromText(rawText, resolved.key) };
+      parsedData = { raw: scrubSecretFromText(safeRawText, resolved.key) };
     }
 
     return res.json({
@@ -468,6 +479,8 @@ app.post('/api/sms/proxy-request', async (req, res) => {
         resolved.key
       ),
     });
+  } finally {
+    clearTimeout(timeout);
   }
 });
 
@@ -485,9 +498,9 @@ app.post('/api/sms/test-connection', async (req, res) => {
     return res.status(400).json({ ok: false, message: urlCheck.error });
   }
 
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12000);
     const upstream = await fetch(`${urlCheck.normalizedUrl}/api/payment/credit/mine`, {
       method: 'GET',
       headers: {
@@ -496,7 +509,6 @@ app.post('/api/sms/test-connection', async (req, res) => {
       },
       signal: controller.signal,
     });
-    clearTimeout(timeout);
 
     const text = await upstream.text();
     let data: Record<string, any> = {};
@@ -540,6 +552,8 @@ app.post('/api/sms/test-connection', async (req, res) => {
         resolved.key
       ),
     });
+  } finally {
+    clearTimeout(timeout);
   }
 });
 
@@ -573,9 +587,9 @@ app.post('/api/sms/send', async (req, res) => {
     });
   }
 
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 15000);
     const upstream = await fetch(`${urlCheck.normalizedUrl}/api/send`, {
       method: 'POST',
       headers: {
@@ -593,7 +607,6 @@ app.post('/api/sms/send', async (req, res) => {
       }),
       signal: controller.signal,
     });
-    clearTimeout(timeout);
 
     const text = await upstream.text();
     let data: Record<string, any> = {};
@@ -647,6 +660,8 @@ app.post('/api/sms/send', async (req, res) => {
         resolved.key
       ),
     });
+  } finally {
+    clearTimeout(timeout);
   }
 });
 
@@ -670,9 +685,9 @@ app.post('/api/sms/delivery-status', async (req, res) => {
     });
   }
 
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12000);
     const upstream = await fetch(
       `${urlCheck.normalizedUrl}/api/report/recipients?bulk_id=${encodeURIComponent(
         providerMessageId
@@ -686,7 +701,6 @@ app.post('/api/sms/delivery-status', async (req, res) => {
         signal: controller.signal,
       }
     );
-    clearTimeout(timeout);
 
     const text = await upstream.text();
     const lower = text.toLowerCase();
@@ -733,6 +747,49 @@ app.post('/api/sms/delivery-status', async (req, res) => {
         resolved.key
       ),
     });
+  } finally {
+    clearTimeout(timeout);
+  }
+});
+
+// ============================================================================
+// API 3: Official Software Auto-Update Check (Fixed Official Repository Only)
+// ============================================================================
+const OFFICIAL_RELEASE_API_URL = 'https://api.github.com/repos/EhspGithub/EsiSalari/releases/latest';
+
+app.get('/api/updates/check', async (_req, res) => {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  try {
+    const upstream = await fetch(OFFICIAL_RELEASE_API_URL, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'NasimPayroll-AutoUpdater',
+      },
+      signal: controller.signal,
+    });
+    if (!upstream.ok) {
+      return res.status(upstream.status === 404 ? 404 : 502).json({
+        ok: false,
+        error: `خطا در استعلام آخرین نسخه رسمی (کد ${upstream.status})`,
+      });
+    }
+    const release = await upstream.json();
+    return res.json({
+      ok: true,
+      release,
+    });
+  } catch (err) {
+    return res.status(502).json({
+      ok: false,
+      error:
+        err instanceof Error
+          ? `خطا در ارتباط با سرور رسمی بروزرسانی: ${err.message}`
+          : 'خطا در ارتباط با سرور رسمی بروزرسانی.',
+    });
+  } finally {
+    clearTimeout(timeout);
   }
 });
 

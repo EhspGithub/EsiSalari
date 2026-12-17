@@ -2520,13 +2520,23 @@ export async function downloadIndividualPersonnelReportPdf(
     const blob = new Blob([arrayBuffer], { type: 'application/pdf' });
     const blobUrl = URL.createObjectURL(blob);
 
-    return await saveExportedFileCrossPlatform({
-      blob,
-      blobUrl,
-      defaultFileName,
-      format: 'pdf',
-      mimeType: 'application/pdf',
-    });
+    try {
+      return await saveExportedFileCrossPlatform({
+        blob,
+        blobUrl,
+        defaultFileName,
+        format: 'pdf',
+        mimeType: 'application/pdf',
+      });
+    } finally {
+      window.setTimeout(() => {
+        try {
+          URL.revokeObjectURL(blobUrl);
+        } catch {
+          // ignore
+        }
+      }, 15000);
+    }
   } finally {
     if (host.parentNode) {
       host.parentNode.removeChild(host);

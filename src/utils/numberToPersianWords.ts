@@ -31,6 +31,7 @@ function threeDigitsToWords(num: number): string {
 }
 
 export function numberToPersianWords(amount: number, unit: string = 'تومان'): string {
+  if (!Number.isFinite(amount)) return `صفر ${unit}`;
   const clean = Math.round(Math.abs(amount));
   if (clean === 0) return `صفر ${unit}`;
 
@@ -61,7 +62,8 @@ export function toPersianDigits(value: string | number): string {
 }
 
 export function formatToman(amount: number, usePersianDigits: boolean = true): string {
-  const formatted = Math.round(amount).toLocaleString('en-US');
+  const safeAmount = Number.isFinite(amount) ? amount : 0;
+  const formatted = Math.round(safeAmount).toLocaleString('en-US');
   return usePersianDigits ? toPersianDigits(formatted) : formatted;
 }
 

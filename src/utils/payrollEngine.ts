@@ -77,7 +77,7 @@ export function splitPersianFullName(emp: {
  */
 export function getDefaultEndOfMonthJalaliDate(year: number, month: number): string {
   const monthPadded = String(month).padStart(2, '0');
-  const lastDay = month >= 1 && month <= 6 ? 31 : month >= 7 && month <= 11 ? 30 : 29;
+  const lastDay = getJalaliMonthLength(year, month);
   return `${year}/${monthPadded}/${String(lastDay).padStart(2, '0')}`;
 }
 
@@ -1303,9 +1303,7 @@ export function computeSuggestedRenewalDates(
   currentEndDate: string | undefined,
   fallbackYear: number
 ): { startDate: string; endDate: string } {
-  const isLeap = (y: number) => [1, 5, 9, 13, 17, 22, 26, 30].includes(((y - 474) % 2820 + 2820) % 2820 % 33);
-  const daysInMonth = (y: number, m: number) =>
-    m <= 6 ? 31 : m <= 11 ? 30 : isLeap(y) ? 30 : 29;
+  const daysInMonth = (y: number, m: number) => getJalaliMonthLength(y, m);
   const fmt = (y: number, m: number, d: number) =>
     `${String(y).padStart(4, '0')}/${String(m).padStart(2, '0')}/${String(d).padStart(2, '0')}`;
 
@@ -2532,6 +2530,7 @@ export function calculateMonthlyPayroll(params: {
   // اقساط وام و مساعده تأییدشده توسط کارفرما در کارکرد ماهانه (کاملاً مستقل از حقوق پایه، مزایا، بیمه و مالیات)
   // جلوگیری قطعی از کسر تکراری یک قسط در یک دوره با کلید یکتای loanId::installmentId
   const seenInstallmentKeys = new Set<string>();
+  const cumulativeDeductedByLoan = new Map<string, number>();
   const facilityDeductions: CalculatedFacilityDeductionItem[] = [];
   for (const sel of attendance.loanInstallmentDeductions || []) {
     if (!sel.enabled) continue;
@@ -2548,10 +2547,14 @@ export function calculateMonthlyPayroll(params: {
     const finalAmt = Math.min(Math.max(0, maxAllowed), Math.max(0, Math.round(sel.deductionAmount || 0)));
     if (finalAmt <= 0) continue;
 
+    const alreadyDeductedInPeriodForLoan = cumulativeDeductedByLoan.get(sel.loanId) || 0;
+    const nextCumulativeForLoan = alreadyDeductedInPeriodForLoan + finalAmt;
+    cumulativeDeductedByLoan.set(sel.loanId, nextCumulativeForLoan);
+
     const loanRemainingBefore = matchedLoan
       ? matchedLoan.remainingAmount
       : maxAllowed;
-    const remainingAfter = Math.max(0, loanRemainingBefore - finalAmt);
+    const remainingAfter = Math.max(0, loanRemainingBefore - nextCumulativeForLoan);
 
     facilityDeductions.push({
       loanId: sel.loanId,
@@ -3732,24 +3735,31 @@ export function calculateEndOfServiceSettlement(params: {
       ? employee.agreedBaseMonthly
       : law.minMonthlyWage;
 
-  const serviceYearsExact = Number((totalServiceDays / 365).toFixed(2));
+  const safeTotalServiceDays = Number.isFinite(totalServiceDays) ? Math.max(0, totalServiceDays) : 0;
+  const safeCurrentYearWorkDays = Number.isFinite(currentYearWorkDays) ? Math.max(0, currentYearWorkDays) : 0;
+  const safeUnusedLeaveDays = Number.isFinite(unusedLeaveDays) ? Math.max(0, unusedLeaveDays) : 0;
+  const safeDelayedSalary = Number.isFinite(delayedSalary) ? Math.max(0, delayedSalary) : 0;
+  const safeOtherClaims = Number.isFinite(otherClaims) ? Math.max(0, otherClaims) : 0;
+  const safeFinalDeductions = Number.isFinite(finalDeductions) ? Math.max(0, finalDeductions) : 0;
+
+  const serviceYearsExact = Number((safeTotalServiceDays / 365).toFixed(2));
 
   // ۱. سنوات پایان کار طبق ماده ۲۴ قانون کار
-  const severancePayTotal = Math.round((totalServiceDays / 365) * lastLegalBaseMonthly);
+  const severancePayTotal = Math.round((safeTotalServiceDays / 365) * lastLegalBaseMonthly);
 
   // ۲. عیدی و پاداش پایان سال با رعایت سقف قانونی ۹۰ روز حداقل مزد روزانه
   const fullYearEidiRaw = lastLegalBaseMonthly * 2;
   const legalMaxEidi = law.minDailyWage * 90;
   const baseAnnualEidi = Math.min(fullYearEidiRaw, legalMaxEidi);
-  const eidiPayTotal = Math.round((Math.min(365, currentYearWorkDays) / 365) * baseAnnualEidi);
+  const eidiPayTotal = Math.round((Math.min(365, safeCurrentYearWorkDays) / 365) * baseAnnualEidi);
 
   // ۳. بازخرید مرخصی استحقاقی ذخیره شده
   const dailyWageForLeave = Math.round(lastLegalBaseMonthly / 30);
-  const unusedLeavePay = Math.round(unusedLeaveDays * dailyWageForLeave);
+  const unusedLeavePay = Math.round(safeUnusedLeaveDays * dailyWageForLeave);
 
   const netSettlementPayable = Math.max(
     0,
-    severancePayTotal + eidiPayTotal + unusedLeavePay + delayedSalary + otherClaims - finalDeductions
+    severancePayTotal + eidiPayTotal + unusedLeavePay + safeDelayedSalary + safeOtherClaims - safeFinalDeductions
   );
 
   return {
@@ -3758,16 +3768,16 @@ export function calculateEndOfServiceSettlement(params: {
     employeeName: employee.fullName,
     startDate: employee.startDate,
     endDate,
-    totalServiceDays,
+    totalServiceDays: safeTotalServiceDays,
     serviceYearsExact,
     lastLegalBaseMonthly,
     severancePayTotal,
     eidiPayTotal,
-    unusedLeaveDays,
+    unusedLeaveDays: safeUnusedLeaveDays,
     unusedLeavePay,
-    delayedSalary,
-    otherClaims,
-    finalDeductions,
+    delayedSalary: safeDelayedSalary,
+    otherClaims: safeOtherClaims,
+    finalDeductions: safeFinalDeductions,
     netSettlementPayable,
     createdAt: new Date().toISOString(),
   };
@@ -6563,12 +6573,20 @@ export function runAllTwentyTestScenarios(
       updatedBy: 'مدیر',
     },
   ];
+  const contract50Taxable: EmploymentContractTemplate = {
+    ...fullTimeContract,
+    id: 'cnt-50-taxable-test',
+    method: 'custom_employer',
+    contractType: 'full_time',
+    payBasis: 'monthly',
+    baseMonthlySalary: Math.max(45000000, Math.round(law.taxExemptionMonthlyCeiling * 1.45)),
+  };
   const syncedOverrides50 = syncEmployeeOverridesForTaxExemptionStatus({
     overrides: initialOverrides50,
     employee: emp50Target,
     previousStatus: 'normal',
     itemConfigs: defaultPolicyConfigs,
-    activeYear: 1404,
+    activeYear: law.year,
   });
   const targetOverridesAfterDiscretion50 = syncedOverrides50.filter(
     (ov) => ov.employeeId === emp50Target.id
@@ -6582,7 +6600,7 @@ export function runAllTwentyTestScenarios(
   const att50: AttendanceRecord = {
     id: 'att-50-test',
     employeeId: emp50Target.id,
-    year: 1404,
+    year: law.year,
     month: 8,
     standardMonthDays: 30,
     actualWorkDays: 30,
@@ -6610,7 +6628,7 @@ export function runAllTwentyTestScenarios(
   const payrollDiscretion50 = calculateMonthlyPayroll({
     employee: emp50Target,
     workshop,
-    contract: fullTimeContract,
+    contract: contract50Taxable,
     attendance: att50,
     law,
     itemConfigs: defaultPolicyConfigs,
@@ -6628,14 +6646,14 @@ export function runAllTwentyTestScenarios(
     employee: emp50Reverted,
     previousStatus: 'employer_discretion',
     itemConfigs: defaultPolicyConfigs,
-    activeYear: 1404,
+    activeYear: law.year,
   });
   const targetAutoOverridesCleaned50 =
     revertedOverrides50.filter((ov) => ov.employeeId === emp50Reverted.id).length === 0;
   const payrollReverted50 = calculateMonthlyPayroll({
     employee: emp50Reverted,
     workshop,
-    contract: fullTimeContract,
+    contract: contract50Taxable,
     attendance: { ...att50, employeeId: emp50Reverted.id },
     law,
     itemConfigs: defaultPolicyConfigs,
