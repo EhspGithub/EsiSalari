@@ -793,6 +793,58 @@ app.get('/api/updates/check', async (_req, res) => {
   }
 });
 
+app.get('/api/updates/download', async (req, res) => {
+  const tag = String(req.query?.tag || '').trim();
+  const file = String(req.query?.file || '').trim();
+  if (!/^v\d+\.\d+\.\d+$/.test(tag) || !/^NasimPayroll-[A-Za-z0-9._-]+\.(?:html|apk|exe|zip)$/.test(file)) {
+    return res.status(400).json({
+      ok: false,
+      error: 'مشخصات فایل بروزرسانی معتبر نیست.',
+    });
+  }
+
+  const officialDownloadUrl = `https://github.com/EhspGithub/EsiSalari/releases/download/${tag}/${file}`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 120000);
+  try {
+    const upstream = await fetch(officialDownloadUrl, {
+      method: 'GET',
+      redirect: 'follow',
+      headers: {
+        'User-Agent': 'NasimPayroll-AutoUpdater',
+      },
+      signal: controller.signal,
+    });
+    if (!upstream.ok) {
+      return res.status(upstream.status === 404 ? 404 : 502).json({
+        ok: false,
+        error: `دریافت فایل بروزرسانی ناموفق بود (کد ${upstream.status}).`,
+      });
+    }
+    const contentLength = upstream.headers.get('content-length');
+    const contentType = file.endsWith('.html')
+      ? 'text/html; charset=utf-8'
+      : 'application/octet-stream';
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${file}"`);
+    if (contentLength) {
+      res.setHeader('Content-Length', contentLength);
+    }
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    return res.send(buf);
+  } catch (err) {
+    return res.status(502).json({
+      ok: false,
+      error:
+        err instanceof Error
+          ? `خطا در دریافت فایل بروزرسانی: ${err.message}`
+          : 'خطا در دریافت فایل بروزرسانی.',
+    });
+  } finally {
+    clearTimeout(timeout);
+  }
+});
+
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
