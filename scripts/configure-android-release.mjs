@@ -634,6 +634,8 @@ public class MainActivity extends BridgeActivity {
                             getPackageName() + ".fileprovider",
                             finalApk
                         );
+                        final long finalDownloaded = downloaded;
+                        final long finalTotalBytes = totalBytes;
 
                         runOnUiThread(() -> {
                             try {
@@ -652,7 +654,7 @@ public class MainActivity extends BridgeActivity {
                                 installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
                                 startActivity(installIntent);
                             } catch (Exception uiErr) {
-                                emitUpdateProgress("error", 0, downloaded, totalBytes, "خطا در باز کردن نصب‌کننده اندروید: " + uiErr.getMessage(), null);
+                                emitUpdateProgress("error", 0, finalDownloaded, finalTotalBytes, "خطا در باز کردن نصب‌کننده اندروید: " + uiErr.getMessage(), null);
                             }
                         });
 
