@@ -879,7 +879,8 @@ export function buildStandalonePayslipBodyHtml(
 
   const statusBadgeClass = payroll.isFinalized ? 'badge-final' : 'badge-draft';
 
-  const statutoryDeductionsTotal = payroll.workerInsurance + payroll.incomeTax;
+  const insuranceTotal = payroll.workerInsurance + (payroll.insuranceCompletion?.deduction || 0);
+  const insuranceAndTax = insuranceTotal + payroll.incomeTax;
   const otherDeductionsTotal =
     payroll.undertimeAndAbsenceDeduction + (attendance.otherDeductions || 0);
   const facilityAndAdvanceDeductionsTotal = payroll.loanDeduction + payroll.advanceDeduction;
@@ -1217,7 +1218,7 @@ export function buildStandalonePayslipBodyHtml(
             <table class="data-table summary-table">
               <tbody>
                 <tr><td class="s-lbl">جمع حقوق و مزایا</td><td class="c-center c-num c-bold">${escapeHtml(formatToman(payroll.grossSalary))}</td></tr>
-                <tr><td class="s-lbl">جمع کسورات قانونی (بیمه و مالیات)</td><td class="c-center c-num c-rose">${escapeHtml(formatToman(statutoryDeductionsTotal))}</td></tr>
+                <tr><td class="s-lbl">${payroll.insuranceCompletion?.deduction ? 'جمع بیمه و مالیات' : 'جمع کسورات قانونی (بیمه و مالیات)'}${payroll.insuranceCompletion?.deduction ? `<br><small>مجموع کسورات بیمه با تکمیل سابقه ${escapeHtml(formatToman(insuranceTotal))} تومان</small>` : ''}</td><td class="c-center c-num c-rose">${escapeHtml(formatToman(insuranceAndTax))}</td></tr>
                 <tr><td class="s-lbl">جمع سایر کسورات (کسر کار و غیره)</td><td class="c-center c-num c-rose">${escapeHtml(formatToman(otherDeductionsTotal))}</td></tr>
                 <tr><td class="s-lbl">مبلغ مساعده و اقساط کسرشده</td><td class="c-center c-num c-rose">${escapeHtml(formatToman(facilityAndAdvanceDeductionsTotal))}</td></tr>
                 <tr class="net-row"><td class="s-lbl c-bold">خالص پرداختی</td><td class="c-center c-num net-val">${escapeHtml(formatToman(payroll.netPayable))}</td></tr>

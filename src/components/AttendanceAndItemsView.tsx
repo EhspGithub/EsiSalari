@@ -1,3 +1,4 @@
+import { InsuranceDaysPanel } from './InsuranceDaysPanel';
 import { ArchiveButton, ArchiveTrigger } from './ArchiveButton';
 import { periodId } from '../utils/archive';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -821,6 +822,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
     const normalizedRecord: AttendanceRecord = {
       ...attDraft,
+      insuranceCompletionSnapshot: singleRefreshModalData.refreshedResult.insuranceCompletion,
       id: savedAttendance?.id || `att-${selectedEmployee.id}-${selectedYear}-${selectedMonth}`,
       employeeId: selectedEmployee.id,
       year: selectedYear,
@@ -964,6 +966,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
       const updatedAtt: AttendanceRecord = {
         ...item.attendance,
+        insuranceCompletionSnapshot: item.comparison.refreshedResult.insuranceCompletion,
         manualAdjustmentReason: reasonText,
         revisionHistory: prevHist.slice(0, 30),
         isSeedData: false,
@@ -1101,6 +1104,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
     const normalizedRecord: AttendanceRecord = {
       ...attDraft,
+      insuranceCompletionSnapshot: livePayroll?.insuranceCompletion,
       id: savedAttendance?.id || `att-${selectedEmployee.id}-${selectedYear}-${selectedMonth}`,
       employeeId: selectedEmployee.id,
       year: selectedYear,
@@ -1154,6 +1158,10 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
             })
         : undefined;
 
+    if (freshPayrollSnapshot && freshPayrollSnapshot.insuranceCompletion?.deduction !== livePayroll?.insuranceCompletion?.deduction) {
+      setValidationError('مبلغ تکمیل سابقه پس از محاسبه نهایی تغییر کرد. روزهای بیمه و تأیید کسر را دوباره بررسی کنید.');
+      return;
+    }
     onSaveAttendance(normalizedRecord, {
       mode,
       payrollSnapshot: freshPayrollSnapshot,
@@ -4065,6 +4073,9 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
             </div>
           </div>
 
+          <InsuranceDaysPanel payroll={livePayroll} locked={isLocked}
+            onChange={insuranceCompletion => updateDraft(prev => ({ ...prev, insuranceCompletion }))} />
+
           <div className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 text-[11px] grid grid-cols-2 gap-y-1 gap-x-3 tabular-nums">
             <div className="flex justify-between">
               <span className="text-slate-500">موظفی ماه:</span>
@@ -4143,9 +4154,37 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               </div>
             )}
             <div className="flex justify-between text-rose-600 font-semibold">
-              <span>بیمه سهم کارگر (۷٪):</span>
+              <span>{livePayroll.insuranceCompletion ? 'حق بیمه کارکرد عادی' : 'بیمه سهم کارگر (۷٪)'}</span>
               <span className="tabular-nums">{formatToman(livePayroll.workerInsurance)} تومان</span>
             </div>
+            {!!livePayroll.insuranceCompletion?.cost && (!isLocked || !!livePayroll.insuranceCompletion.deduction) && (
+              <div className="flex flex-wrap justify-between gap-1 items-center text-rose-600 font-semibold">
+                {!!livePayroll.insuranceCompletion.deduction && <>
+                  <span>حق بیمه تکمیل سابقه</span>
+                  <span>{formatToman(livePayroll.insuranceCompletion.deduction)} تومان</span>
+                </>}
+                {!isLocked && (
+                  <button type="button" className="text-sky-700 dark:text-sky-300 text-[11px] py-1 underline"
+                    onClick={() => {
+                      const result = livePayroll.insuranceCompletion;
+                      if (!result) return;
+                      if (!result.deduction && !window.confirm(
+                        'آیا مجاز بودن کسر کل هزینه را احراز کرده‌اید و کسر ' + formatToman(result.cost) +
+                        ' تومان بابت تکمیل سابقه این ماه را تأیید می‌کنید؟'
+                      )) return;
+                      const approval = result.deduction ? undefined : {
+                        basis: result.approvalBasis, confirmedAt: new Date().toISOString(), permissionVerified: true,
+                      };
+                      updateDraft(prev => ({
+                        ...prev,
+                        insuranceCompletion: { ...prev.insuranceCompletion, approval },
+                      }));
+                    }}>
+                    {livePayroll.insuranceCompletion.deduction ? 'لغو کسر' : 'اعمال هزینه تکمیل سابقه در فیش'}
+                  </button>
+                )}
+              </div>
+            )}
             <div className="flex justify-between text-rose-600 font-semibold">
               <span>مالیات حقوق:</span>
               <span className="tabular-nums">{formatToman(livePayroll.incomeTax)} تومان</span>

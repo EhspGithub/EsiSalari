@@ -140,6 +140,7 @@ export type PerContractInsuranceBasis =
   | 'by_agreement'; // عدم اعمال بیمه بنا به توافق (با ثبت مستند و آگاهی از مسئولیت ماده ۱۴۸)
 
 export interface ContractInsuranceOptions {
+  completeInsuranceMonth?: boolean;
   insuranceApplied: boolean;
   insuranceBasis: PerContractInsuranceBasis;
   insuranceReason?: string;
@@ -160,6 +161,7 @@ export interface ContractAssignmentDependencyCheck {
 }
 
 export interface EmployeeContractAssignment {
+  completeInsuranceMonth?: boolean;
   id: string;
   contractId: string;
   contractTitle: string;
@@ -568,7 +570,28 @@ export interface AttendanceDeletionAuditLog {
   reason?: string;
 }
 
+export interface InsuranceCompletionInput {
+  ordinaryDays?: number;
+  extraDays?: number;
+  authority?: string;
+  approval?: { basis: string; confirmedAt: string; permissionVerified?: boolean };
+}
+
+export interface InsuranceCompletion {
+  ordinaryDays: number;
+  remainingDays: number;
+  extraDays: number;
+  totalRate: number;
+  dailyBase: number;
+  extraBase: number;
+  cost: number;
+  approvalBasis: string;
+  deduction: number;
+}
+
 export interface AttendanceRecord {
+  insuranceCompletion?: InsuranceCompletionInput;
+  insuranceCompletionSnapshot?: InsuranceCompletion;
   archivedAt?: string;
   id: string;
   employeeId: string;
@@ -829,6 +852,8 @@ export interface PayrollExplanationItem {
 }
 
 export interface CalculatedPayrollResult {
+  equivalentInsuranceDays?: number;
+  insuranceCompletion?: InsuranceCompletion;
   employee: Employee;
   workshop: Workshop;
   contract?: EmploymentContractTemplate;

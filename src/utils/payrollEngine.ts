@@ -1,3 +1,4 @@
+import { calculateInsuranceCompletion } from './insuranceCompletion';
 import {
   AnnualLaw,
   AttendanceRecord,
@@ -2503,6 +2504,11 @@ export function calculateMonthlyPayroll(params: {
     ? Math.min(rawInsurableSalary, maxInsurableCeiling)
     : 0;
 
+  const equivalentInsuranceDays = finalCoefficient * getJalaliMonthLength(attendance.year, attendance.month);
+  const insuranceCompletion = effectiveInsuranceApplied && effectiveContractAssignment?.completeInsuranceMonth
+    ? calculateInsuranceCompletion(attendance, effectiveContractAssignment.id, equivalentInsuranceDays, insurableSalary, law)
+    : undefined;
+
   const isExactReferenceAliSlip =
     effectiveInsuranceApplied &&
     employee.id === 'emp-1023' &&
@@ -2603,8 +2609,17 @@ export function calculateMonthlyPayroll(params: {
     deductions.push({
       row: dedRow++,
       code: 'worker_insurance',
-      title: 'بیمه سهم کارگر',
+      title: insuranceCompletion ? 'حق بیمه کارکرد عادی' : 'بیمه سهم کارگر',
       amount: workerInsurance,
+    });
+  }
+
+  if (insuranceCompletion?.deduction) {
+    deductions.push({
+      row: dedRow++,
+      code: 'insurance_completion',
+      title: 'حق بیمه تکمیل سابقه',
+      amount: insuranceCompletion.deduction,
     });
   }
 
@@ -3080,7 +3095,9 @@ export function calculateMonthlyPayroll(params: {
     employee,
     workshop,
     contract,
-    attendance,
+    attendance: insuranceCompletion || attendance.insuranceCompletionSnapshot
+      ? { ...attendance, insuranceCompletionSnapshot: insuranceCompletion }
+      : attendance,
     law,
     payslipNumber,
     issueDate,
@@ -3100,6 +3117,8 @@ export function calculateMonthlyPayroll(params: {
     contractBaseSalary,
     payableBaseSalary,
     shiftAllowanceVerified,
+    equivalentInsuranceDays,
+    insuranceCompletion,
     partTimeCoefficient: Number(partTimeCoefficient.toFixed(4)),
     monthlyWorkCoefficient: Number(monthlyWorkCoefficient.toFixed(4)),
     finalCoefficient: Number(finalCoefficient.toFixed(4)),
@@ -3372,6 +3391,10 @@ export function comparePayrollWithCurrentReferences(params: {
     previousResult.workerInsurance,
     refreshedResult.workerInsurance
   );
+  if (previousResult.insuranceCompletion || refreshedResult.insuranceCompletion) {
+    pushDiffRow('insurance_completion', 'حق بیمه تکمیل سابقه', 'deduction',
+      previousResult.insuranceCompletion?.deduction ?? 0, refreshedResult.insuranceCompletion?.deduction ?? 0);
+  }
   pushDiffRow(
     'income_tax',
     'مالیات حقوق ماهانه',
