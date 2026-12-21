@@ -1109,6 +1109,7 @@ export default function App() {
             endDate: resolvedEnd,
             status: 'active',
             insuranceApplied: effectiveInsuranceApplied,
+            completeInsuranceMonth: effectiveInsuranceApplied && !!insuranceOptions?.completeInsuranceMonth,
             insuranceBasis: effectiveInsuranceBasis,
             insuranceReason: effectiveInsuranceReason,
             itemRulesSnapshot: targetContract.itemRules
@@ -1179,6 +1180,7 @@ export default function App() {
       status: EmployeeContractAssignment['status'];
       note?: string;
       insuranceApplied?: boolean;
+      completeInsuranceMonth?: boolean;
       insuranceBasis?: EmployeeContractAssignment['insuranceBasis'];
       insuranceReason?: string;
     }
@@ -1210,6 +1212,7 @@ export default function App() {
               status: updates.status,
               note: updates.note !== undefined ? updates.note : h.note,
               insuranceApplied: nextInsuranceApplied,
+              completeInsuranceMonth: nextInsuranceApplied && (updates.completeInsuranceMonth ?? h.completeInsuranceMonth),
               insuranceBasis: nextInsuranceBasis,
               insuranceReason: nextInsuranceReason,
               updatedAt: nowIso,
@@ -1860,7 +1863,7 @@ export default function App() {
             a.employeeId === payroll.employee.id &&
             a.year === payroll.attendance.year &&
             a.month === payroll.attendance.month
-              ? { ...a, status: 'final' as const, isSubmitted: true, submittedAt: nowIso }
+              ? { ...a, insuranceCompletionSnapshot: payroll.insuranceCompletion, status: 'final' as const, isSubmitted: true, submittedAt: nowIso }
               : a
           )
         : [

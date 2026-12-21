@@ -1822,7 +1822,8 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   const contractMethodLabel =
     contract?.method === 'custom_employer' ? 'اختصاصی کارفرما' : 'مطابق قانون کار';
 
-  const statutoryDeductionsTotal = payroll.workerInsurance + payroll.incomeTax;
+  const insuranceTotal = payroll.workerInsurance + (payroll.insuranceCompletion?.deduction || 0);
+  const insuranceAndTax = insuranceTotal + payroll.incomeTax;
   const otherDeductionsTotal =
     payroll.undertimeAndAbsenceDeduction + (attendance.otherDeductions || 0);
   const facilityAndAdvanceDeductionsTotal = payroll.loanDeduction + payroll.advanceDeduction;
@@ -2907,10 +2908,15 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                   </tr>
                   <tr>
                     <td className="py-2 px-3 font-medium text-right border-l border-slate-300 bg-slate-50">
-                      جمع کسورات قانونی (بیمه و مالیات)
+                      {payroll.insuranceCompletion?.deduction ? 'جمع بیمه و مالیات' : 'جمع کسورات قانونی (بیمه و مالیات)'}
+                      {!!payroll.insuranceCompletion?.deduction && (
+                        <div className="text-[10px] font-normal">
+                          مجموع کسورات بیمه با تکمیل سابقه {formatToman(insuranceTotal)} تومان
+                        </div>
+                      )}
                     </td>
                     <td className="py-2 px-3 text-center tabular-nums font-semibold text-rose-700">
-                      {formatToman(statutoryDeductionsTotal)}
+                      {formatToman(insuranceAndTax)}
                     </td>
                   </tr>
                   <tr>

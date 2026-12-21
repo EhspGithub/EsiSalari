@@ -1,3 +1,4 @@
+import { InsuranceCompletionToggle } from './InsuranceCompletionToggle';
 import { ArchiveButton, ArchiveTrigger } from './ArchiveButton';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -94,6 +95,7 @@ interface WorkshopsAndPersonnelViewProps {
       status: ContractAssignmentStatus;
       note?: string;
       insuranceApplied?: boolean;
+      completeInsuranceMonth?: boolean;
       insuranceBasis?: PerContractInsuranceBasis;
       insuranceReason?: string;
     }
@@ -174,6 +176,8 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   const [renewStartDate, setRenewStartDate] = useState<string>('');
   const [renewEndDate, setRenewEndDate] = useState<string>('');
   const [renewNote, setRenewNote] = useState<string>('تمدید یا تغییر شرایط قرارداد کاری');
+  const [renewCompletionOverride, setRenewCompletion] = useState<boolean>();
+  const [editCompletion, setEditCompletion] = useState(false);
   const [renewInsuranceApplied, setRenewInsuranceApplied] = useState<boolean>(true);
   const [renewInsuranceBasis, setRenewInsuranceBasis] =
     useState<PerContractInsuranceBasis>('retired_exempt');
@@ -349,6 +353,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     setRenewEndDate(suggested.endDate);
     setRenewNote('تمدید یا تغییر شرایط قرارداد کاری با حفظ سوابق قبلی');
     setRenewInsuranceApplied(true);
+    setRenewCompletion(undefined);
     setRenewInsuranceBasis('retired_exempt');
     setRenewInsuranceReason('');
     setRenewInsuranceError(null);
@@ -383,9 +388,18 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     if (!externalOpenEmployeeId?.employeeId) return;
     const foundEmp = employees.find((e) => e.id === externalOpenEmployeeId.employeeId);
     if (foundEmp) {
-      openEditEmployeeForm(foundEmp, 'info');
+      openEditEmployeeForm(foundEmp, 'contracts');
     }
   }, [externalOpenEmployeeId?.signal, externalOpenEmployeeId?.employeeId]);
+
+  const liveEditingEmployee = editingEmployee
+    ? employees.find(e => e.id === editingEmployee.id) || editingEmployee
+    : null;
+  const renewalSource = liveEditingEmployee?.contractHistory.find(
+    h => h.status === 'active' && h.contractId === renewContractId
+  );
+  const renewCompletion = renewCompletionOverride ??
+    (renewalSource?.insuranceApplied !== false && !!renewalSource?.completeInsuranceMonth);
 
   const handleEmployeeFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -491,9 +505,9 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
       };
     };
 
-    let nextHistory: EmployeeContractAssignment[] = [...(empForm.contractHistory || [])];
+    let nextHistory: EmployeeContractAssignment[] = [...(liveEditingEmployee?.contractHistory || empForm.contractHistory || [])];
 
-    if (!editingEmployee) {
+    if (!liveEditingEmployee) {
       if (chosenContract) {
         nextHistory = [
           buildHistoricalSnapshot(
@@ -506,11 +520,11 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
         ];
       }
     } else {
-      const contractChanged = (editingEmployee.currentContractId || '') !== (empForm.currentContractId || '');
-      const workshopChanged = (editingEmployee.workshopId || '') !== (empForm.workshopId || '');
+      const contractChanged = (liveEditingEmployee.currentContractId || '') !== (empForm.currentContractId || '');
+      const workshopChanged = (liveEditingEmployee.workshopId || '') !== (empForm.workshopId || '');
       const datesChanged =
-        (editingEmployee.contractStartDate || '') !== derivedContractStart ||
-        (editingEmployee.contractEndDate || '') !== derivedContractEnd;
+        (liveEditingEmployee.contractStartDate || '') !== derivedContractStart ||
+        (liveEditingEmployee.contractEndDate || '') !== derivedContractEnd;
       const hasActiveEntry = nextHistory.some((h) => h.status === 'active');
 
       if (chosenContract) {
@@ -530,7 +544,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
             )
           );
         } else if (datesChanged) {
-          // اگر فقط تاریخ شروع یا پایان قرارداد اختصاصی همین پرسنل اصلاح شده، سابقه فعال همین پرسنل به‌روزرسانی شود
+          // تغییر تاریخ فقط برای قرارداد فعال این پرسنل است.
           nextHistory = nextHistory.map((h) =>
             h.status === 'active'
               ? {
@@ -613,6 +627,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
 
     const insuranceOptions: ContractInsuranceOptions = renewInsuranceApplied
       ? {
+          completeInsuranceMonth: renewCompletion,
           insuranceApplied: true,
           insuranceBasis: 'statutory',
           insuranceReason: undefined,
@@ -644,6 +659,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     setSelectedInlineHistoryId(null);
     setIsEditingInlineContract(false);
     setRenewInsuranceApplied(true);
+    setRenewCompletion(undefined);
     setRenewInsuranceBasis('retired_exempt');
     setRenewInsuranceReason('');
     setRenewInsuranceError(null);
@@ -670,6 +686,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     setEditHisStatus(assignment.status);
     const currentInsApplied = assignment.insuranceApplied !== false;
     setEditHisInsuranceApplied(currentInsApplied);
+    setEditCompletion(currentInsApplied && !!assignment.completeInsuranceMonth);
     setEditHisInsuranceBasis(
       !currentInsApplied && assignment.insuranceBasis && assignment.insuranceBasis !== 'statutory'
         ? assignment.insuranceBasis
@@ -709,12 +726,15 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
         status: editHisStatus,
         note: editHisNote.trim(),
         insuranceApplied: editHisInsuranceApplied,
+        completeInsuranceMonth: editHisInsuranceApplied && editCompletion,
         insuranceBasis: editHisInsuranceApplied ? 'statutory' : editHisInsuranceBasis,
         insuranceReason: editHisInsuranceApplied ? undefined : editHisInsuranceReason.trim(),
       }
     );
 
     if (editHisStatus === 'active') {
+      setRenewCompletion(undefined);
+      setRenewContractId(editingHistoryItem.assignment.contractId);
       setEmpForm((prev) => ({
         ...prev,
         currentContractId: editingHistoryItem.assignment.contractId,
@@ -893,9 +913,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   const detailEmployee = detailEmployeeId
     ? employees.find((e) => e.id === detailEmployeeId) || null
     : null;
-  const liveEditingEmployee = editingEmployee
-    ? employees.find((e) => e.id === editingEmployee.id) || editingEmployee
-    : null;
+
   const selectedFormContract = contracts.find((c) => c.id === empForm.currentContractId);
 
   const activeInlineHistoryEntry: EmployeeContractAssignment | null = useMemo(() => {
@@ -2228,6 +2246,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                 value={renewContractId}
                                 onChange={(e) => {
                                   setRenewContractId(e.target.value);
+                                  setRenewCompletion(undefined);
                                   setRenewInsuranceError(null);
                                 }}
                                 className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold"
@@ -2318,6 +2337,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                                 </div>
                               </div>
 
+                              {renewInsuranceApplied && <InsuranceCompletionToggle checked={renewCompletion} onChange={setRenewCompletion} />}
                               {!renewInsuranceApplied ? (
                                 <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-slate-800">
                                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -2744,6 +2764,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                             </div>
                           </div>
 
+                          {editHisInsuranceApplied && <InsuranceCompletionToggle checked={editCompletion} onChange={setEditCompletion} />}
                           {!editHisInsuranceApplied && (
                             <div className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-slate-700">
                               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
