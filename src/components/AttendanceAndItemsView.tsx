@@ -1,3 +1,5 @@
+import { ArchiveButton, ArchiveTrigger } from './ArchiveButton';
+import { periodId } from '../utils/archive';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Clock,
@@ -70,9 +72,7 @@ import {
 } from '../utils/numberToPersianWords';
 import {
   buildAttendanceInstallmentSelections,
-  getEffectivePeriodDeductionForInstallment,
   getFacilityTypeLabel,
-  makePeriodKey,
   recomputeLoanMetrics,
   toAbsoluteMonthIndex,
 } from '../utils/loanEngine';
@@ -104,6 +104,7 @@ interface AttendanceAndItemsViewProps {
   salaryItemOverrides: EmployeeSalaryItemOverride[];
   loans: EmployeeLoan[];
   finalizedRecord?: FinalizedPayslipRecord;
+  canDelete?: (a: AttendanceRecord) => boolean;
   allAttendanceRecords?: AttendanceRecord[];
   allFinalizedPayslips?: FinalizedPayslipRecord[];
   openFormSignal?: number;
@@ -240,6 +241,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   salaryItemOverrides,
   loans,
   finalizedRecord,
+  canDelete,
   allAttendanceRecords = [],
   allFinalizedPayslips = [],
   openFormSignal = 0,
@@ -276,8 +278,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     month: number;
     attRec?: AttendanceRecord;
     finRec?: FinalizedPayslipRecord;
-    isFinalized: boolean;
-    periodLoanDeductionTotal: number;
+
   } | null>(null);
   const [deleteReasonInput, setDeleteReasonInput] = useState<string>('');
 
@@ -404,8 +405,8 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     return workshops.find((w) => w.id === selectedEmployee.workshopId) || workshops[0];
   }, [useFrozenSnapshotContext, finalizedRecord, selectedEmployee, workshops]);
 
-  const sourceRecord = savedAttendance || fallbackAttendance;
-  const periodKey = `${selectedEmployee?.id || ''}-${selectedYear}-${selectedMonth}-${savedAttendance?.submittedAt || savedAttendance?.status || savedAttendance?.id || 'draft'}-${effectiveContractForPeriod?.id || 'none'}-${effectiveContractForPeriod?.weeklyWorkHours || 0}-${effectiveContractForPeriod?.dailyWorkHours || 0}-${effectiveContractForPeriod?.workingDaysPerWeek || 0}-${(effectiveContractForPeriod?.workingDaysList || []).join(',')}-${effectiveContractForPeriod?.shiftRotationType || 'fixed'}-${effectiveAssignmentForPeriod?.startDate || effectiveContractForPeriod?.validFrom || ''}-${effectiveAssignmentForPeriod?.endDate || effectiveContractForPeriod?.validTo || ''}-${effectiveContractForPeriod?.updatedAt || ''}`;
+  const sourceRecord = savedAttendance?.archivedAt ? undefined : savedAttendance || fallbackAttendance;
+  const periodKey = `${selectedEmployee?.id || ''}-${selectedYear}-${selectedMonth}-${savedAttendance?.archivedAt || ''}-${savedAttendance?.submittedAt || savedAttendance?.status || savedAttendance?.id || 'draft'}-${effectiveContractForPeriod?.id || 'none'}-${effectiveContractForPeriod?.weeklyWorkHours || 0}-${effectiveContractForPeriod?.dailyWorkHours || 0}-${effectiveContractForPeriod?.workingDaysPerWeek || 0}-${(effectiveContractForPeriod?.workingDaysList || []).join(',')}-${effectiveContractForPeriod?.shiftRotationType || 'fixed'}-${effectiveAssignmentForPeriod?.startDate || effectiveContractForPeriod?.validFrom || ''}-${effectiveAssignmentForPeriod?.endDate || effectiveContractForPeriod?.validTo || ''}-${effectiveContractForPeriod?.updatedAt || ''}`;
 
   const [attDraft, setAttDraft] = useState<AttendanceRecord | undefined>(() =>
     sourceRecord
@@ -533,7 +534,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
   // محاسبه زنده روی پیش‌نویس؛ در حالت ویرایش کنترل‌شده روی دوره نهایی‌شده، تا قبل از تأیید «بروزرسانی محاسبات»، اسنپ‌شات منجمد حفظ می‌شود
   const livePayroll = useMemo(() => {
-    if (!selectedEmployee || !employeeWorkshop || !effectiveAttDraft) return undefined;
+    if (savedAttendance?.archivedAt || !selectedEmployee || !employeeWorkshop || !effectiveAttDraft) return undefined;
     if (finalizedRecord && editingFinalizedUnlocked && !useRefreshedReferenceContext) {
       return recalculateFinalizedPayslipWithFrozenContext({
         finalizedRecord,
@@ -562,6 +563,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     resolvedContract,
     resolvedContractAssignment,
     effectiveAttDraft,
+    savedAttendance?.archivedAt,
     periodAnnualLaw,
     contracts,
     periodSalaryItemConfigs,
@@ -996,28 +998,14 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     attRec?: AttendanceRecord;
     finRec?: FinalizedPayslipRecord;
   }) => {
-    const isFinalized = Boolean(
-      params.finRec || params.attRec?.status === 'final' || params.attRec?.isSubmitted
-    );
-    const pk = makePeriodKey(params.year, params.month);
-    let periodLoanDeductionTotal = 0;
-    for (const loan of loans) {
-      if (loan.employeeId !== params.employee.id) continue;
-      for (const inst of loan.installments || []) {
-        periodLoanDeductionTotal += getEffectivePeriodDeductionForInstallment(inst, pk);
-      }
-    }
+    if (!params.attRec || !canDelete?.(params.attRec)) return;
     setDeleteReasonInput('');
-    setDeleteModalTarget({
-      ...params,
-      isFinalized,
-      periodLoanDeductionTotal,
-    });
+    setDeleteModalTarget(params);
   };
 
   const handleConfirmDeleteAttendance = () => {
     if (!deleteModalTarget || !onDeleteAttendance) return;
-    const { employee: emp, year, month, isFinalized } = deleteModalTarget;
+    const { employee: emp, year, month } = deleteModalTarget;
     onDeleteAttendance(emp.id, year, month, deleteReasonInput);
     setDeleteModalTarget(null);
     setDeleteReasonInput('');
@@ -1030,11 +1018,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
       setViewStep('list');
     }
     setListNotice(
-      isFinalized
-        ? `کارکرد نهایی‌شده و فیش حقوقی ${getMonthName(month)} ${toPersianDigits(
-            year
-          )} برای «${emp.fullName}» حذف شد و در گزارش تاریخچه حذف ثبت گردید.`
-        : `کارکرد ثبت موقت ${getMonthName(month)} ${toPersianDigits(year)} برای «${
+      `کارکرد ثبت موقت ${getMonthName(month)} ${toPersianDigits(year)} برای «${
             emp.fullName
           }» حذف شد.`
     );
@@ -1321,7 +1305,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
         }
       }
     }
-    return rows;
+    return rows.filter(r => !r.attRec?.archivedAt && (!r.finRec || r.attRec));
   }, [
     displayedListEmployees,
     workshops,
@@ -1340,7 +1324,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     return 'قراردادی';
   };
 
-  if (employees.length === 0 || !selectedEmployee || !attDraft || !livePayroll || !deficitBreakdown) {
+  if (employees.length === 0 || !selectedEmployee) {
     return (
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center space-y-3">
         <div className="w-14 h-14 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 flex items-center justify-center mx-auto">
@@ -1349,6 +1333,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
         <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
           هنوز پرسنلی برای ثبت کارکرد ماهانه تعریف نشده است
         </h3>
+        <ArchiveTrigger/>
         <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
           ابتدا در بخش «پرسنل» و «کارگاه‌ها»، کارگاه، قرارداد و پرسنل خود را ثبت نمایید تا فرم کارکرد ماهانه و پنل محاسبه زنده فعال شود.
         </p>
@@ -1381,18 +1366,12 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             <div
-              className={`px-4 py-3 flex items-center justify-between gap-2 text-white ${
-                deleteModalTarget.isFinalized
-                  ? 'bg-gradient-to-l from-rose-700 to-rose-600'
-                  : 'bg-gradient-to-l from-amber-600 to-amber-500'
-              }`}
+              className="px-4 py-3 flex items-center justify-between gap-2 text-white bg-amber-600"
             >
               <div className="flex items-center gap-2 font-extrabold text-xs sm:text-sm">
                 <Trash2 className="w-4 h-4 shrink-0" />
                 <span>
-                  {deleteModalTarget.isFinalized
-                    ? 'هشدار حذف کارکرد نهایی‌شده و فیش حقوقی'
-                    : 'تأیید حذف کارکرد ثبت موقت'}
+                  تأیید حذف کارکرد ثبت موقت
                 </span>
               </div>
               <button
@@ -1428,49 +1407,9 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 </div>
                 <div>
                   <span className="text-slate-500 block text-[11px]">وضعیت فعلی کارکرد:</span>
-                  {deleteModalTarget.isFinalized ? (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300 font-extrabold text-[11px]">
-                      <CheckCircle2 className="w-3 h-3" />
-                      <span>ثبت نهایی (دارای فیش حقوقی)</span>
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 font-extrabold text-[11px]">
-                      <FileEdit className="w-3 h-3" />
-                      <span>ثبت موقت (پیش‌نویس)</span>
-                    </span>
-                  )}
+                  ثبت موقت
                 </div>
               </div>
-
-              {/* پیام هشدار صریح برای کارکرد نهایی‌شده یا ثبت موقت */}
-              {deleteModalTarget.isFinalized ? (
-                <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border-2 border-rose-300 dark:border-rose-800 text-rose-900 dark:text-rose-100 space-y-2 leading-relaxed">
-                  <div className="flex items-start gap-2 font-extrabold">
-                    <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
-                    <p>
-                      «توجه! این کارکرد قبلاً ثبت نهایی شده و برای آن فیش حقوقی صادر شده است. آیا از حذف این کارکرد اطمینان دارید؟ حذف این رکورد ممکن است بر سوابق حقوق و دستمزد مرتبط تأثیر بگذارد.»
-                    </p>
-                  </div>
-                  <ul className="pr-6 list-disc text-[11px] text-rose-800 dark:text-rose-200 space-y-1 font-semibold">
-                    <li>
-                      فیش حقوقی نهایی‌شده دوره {getMonthName(deleteModalTarget.month)}{' '}
-                      {toPersianDigits(deleteModalTarget.year)} برای این کارمند به‌صورت هماهنگ حذف می‌شود تا فیش بدون کارکرد در سیستم باقی نماند.
-                    </li>
-                    {deleteModalTarget.periodLoanDeductionTotal > 0 && (
-                      <li>
-                        مبلغ{' '}
-                        <strong className="underline">
-                          {formatToman(deleteModalTarget.periodLoanDeductionTotal)} تومان
-                        </strong>{' '}
-                        کسر اقساط وام/مساعده مرتبط با فیش این ماه به‌صورت خودکار به مانده وام پرسنل بازگردانده می‌شود.
-                      </li>
-                    )}
-                    <li>
-                      سایر ماه‌ها و سایر پرسنل بدون هیچ تغییری حفظ می‌شوند و گزارش حذف در تاریخچه سیستم ثبت می‌گردد.
-                    </li>
-                  </ul>
-                </div>
-              ) : (
                 <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-100 font-bold leading-relaxed flex items-start gap-2">
                   <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                   <span>
@@ -1478,7 +1417,6 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                     {toPersianDigits(deleteModalTarget.year)} برای «{deleteModalTarget.employee.fullName}» اطمینان دارید؟
                   </span>
                 </div>
-              )}
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
@@ -1915,7 +1853,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
         {/* ۴ فیلتر استاندارد: سال مالی، کارگاه، ماه، جستجو (در دسکتاپ ۴ ستون، در موبایل ۲ ستون و ۲ ردیف) */}
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div className="grid grid-cols-2 lg:grid-cols-[1fr_1.2fr_1fr_2fr] gap-2.5">
             <div className="min-w-0">
               <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1 truncate">
                 سال مالی
@@ -1988,19 +1926,22 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               </select>
             </div>
 
-            <div className="min-w-0">
+            <div className="col-span-2 lg:col-span-1 min-w-0">
               <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1 truncate">
                 جستجو
               </label>
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={listSearchQuery}
-                  onChange={(e) => setListSearchQuery(e.target.value)}
-                  placeholder="نام، کد پرسنلی، سمت..."
-                  className="w-full pr-8 pl-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
-                />
+              <div className="flex items-center gap-2 min-w-0 ">
+                <div className="relative flex-1 min-w-0">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={listSearchQuery}
+                    onChange={(e) => setListSearchQuery(e.target.value)}
+                    placeholder="نام، کد پرسنلی، سمت..."
+                    className="w-full pr-8 pl-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+                <ArchiveTrigger/>
               </div>
             </div>
           </div>
@@ -2115,7 +2056,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                         )}
                       </td>
                       <td className="py-2.5 px-3 text-center">
-                        <div className="inline-flex items-center justify-center gap-1.5">
+                        <div className="flex flex-wrap items-center justify-center gap-1.5 min-w-[170px] max-w-[215px]">
                           <button
                             type="button"
                             onClick={(e) => {
@@ -2133,7 +2074,8 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                           >
                             ورود به کارکرد
                           </button>
-                          {(attRec || finRec) && onDeleteAttendance && (
+                          {attRec && <ArchiveButton collection="attendanceRecords" id={periodId(attRec)} label={[emp.fullName, year, month].join(" / ")}/>}
+                          {attRec && canDelete?.(attRec) && onDeleteAttendance && (
                             <button
                               type="button"
                               onClick={(e) => {
@@ -2147,11 +2089,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                                   finRec,
                                 });
                               }}
-                              title={
-                                isFinalized
-                                  ? 'حذف کارکرد نهایی‌شده و فیش حقوقی مرتبط'
-                                  : 'حذف کارکرد ثبت موقت'
-                              }
+                              title="حذف کارکرد ثبت موقت"
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 font-bold text-[11px] cursor-pointer whitespace-nowrap"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -2230,7 +2168,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center justify-between gap-2 text-[11px] pt-1.5 border-t border-slate-200 dark:border-slate-700">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pt-1.5 border-t border-slate-200 dark:border-slate-700">
                     <span className="text-slate-700 dark:text-slate-200 font-bold">
                       {getMonthName(month)} {toPersianDigits(year)} ·{' '}
                       <span className="font-normal text-slate-500">
@@ -2239,8 +2177,9 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                           : 'ثبت‌نشده'}
                       </span>
                     </span>
-                    <div className="flex items-center gap-2">
-                      {(attRec || finRec) && onDeleteAttendance && (
+                    <div className="flex flex-wrap justify-end items-center gap-2">
+                      {attRec && <ArchiveButton collection="attendanceRecords" id={periodId(attRec)} label={[emp.fullName, year, month].join(" / ")}/>}
+                      {attRec && canDelete?.(attRec) && onDeleteAttendance && (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -2334,6 +2273,9 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   }
 
   // نمای کامل پیش‌نمایش فیش حقوقی در صفحه اصلی (بدون هرگونه کانتینر اسکرول داخلی)
+  if (savedAttendance?.archivedAt || finalizedRecord?.archivedAt || (finalizedRecord && !savedAttendance) || !attDraft || !livePayroll || !deficitBreakdown) {
+    return <button className="p-4 text-sm" onClick={() => setViewStep('list')}>این دوره در دسترس نیست. بازگشت به فهرست کارکردها</button>;
+  }
   if (showPayslipPreview) {
     return (
       <div className="space-y-4">
@@ -2533,7 +2475,8 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               <Unlock className="w-3.5 h-3.5" />
               <span>ویرایش کارکرد نهایی‌شده</span>
             </button>
-            {onDeleteAttendance && (
+            {savedAttendance && <ArchiveButton collection="attendanceRecords" id={periodId(savedAttendance)} label={selectedEmployee.fullName} after={() => setViewStep('list')}/>}
+            {savedAttendance && canDelete?.(savedAttendance) && onDeleteAttendance && (
               <button
                 type="button"
                 onClick={() =>
@@ -4284,7 +4227,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 <span>بروزرسانی محاسبات</span>
               </button>
 
-              {(savedAttendance || finalizedRecord) && onDeleteAttendance ? (
+              {savedAttendance && canDelete?.(savedAttendance) && onDeleteAttendance ? (
                 <button
                   type="button"
                   onClick={() =>
@@ -4314,7 +4257,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               )}
             </div>
 
-            {(savedAttendance || finalizedRecord) && onDeleteAttendance && (
+            {savedAttendance && canDelete?.(savedAttendance) && onDeleteAttendance && (
               <button
                 type="button"
                 onClick={() => setShowPayslipPreview(true)}

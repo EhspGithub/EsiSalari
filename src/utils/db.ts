@@ -1,3 +1,4 @@
+import { periodId } from './archive';
 import {
   AnnualLaw,
   AttendanceDeletionAuditLog,
@@ -2071,6 +2072,18 @@ export function cleanupDemoDataSnapshot(
   const removedDemoEmployeeIds = new Set<string>();
   const nextEmployees = snapshot.employees.filter((emp) => {
     if (options.clearEmployees && emp.isSeedData === true) {
+      const realHistory = emp.archivedAt ||
+        snapshot.attendanceRecords.some(a => a.employeeId === emp.id && (a.isSeedData !== true || a.archivedAt)) ||
+        snapshot.finalizedPayslips.some(p => p.employeeId === emp.id && (p.isSeedData !== true || p.payment || p.archivedAt)) ||
+        snapshot.loans.some(l => l.employeeId === emp.id && (l.isSeedData !== true || l.installments?.some(i => i.deductionHistory?.length))) ||
+        snapshot.settlements.some(s => s.employeeId === emp.id && s.isSeedData !== true) ||
+        snapshot.salaryItemOverrides.some(o => o.employeeId === emp.id) ||
+        snapshot.smsHistory?.some(log => log.employeeId === emp.id) ||
+        snapshot.attendanceDeletionAuditLogs?.some(log => log.employeeId === emp.id);
+      if (realHistory) {
+        preservedDependencies.push('پرونده دارای سابقه حفظ شد: ' + emp.fullName);
+        return true;
+      }
       removedDemoEmployeeIds.add(emp.id);
       return false;
     }
@@ -2091,6 +2104,10 @@ export function cleanupDemoDataSnapshot(
 
   // همچنین فیش‌های قطعی واقعی که باقی می‌مانند
   const nextPayslips = snapshot.finalizedPayslips.filter((fp) => {
+    if (fp.archivedAt || fp.payment ||
+        snapshot.attendanceRecords.some(a => periodId(a) === periodId(fp) && (a.archivedAt || a.isSeedData !== true)) ||
+        snapshot.smsHistory?.some(log => log.payslipId === fp.id) ||
+        snapshot.loans.some(l => l.installments?.some(i => i.deductionHistory?.some(d => d.payslipId === fp.id)))) return true;
     if (options.clearPayslips && fp.isSeedData === true) {
       return false;
     }
@@ -2100,6 +2117,7 @@ export function cleanupDemoDataSnapshot(
     return true;
   });
   for (const fp of nextPayslips) {
+    if (fp.snapshot?.contract?.id) referencedContractIds.add(fp.snapshot.contract.id);
     if (fp.workshopId) referencedWorkshopIds.add(fp.workshopId);
   }
 
@@ -2107,7 +2125,7 @@ export function cleanupDemoDataSnapshot(
   let removedWorkshops = 0;
   const nextWorkshops = snapshot.workshops.filter((ws) => {
     if (options.clearWorkshops && ws.isSeedData === true) {
-      if (referencedWorkshopIds.has(ws.id)) {
+      if (ws.archivedAt || referencedWorkshopIds.has(ws.id)) {
         preservedDependencies.push(
           `کارگاه «${ws.name}» به دلیل اتصال به پرسنل یا سوابق واقعی حفظ شد تا خطای ارجاعی رخ ندهد.`
         );
@@ -2123,7 +2141,7 @@ export function cleanupDemoDataSnapshot(
   let removedContracts = 0;
   const nextContracts = snapshot.contracts.filter((cnt) => {
     if (options.clearContracts && cnt.isSeedData === true) {
-      if (referencedContractIds.has(cnt.id)) {
+      if (cnt.archivedAt || referencedContractIds.has(cnt.id)) {
         preservedDependencies.push(
           `قرارداد «${cnt.title}» به دلیل استفاده در پرونده پرسنل واقعی حفظ شد.`
         );
@@ -2138,6 +2156,7 @@ export function cleanupDemoDataSnapshot(
   // ۴. حذف کارکردهای نمونه (یا کارکردهای وابسته به پرسنل نمونه حذف‌شده)
   let removedAttendance = 0;
   const nextAttendance = snapshot.attendanceRecords.filter((att) => {
+    if (att.archivedAt || nextPayslips.some(p => periodId(p) === periodId(att))) return true;
     const shouldRemove =
       (options.clearAttendance && att.isSeedData === true) ||
       (removedDemoEmployeeIds.has(att.employeeId) && att.isSeedData !== false);
@@ -2151,6 +2170,7 @@ export function cleanupDemoDataSnapshot(
   // ۵. حذف وام‌های نمونه
   let removedLoans = 0;
   const nextLoans = snapshot.loans.filter((ln) => {
+    if (ln.installments?.some(i => i.deductionHistory?.length)) return true;
     const shouldRemove =
       (options.clearLoans && ln.isSeedData === true) ||
       (removedDemoEmployeeIds.has(ln.employeeId) && ln.isSeedData !== false);
@@ -2220,18 +2240,14 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
     ? raw.workshops.filter((w): w is Workshop => Boolean(w && typeof w === 'object' && typeof w.id === 'string'))
     : [];
   const rawWorkshops = Array.isArray(raw.workshops)
-    ? sanitizedRawWorkshops.length > 0 || isCleared
-      ? sanitizedRawWorkshops
-      : defaults.workshops
+    ? sanitizedRawWorkshops
     : defaults.workshops;
 
   const sanitizedRawEmployees = Array.isArray(raw.employees)
     ? raw.employees.filter((e): e is Employee => Boolean(e && typeof e === 'object' && typeof e.id === 'string'))
     : [];
   const rawEmployeesSource = Array.isArray(raw.employees)
-    ? sanitizedRawEmployees.length > 0 || isCleared
-      ? sanitizedRawEmployees
-      : defaults.employees
+    ? sanitizedRawEmployees
     : defaults.employees;
 
   // تشخیص اینکه آیا کارگاه نمونه قدیمی ws-parsian-2 هنوز کارمند واقعی دارد یا خیر
@@ -2244,7 +2260,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
       // حذف کارگاه نمونه سوم قدیمی فقط در صورت عدم وجود کارمند واقعی و عدم ویرایش کاربر
       if (
         !isCleared &&
-        w.id === 'ws-parsian-2' &&
+        !w.archivedAt && w.id === 'ws-parsian-2' &&
         w.name === 'مجتمع تولیدی و صنعتی البرز پارسیان' &&
         !realUserOnWs2 &&
         raw.version !== '1.2.0'
@@ -2303,9 +2319,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
     ? raw.contracts.filter((c): c is EmploymentContractTemplate => Boolean(c && typeof c === 'object' && typeof c.id === 'string'))
     : [];
   const rawContracts = Array.isArray(raw.contracts)
-    ? sanitizedRawContracts.length > 0 || isCleared
-      ? sanitizedRawContracts
-      : defaults.contracts
+    ? sanitizedRawContracts
     : defaults.contracts;
 
   const contracts: EmploymentContractTemplate[] = rawContracts.map((c) => {
@@ -2412,7 +2426,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
       ? 'cnt-custom-tech-senior'
       : emp.currentContractId === ''
       ? ''
-      : contracts[0]?.id || '';
+      : contracts.find(c => !c.archivedAt)?.id || '';
 
     const assignedContract = assignedContractId
       ? contracts.find((c) => c.id === assignedContractId)
@@ -2640,9 +2654,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
     ? raw.attendanceRecords.filter((a): a is AttendanceRecord => Boolean(a && typeof a === 'object' && typeof a.employeeId === 'string'))
     : [];
   const rawAttendance = Array.isArray(raw.attendanceRecords)
-    ? sanitizedRawAttendance.length > 0 || isCleared
-      ? sanitizedRawAttendance
-      : defaults.attendanceRecords
+    ? sanitizedRawAttendance
     : defaults.attendanceRecords;
 
   const attendanceRecords: AttendanceRecord[] = rawAttendance.map((a) => ({

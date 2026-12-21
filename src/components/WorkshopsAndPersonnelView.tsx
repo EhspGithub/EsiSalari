@@ -1,3 +1,4 @@
+import { ArchiveButton, ArchiveTrigger } from './ArchiveButton';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Users,
@@ -266,8 +267,8 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     setTimeout(() => setAlertBanner(null), 6000);
   };
 
-  const activeWorkshops = useMemo(() => workshops.filter((w) => w.isActive), [workshops]);
-  const activeContracts = useMemo(() => contracts.filter((c) => c.isActive), [contracts]);
+  const activeWorkshops = useMemo(() => workshops.filter((w) => w.isActive && !w.archivedAt), [workshops]);
+  const activeContracts = useMemo(() => contracts.filter((c) => c.isActive && !c.archivedAt), [contracts]);
 
   const nextPersonnelCode = String(
     Math.max(1023, ...employees.map((e) => Number(e.personnelCode) || 1000)) + 1
@@ -338,11 +339,8 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   const initContractRenewalFields = (emp: Employee) => {
     const activeHis = emp.contractHistory.find((h) => h.status === 'active');
     const actualCurrentContractId = emp.currentContractId || activeHis?.contractId || '';
-    const currentStillExists = contracts.some((c) => c.id === actualCurrentContractId);
-    // پیش‌فرض دقیق: همیشه قرارداد فعال واقعی همین پرسنل انتخاب شود (نه یک قرارداد دیگر!)
-    setRenewContractId(
-      currentStillExists ? actualCurrentContractId : activeContracts[0]?.id || contracts[0]?.id || ''
-    );
+    const currentAvailable = activeContracts.some(c => c.id === actualCurrentContractId);
+    setRenewContractId(currentAvailable ? actualCurrentContractId : '');
     const suggested = computeSuggestedRenewalDates(
       activeHis?.endDate || emp.contractEndDate,
       effectiveYear
@@ -589,7 +587,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     e.preventDefault();
     setRenewInsuranceError(null);
     const targetEmpId = editingEmployee?.id || detailEmployeeId;
-    const chosenCnt = contracts.find((c) => c.id === renewContractId);
+    const chosenCnt = contracts.find((c) => c.id === renewContractId && !c.archivedAt);
     if (!targetEmpId || !chosenCnt) {
       setRenewInsuranceError('لطفاً یک قرارداد معتبر از لیست قراردادها انتخاب نمایید.');
       return;
@@ -776,29 +774,11 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   };
 
   const handleAttemptDeleteEmployee = (emp: Employee) => {
+    if (!window.confirm('حذف دائمی پرونده «' + emp.fullName + '» در صورت نداشتن سابقه؟')) return;
     const result = onDeleteEmployeeWithoutHistory(emp.id);
-    if (result && !result.deleted) {
-      const reasonLabel = result.reason ? ` (${result.reason})` : '';
-      showNotice(
-        'warning',
-        result.deactivated
-          ? `منع قانونی حذف فیزیکی: کارمند «${emp.fullName}» دارای سابقه ثبت‌شده${reasonLabel} است. وضعیت وی به «غیرفعال» تغییر یافت تا سوابق و گزارش‌های تاریخی حفظ شوند.`
-          : `منع قانونی حذف فیزیکی: کارمند «${emp.fullName}» دارای سابقه ثبت‌شده${reasonLabel} است و امکان حذف فیزیکی وجود ندارد (وضعیت فعلی: غیرفعال).`
-      );
+    if (!result?.deleted) {
+      showNotice('warning', 'به دلیل وجود سابقه (' + (result?.reason || 'وابستگی') + ') حذف ممکن نیست. از انتقال به آرشیو استفاده کنید.');
       return;
-    }
-    if (!result) {
-      const hasFinalized = finalizedPayslips.some((fp) => fp.employeeId === emp.id);
-      if (emp.hasPayrollHistory || hasFinalized) {
-        if (emp.isActive) {
-          onToggleEmployeeActive(emp.id);
-        }
-        showNotice(
-          'warning',
-          `منع قانونی حذف فیزیکی: کارمند «${emp.fullName}» دارای سابقه حقوقی/بیمه‌ای است. وضعیت وی به «غیرفعال» تغییر یافت تا گزارش‌های تاریخی حفظ شوند.`
-        );
-        return;
-      }
     }
     showNotice('success', `کارمند «${emp.fullName}» (فاقد سابقه مالی و کارکرد) با موفقیت حذف شد.`);
   };
@@ -861,7 +841,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     if (linkedEmployeesCount > 0 || linkedPayslipsCount > 0) {
       showNotice(
         'warning',
-        `حذف کارگاه «${ws.name}» مجاز نیست: ${toPersianDigits(linkedEmployeesCount)} کارمند و ${toPersianDigits(linkedPayslipsCount)} فیش قطعی به این کارگاه متصل هستند. می‌توانید کارگاه را غیرفعال کنید.`
+        `حذف کارگاه «${ws.name}» مجاز نیست: ${toPersianDigits(linkedEmployeesCount)} کارمند و ${toPersianDigits(linkedPayslipsCount)} فیش قطعی به این کارگاه متصل هستند. برای حفظ سوابق، از «انتقال به آرشیو» استفاده کنید.`
       );
       return;
     }
@@ -876,6 +856,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   };
 
   const filteredEmployees = employees.filter((e) => {
+    if (e.archivedAt) return false;
     const empWs = workshops.find((w) => w.id === e.workshopId);
     const empContract = contracts.find((c) => c.id === e.currentContractId);
     const q = searchQuery.trim();
@@ -895,6 +876,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
   });
 
   const filteredWorkshops = workshops.filter((ws) => {
+    if (ws.archivedAt) return false;
     const q = wsSearchQuery.trim();
     const matchesSearch =
       !q ||
@@ -1180,7 +1162,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                   <Users className="w-4 h-4" />
                 </div>
                 <h2 className="text-xs sm:text-base font-extrabold text-white truncate">
-                  پرسنل و اشخاص ({toPersianDigits(employees.length)} نفر)
+                  پرسنل و اشخاص ({toPersianDigits(employees.filter(e => !e.archivedAt).length)} نفر)
                 </h2>
               </div>
               <button
@@ -1198,7 +1180,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
               <Building2 className="w-4 h-4" />
             </div>
             <h2 className="text-xs sm:text-base font-extrabold text-white truncate">
-              مدیریت کارگاه‌ها و شرکت‌ها ({toPersianDigits(workshops.length)} کارگاه)
+              مدیریت کارگاه‌ها و شرکت‌ها ({toPersianDigits(workshops.filter(w => !w.archivedAt).length)} کارگاه)
             </h2>
           </div>
         )}
@@ -1325,7 +1307,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                       >
                         <option value="">— انتخاب کارگاه (اختیاری) —</option>
                         {workshops
-                          .filter((w) => w.isActive || w.id === empForm.workshopId)
+                          .filter((w) => (w.isActive && !w.archivedAt) || w.id === empForm.workshopId)
                           .map((ws) => (
                             <option key={ws.id} value={ws.id}>
                               {ws.name} {!ws.isActive ? '(غیرفعال)' : ''}
@@ -1358,7 +1340,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                       >
                         <option value="">انتخاب قرارداد</option>
                         {contracts
-                          .filter((c) => c.isActive || c.id === empForm.currentContractId)
+                          .filter((c) => (c.isActive && !c.archivedAt) || c.id === empForm.currentContractId)
                           .map((cnt) => (
                             <option key={cnt.id} value={cnt.id}>
                               {cnt.title} ({cnt.code})
@@ -2253,7 +2235,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                               >
                                 <option value="">انتخاب قرارداد</option>
                                 {contracts
-                                  .filter((c) => c.isActive || c.id === renewContractId)
+                                  .filter((c) => c.isActive && !c.archivedAt)
                                   .map((cnt) => (
                                     <option key={cnt.id} value={cnt.id}>
                                       {cnt.title} ({cnt.code}) — {toPersianDigits(cnt.weeklyWorkHours)} ساعت
@@ -3014,15 +2996,18 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 sm:p-5 space-y-4">
           {/* فیلتر جستجو (ردیف مستقل در موبایل) + کارگاه و وضعیت پرسنل (در یک ردیف کنار هم در موبایل) */}
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
-            <div className="relative w-full md:flex-1 md:max-w-md">
-              <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="جستجوی نام، کد ملی، شماره پرسنلی، کارگاه یا قرارداد..."
-                className="w-full pr-9 pl-3 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
-              />
+            <div className="flex items-center gap-2 min-w-0 flex-1 w-full">
+              <div className="relative flex-1 min-w-0">
+                <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="جستجوی نام، کد ملی، شماره پرسنلی، کارگاه یا قرارداد..."
+                  className="w-full pr-9 pl-3 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
+                />
+              </div>
+              <ArchiveTrigger/>
             </div>
 
             <div className="grid grid-cols-2 gap-2 w-full md:w-auto md:flex md:items-center md:gap-2.5">
@@ -3164,7 +3149,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                         )}
                       </td>
                       <td className="py-3 px-3 text-center">
-                        <div className="flex items-center justify-center gap-1.5">
+                        <div className="grid grid-cols-2 gap-1.5 [&>button]:justify-center sm:min-w-[220px]">
                           <button
                             type="button"
                             onClick={() => openEditEmployeeForm(emp)}
@@ -3183,10 +3168,11 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                             <Power className="w-3.5 h-3.5" />
                             <span>{emp.isActive ? 'غیرفعال‌سازی' : 'فعال‌سازی'}</span>
                           </button>
+                          <ArchiveButton collection="employees" id={emp.id} label={emp.fullName}/>
                           <button
                             type="button"
                             onClick={() => handleAttemptDeleteEmployee(emp)}
-                            title="حذف کنترل‌شده (برای پرسنل دارای سابقه حقوقی به غیرفعال‌سازی تبدیل می‌شود)"
+                            title="حذف فقط برای پرونده بدون سابقه"
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 dark:hover:bg-rose-950/70 text-rose-600 dark:text-rose-400 font-bold text-[11px] cursor-pointer transition-colors"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -3273,7 +3259,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                       <strong>{toPersianDigits(emp.childrenCount)}</strong>
                     </div>
                   </div>
-                  <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-slate-200 dark:border-slate-700">
+                  <div className="grid grid-cols-2 gap-1.5 [&>button]:justify-center sm:min-w-[220px] pt-2 border-t border-slate-200 dark:border-slate-700">
                     <button
                       type="button"
                       onClick={() => openEditEmployeeForm(emp)}
@@ -3291,6 +3277,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                       <Power className="w-3.5 h-3.5" />
                       <span>{emp.isActive ? 'غیرفعال‌سازی' : 'فعال‌سازی'}</span>
                     </button>
+                    <ArchiveButton collection="employees" id={emp.id} label={emp.fullName}/>
                     <button
                       type="button"
                       onClick={() => handleAttemptDeleteEmployee(emp)}
@@ -3318,15 +3305,18 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
           <div className="lg:col-span-7 space-y-3.5 min-w-0">
             {/* نوار جستجو و فیلتر کارگاه‌ها */}
             <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="relative flex-1 min-w-0">
-                <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={wsSearchQuery}
-                  onChange={(e) => setWsSearchQuery(e.target.value)}
-                  placeholder="جستجوی نام کارگاه، کارفرما، کد کارگاهی یا شناسه ملی..."
-                  className="w-full pr-9 pl-3 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
-                />
+              <div className="flex items-center gap-2 min-w-0 flex-1 w-full">
+                <div className="relative flex-1 min-w-0">
+                  <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={wsSearchQuery}
+                    onChange={(e) => setWsSearchQuery(e.target.value)}
+                    placeholder="جستجوی نام کارگاه، کارفرما، کد کارگاهی یا شناسه ملی..."
+                    className="w-full pr-9 pl-3 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs"
+                  />
+                </div>
+                <ArchiveTrigger/>
               </div>
               <div className="flex items-center justify-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs h-9 shrink-0">
                 {[
@@ -3394,7 +3384,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                     </div>
 
                     <div
-                      className="flex items-center gap-1"
+                      className="flex flex-wrap items-center justify-end gap-1"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
@@ -3430,6 +3420,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                       >
                         <Power className="w-4 h-4" />
                       </button>
+                      <ArchiveButton collection="workshops" id={ws.id} label={ws.name}/>
                       <button
                         type="button"
                         onClick={() => handleAttemptDeleteWorkshop(ws)}

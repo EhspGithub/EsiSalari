@@ -396,7 +396,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
         (existingAtt?.status === 'final' || Boolean(existingAtt?.isSubmitted));
 
       const statusLabel = isFinalized
-        ? 'فیش حقوقی ثبت نهایی'
+        ? existingAtt ? 'فیش حقوقی ثبت نهایی' : 'فیش نهایی · رکورد کارکرد یافت نشد'
         : isPayslipDraft
         ? 'فیش حقوقی ثبت موقت'
         : isAttendanceFinal

@@ -21,6 +21,7 @@ export interface WorkshopPayslipAppearance {
 }
 
 export interface Workshop {
+  archivedAt?: string;
   id: string;
   name: string;
   departmentSubtitle: string;
@@ -86,6 +87,7 @@ export interface ContractItemRule {
 export type ContractTemplateMethod = 'labor_law' | 'custom_employer';
 
 export interface EmploymentContractTemplate {
+  archivedAt?: string;
   id: string;
   code: string;
   title: string;
@@ -228,6 +230,7 @@ export interface EmployeeGroup {
 }
 
 export interface Employee {
+  archivedAt?: string;
   id: string;
   workshopId: string;
   /** شناسه گروه پرسنلی تعریف‌شده توسط کاربر در تب «ثبت گروه» تنظیمات */
@@ -566,6 +569,7 @@ export interface AttendanceDeletionAuditLog {
 }
 
 export interface AttendanceRecord {
+  archivedAt?: string;
   id: string;
   employeeId: string;
   year: number;
@@ -918,6 +922,7 @@ export interface PayslipPaymentRecord {
 }
 
 export interface FinalizedPayslipRecord {
+  archivedAt?: string;
   id: string; // `${employeeId}-${year}-${month}`
   employeeId: string;
   workshopId: string;

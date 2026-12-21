@@ -1,3 +1,5 @@
+import { ArchiveButton, ArchiveTrigger } from './ArchiveButton';
+import { periodId } from '../utils/archive';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Lock,
@@ -193,6 +195,15 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   };
 
   // نقشه سریع فیش‌های نهایی‌شده (برای خواندن وضعیت مستقل پرداخت با پیچیدگی O(1))
+  const workByPeriod = useMemo(() => new Map(attendanceRecords.map(a => [periodId(a), a])), [attendanceRecords]);
+  function workWarning(p: CalculatedPayrollResult) {
+    if (!p.isFinalized) return '';
+    const work = workByPeriod.get(getPayslipKey(p));
+    if (!work) return 'رکورد کارکرد یافت نشد · نسخه زمان صدور محفوظ است';
+    if (work.archivedAt) return 'کارکرد آرشیوشده';
+    if (!liveEmployeeById.has(p.employee.id)) return 'پرونده پرسنل در فهرست جاری نیست';
+    return '';
+  }
   const finalizedById = useMemo(() => {
     const map = new Map<string, FinalizedPayslipRecord>();
     for (const fp of finalizedPayslips) {
@@ -457,7 +468,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
         ? registeredYearPayrolls
         : allPayrolls.filter((p) => {
             if (p.isFinalized) return true;
-            if (attendanceRecords.length === 0) return true;
+
             return attendanceRecords.some(
               (a) =>
                 a.employeeId === p.employee.id &&
@@ -552,7 +563,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   const renderFilterAndListCard = () => (
     <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4 space-y-3.5">
       {/* ۴ فیلتر به ترتیب استاندارد: ۱. سال مالی ۲. کارگاه ۳. ماه ۴. جستجوی پرسنل */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+      <div className="grid grid-cols-2 lg:grid-cols-[1fr_1.2fr_1fr_2fr] gap-2.5">
         <div className="min-w-0">
           <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
             سال مالی
@@ -627,15 +638,18 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
           <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">
             جستجوی پرسنل
           </label>
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={payslipSearchQuery}
-              onChange={(e) => setPayslipSearchQuery(e.target.value)}
-              placeholder="نام، کد پرسنلی، کد ملی یا سمت..."
-              className="w-full pr-8 pl-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#163B6D]/40"
-            />
+          <div className="flex items-center gap-2 min-w-0 ">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={payslipSearchQuery}
+                onChange={(e) => setPayslipSearchQuery(e.target.value)}
+                placeholder="نام، کد پرسنلی، کد ملی یا سمت..."
+                className="w-full pr-8 pl-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#163B6D]/40"
+              />
+            </div>
+            <ArchiveTrigger/>
           </div>
         </div>
       </div>
@@ -667,9 +681,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                   const rowSmsLogs = smsLogsByPayslipId.get(rowKey) || [];
                   const latestSms = rowSmsLogs[0];
                   const hasSavedAtt =
-                    attendanceRecords.length === 0
-                      ? true
-                      : attendanceRecords.some(
+                    attendanceRecords.some(
                           (a) =>
                             a.employeeId === p.employee.id &&
                             a.year === p.attendance.year &&
@@ -706,6 +718,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                         {getMonthName(p.attendance.month)}
                       </td>
                       <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                        {workWarning(p) && <div className="text-amber-600 text-[11px] whitespace-normal">{workWarning(p)}</div>}
                         {p.isFinalized ? (
                           <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 text-[11px] font-bold">
                             ثبت نهایی
@@ -820,9 +833,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
               const rowSmsLogs = smsLogsByPayslipId.get(rowKey) || [];
               const latestSms = rowSmsLogs[0];
               const hasSavedAtt =
-                attendanceRecords.length === 0
-                  ? true
-                  : attendanceRecords.some(
+                attendanceRecords.some(
                       (a) =>
                         a.employeeId === p.employee.id &&
                         a.year === p.attendance.year &&
@@ -865,6 +876,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                       >
                         {p.isFinalized ? 'ثبت نهایی' : hasSavedAtt ? 'ثبت موقت' : 'پیش‌نویس'}
                       </span>
+                      {workWarning(p) && <span className="max-w-28 text-amber-600 text-[10px]">{workWarning(p)}</span>}
                       {p.isFinalized && (
                         <span
                           className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
@@ -1751,9 +1763,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   const splitName = splitPersianFullName(employee);
 
   const hasExplicitAttendance =
-    attendanceRecords.length === 0
-      ? true
-      : attendanceRecords.some(
+    attendanceRecords.some(
           (a) =>
             a.employeeId === employee.id &&
             a.year === attendance.year &&
@@ -2038,6 +2048,9 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                   فیش انتخاب‌شده: {employee.fullName} ({getMonthName(attendance.month)}{' '}
                   {toPersianDigits(attendance.year)})
                 </span>
+                {workWarning(payroll) && <strong className="text-amber-600 text-xs">{workWarning(payroll)}</strong>}
+                {payroll.isFinalized && finalizedById.has(getPayslipKey(payroll)) &&
+                  <ArchiveButton collection="finalizedPayslips" id={getPayslipKey(payroll)} label={employee.fullName}/>}
                 {payroll.isFinalized ? (
                   <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-[11px] font-bold">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
@@ -2143,7 +2156,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
 
             {/* ردیف ۲: تاریخ صدور فیش (با تقویم شمسی گرافیکی) + ذخیره پیش‌نویس + ویرایش کارکرد و فیش + ثبت نهایی فیش */}
             <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-2.5">
-              {onUpdateIssueDate && (
+              {onUpdateIssueDate && !workWarning(payroll) && (
                 <div className="flex items-center justify-between sm:justify-start gap-1.5 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
                   <div className="flex items-center gap-1.5 shrink-0">
                     <Calendar className="w-3.5 h-3.5 text-[#163B6D] dark:text-sky-400 shrink-0" />
@@ -2194,7 +2207,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                   </button>
                 )}
 
-                {onEditAttendance && (
+                {onEditAttendance && !workWarning(payroll) && (
                   <button
                     type="button"
                     onClick={() => onEditAttendance(employee.id, attendance.year, attendance.month)}

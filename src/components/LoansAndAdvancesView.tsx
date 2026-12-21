@@ -143,7 +143,8 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
 
   // مودال ثبت تسهیلات جدید
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [formEmpId, setFormEmpId] = useState<string>(employees[0]?.id || '');
+  const availableEmployees = employees.filter(e => !e.archivedAt);
+  const [formEmpId, setFormEmpId] = useState<string>(availableEmployees[0]?.id || '');
   const [formType, setFormType] = useState<LoanFacilityType>('loan');
   const [formTitle, setFormTitle] = useState('وام ضروری پرسنلی');
   const [formTotalAmount, setFormTotalAmount] = useState<number>(20000000);
@@ -223,7 +224,7 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
     const emp = employeeLookup.get(loan.employeeId);
     if (emp) {
       return {
-        fullName: emp.fullName,
+        fullName: emp.fullName + (emp.archivedAt ? ' (آرشیو)' : ''),
         personnelCode: emp.personnelCode,
         isDeleted: false,
         isInactive: !emp.isActive,
@@ -243,7 +244,7 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
     for (const emp of employees) {
       map.set(emp.id, {
         id: emp.id,
-        label: `${emp.fullName} (${toPersianDigits(emp.personnelCode)})${emp.isActive ? '' : ' — غیرفعال'}`,
+        label: `${emp.fullName} (${toPersianDigits(emp.personnelCode)})${emp.archivedAt ? ' — آرشیو' : emp.isActive ? '' : ' — غیرفعال'}`,
       });
     }
     for (const loan of enrichedLoans) {
@@ -387,7 +388,7 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
   const openCreateModal = () => {
     const nextMonth = selectedMonth === 12 ? 1 : selectedMonth + 1;
     const nextYear = selectedMonth === 12 ? selectedYear + 1 : selectedYear;
-    setFormEmpId(employees.find((e) => e.isActive)?.id || employees[0]?.id || '');
+    setFormEmpId(availableEmployees.find((e) => e.isActive)?.id || availableEmployees[0]?.id || '');
     setFormType('loan');
     setFormTitle('وام ضروری پرسنلی');
     setFormTotalAmount(20000000);
@@ -405,7 +406,7 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
 
   const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const emp = employees.find((item) => item.id === formEmpId);
+    const emp = availableEmployees.find((item) => item.id === formEmpId);
     if (!emp) {
       setFormError('لطفاً یک کارمند معتبر از فهرست کارکنان انتخاب کنید.');
       return;
@@ -1497,7 +1498,7 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
           <button
             type="button"
             onClick={openCreateModal}
-            disabled={employees.length === 0}
+            disabled={availableEmployees.length === 0}
             className="inline-flex items-center justify-center gap-1 h-9 px-2 sm:px-4 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white border border-emerald-400/30 text-[11px] sm:text-xs font-extrabold cursor-pointer whitespace-nowrap min-w-0 shadow-xs"
           >
             <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
@@ -2001,7 +2002,7 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
                     onChange={(e) => setFormEmpId(e.target.value)}
                     className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-bold"
                   >
-                    {employees.map((emp) => (
+                    {availableEmployees.map((emp) => (
                       <option key={emp.id} value={emp.id}>
                         {emp.fullName} ({toPersianDigits(emp.personnelCode)})
                         {emp.isActive ? '' : ' [غیرفعال]'}
