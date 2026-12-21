@@ -1,3 +1,4 @@
+import { archivedPeriods, periodId } from './archive';
 import {
   AnnualLaw,
   AttendanceRecord,
@@ -300,16 +301,17 @@ export function computePeriodReportRows(params: {
     workshopById.set(w.id, w);
   }
 
+  const excluded = archivedPeriods(dbSnapshot);
   const finalizedByKey = new Map<string, PayrollDatabaseSnapshot['finalizedPayslips'][number]>();
   for (const fp of dbSnapshot.finalizedPayslips) {
-    if (fp.year === reportYear) {
+    if (fp.year === reportYear && !excluded.has(periodId(fp))) {
       finalizedByKey.set(`${fp.employeeId}-${fp.month}`, fp);
     }
   }
 
   const attendanceByKey = new Map<string, AttendanceRecord>();
   for (const a of dbSnapshot.attendanceRecords) {
-    if (a.year === reportYear) {
+    if (a.year === reportYear && !excluded.has(periodId(a))) {
       attendanceByKey.set(`${a.employeeId}-${a.month}`, a);
     }
   }

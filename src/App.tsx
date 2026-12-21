@@ -1,3 +1,6 @@
+import { ArchiveContext, ArchiveControl } from './components/ArchiveButton';
+import { ArchivePanel } from './components/Archive';
+import { archivedPeriods, employeeDependencies, lockedPeriod, periodId, protectedPeriod, setArchived } from './utils/archive';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Home,
@@ -79,7 +82,6 @@ import {
 import { formatToman, getMonthName, toPersianDigits } from './utils/numberToPersianWords';
 import {
   applyPayrollFinalizationToLoans,
-  reversePayrollFinalizationFromLoans,
 } from './utils/loanEngine';
 import {
   calculateSmsSegments,
@@ -360,6 +362,7 @@ export default function App() {
   }, [db.salaryItemConfigsByYear, db.salaryItemConfigs, selectedYear, currentLaw]);
 
   // محاسبه حقوق تمام پرسنل با موتور محاسباتی مرکزی (ایندکس O(1) + کوتاه‌مدار فیش نهایی بدون محاسبه تکراری)
+  const currentEmployees = useMemo(() => db.employees.filter(e => !e.archivedAt), [db.employees]);
   const allPayrolls = useMemo(() => {
     const workshopById = new Map<string, Workshop>();
     for (const w of db.workshops) {
@@ -378,7 +381,10 @@ export default function App() {
       }
     }
 
-    return db.employees.map((emp) => {
+    const excluded = archivedPeriods(db);
+    return currentEmployees.filter(emp => !excluded.has(periodId({
+      employeeId: emp.id, year: selectedYear, month: selectedMonth,
+    }))).map((emp) => {
       const finalizedRecord = finalizedByEmpId.get(emp.id);
       if (finalizedRecord?.snapshot) {
         return {
@@ -504,7 +510,7 @@ export default function App() {
     const monthsByEmpId = new Map<string, Set<number>>();
     const attendanceByKey = new Map<string, AttendanceRecord>();
     for (const a of db.attendanceRecords) {
-      if (a.year !== selectedYear) continue;
+      if (a.year !== selectedYear || a.archivedAt) continue;
       attendanceByKey.set(`${a.employeeId}-${a.month}`, a);
       let set = monthsByEmpId.get(a.employeeId);
       if (!set) {
@@ -537,6 +543,7 @@ export default function App() {
       for (const month of sortedMonths) {
         const key = `${emp.id}-${month}`;
         const finalizedRecord = finalizedByKey.get(key);
+        if (finalizedRecord?.archivedAt) continue;
         if (finalizedRecord?.snapshot) {
           results.push({
             ...finalizedRecord.snapshot,
@@ -635,6 +642,13 @@ export default function App() {
             finalizedRecord,
           })
         );
+      }
+    }
+    // فیش‌های واردشده با پرونده ناموجود از نسخه زمان صدور قابل مشاهده‌اند.
+    const knownEmployees = new Set(db.employees.map(e => e.id));
+    for (const fp of finalizedByKey.values()) {
+      if (!knownEmployees.has(fp.employeeId) && !fp.archivedAt && fp.snapshot) {
+        results.push({ ...fp.snapshot, isFinalized: true, finalizedAt: fp.finalizedAt });
       }
     }
     return results;
@@ -902,18 +916,20 @@ export default function App() {
   };
 
   const handleDeleteContract = (contractId: string) => {
+    if (dbRef.current.finalizedPayslips.some(p => p.snapshot?.contract?.id === contractId)) return false;
     setDb((prev) => {
       const inUse = prev.employees.some(
         (e) =>
           e.currentContractId === contractId ||
           (e.contractHistory || []).some((h) => h.contractId === contractId)
       );
-      if (inUse) return prev;
+      if (inUse || prev.finalizedPayslips.some(p => p.snapshot?.contract?.id === contractId)) return prev;
       return {
         ...prev,
         contracts: prev.contracts.filter((c) => c.id !== contractId),
       };
     });
+    return true;
   };
 
   // پرسنل و تاریخچه قراردادها
@@ -1051,7 +1067,7 @@ export default function App() {
     insuranceOptions?: ContractInsuranceOptions
   ) => {
     setDb((prev) => {
-      const targetContract = prev.contracts.find((c) => c.id === newContractId);
+      const targetContract = prev.contracts.find((c) => c.id === newContractId && !c.archivedAt);
       if (!targetContract) return prev;
 
       const resolvedStart = startDate || targetContract.validFrom;
@@ -1288,54 +1304,12 @@ export default function App() {
   ): { deleted: boolean; deactivated: boolean; reason?: string } => {
     const current = dbRef.current;
     const target = current.employees.find((e) => e.id === empId);
-    const hasAttendance = current.attendanceRecords.some((a) => a.employeeId === empId);
-    const hasFinalized = current.finalizedPayslips.some((fp) => fp.employeeId === empId);
-    const hasLoans = current.loans.some((l) => l.employeeId === empId);
-    const hasSettlements = current.settlements.some((s) => s.employeeId === empId);
-    const hasHistory = Boolean(
-      target?.hasPayrollHistory || hasAttendance || hasFinalized || hasLoans || hasSettlements
-    );
-
-    if (hasHistory) {
-      const reasons: string[] = [];
-      if (hasFinalized || target?.hasPayrollHistory) reasons.push('فیش حقوقی');
-      if (hasAttendance) reasons.push('رکورد کارکرد');
-      if (hasLoans) reasons.push('وام/مساعده');
-      if (hasSettlements) reasons.push('تسویه‌حساب');
-      const reasonText = reasons.join('، ') || 'سابقه حقوقی';
-
-      if (target?.isActive) {
-        setDb((prev) => ({
-          ...prev,
-          employees: prev.employees.map((e) =>
-            e.id === empId ? { ...e, isActive: false } : e
-          ),
-        }));
-      }
-      if (selectedEmployeeId === empId) {
-        setSelectedEmployeeId('');
-      }
-      return {
-        deleted: false,
-        deactivated: Boolean(target?.isActive),
-        reason: reasonText,
-      };
-    }
-
-    setDb((prev) => {
-      const stillHasHistory =
-        prev.attendanceRecords.some((a) => a.employeeId === empId) ||
-        prev.finalizedPayslips.some((fp) => fp.employeeId === empId) ||
-        prev.loans.some((l) => l.employeeId === empId) ||
-        prev.settlements.some((s) => s.employeeId === empId);
-      if (stillHasHistory) {
-        return prev;
-      }
-      return {
-        ...prev,
-        employees: prev.employees.filter((e) => e.id !== empId),
-        salaryItemOverrides: prev.salaryItemOverrides.filter((ov) => ov.employeeId !== empId),
-      };
+    const reason = target ? employeeDependencies(current, target) : 'پرونده یافت نشد';
+    if (reason) return { deleted: false, deactivated: false, reason };
+    setDb(prev => {
+      const employee = prev.employees.find(e => e.id === empId);
+      if (!employee || employeeDependencies(prev, employee)) return prev;
+      return { ...prev, employees: prev.employees.filter(e => e.id !== empId) };
     });
     if (selectedEmployeeId === empId) {
       setSelectedEmployeeId('');
@@ -1390,6 +1364,7 @@ export default function App() {
     newIssueDate: string
   ) => {
     setDb((prev) => {
+      if (lockedPeriod(prev, {employeeId: empId, year, month})) return prev;
       const hasAtt = prev.attendanceRecords.some(
         (a) => a.employeeId === empId && a.year === year && a.month === month
       );
@@ -1446,6 +1421,7 @@ export default function App() {
 
   const handleSaveAttendance = (att: AttendanceRecord, options: SaveAttendanceOptions) => {
     setDb((prev) => {
+      if (lockedPeriod(prev, att)) return prev;
       const finalizedId = `${att.employeeId}-${att.year}-${att.month}`;
       const hasExistingFinalized = prev.finalizedPayslips.some((fp) => fp.id === finalizedId);
 
@@ -1555,10 +1531,7 @@ export default function App() {
     });
   };
 
-  /**
-   * حذف امن رکورد کارکرد (ثبت موقت یا ثبت نهایی) همراه با حذف فیش نهایی متناظر،
-   * برگشت خودکار کسورات قسط وام/مساعده همان ماه و ثبت در تاریخچه حذف کارکردها
-   */
+  // فقط پیش‌نویس بدون وابستگی قابل حذف است.
   const handleDeleteAttendanceRecord = (
     empId: string,
     year: number,
@@ -1566,71 +1539,31 @@ export default function App() {
     reason?: string
   ) => {
     setDb((prev) => {
-      const targetAtt = prev.attendanceRecords.find(
-        (a) => a.employeeId === empId && a.year === year && a.month === month
-      );
-      const finalizedId = `${empId}-${year}-${month}`;
-      const targetFin = prev.finalizedPayslips.find((fp) => fp.id === finalizedId);
-      if (!targetAtt && !targetFin) return prev;
-
-      const emp = prev.employees.find((e) => e.id === empId);
-      const ws = prev.workshops.find((w) => w.id === emp?.workshopId);
+      const period = {employeeId: empId, year, month};
+      if (protectedPeriod(prev, period)) return prev;
+      const emp = prev.employees.find(e => e.id === empId);
+      const ws = prev.workshops.find(w => w.id === emp?.workshopId);
       const nowIso = new Date().toISOString();
-
-      const nextAttendanceRecords = prev.attendanceRecords.filter(
-        (a) => !(a.employeeId === empId && a.year === year && a.month === month)
-      );
-      const nextFinalizedPayslips = prev.finalizedPayslips.filter((fp) => fp.id !== finalizedId);
-
-      // برگشت امن کسورات اقساط وام/مساعده مربوط به این دوره در صورت وجود
-      const { updatedLoans: nextLoans, totalReversedAmount } =
-        reversePayrollFinalizationFromLoans(prev.loans, {
-          employeeId: empId,
-          year,
-          month,
-          payslipId: finalizedId,
-          reason:
-            reason?.trim() ||
-            `برگشت خودکار کسر قسط به دلیل حذف کارکرد ${getMonthName(month)} ${toPersianDigits(year)}`,
-          actor: 'مدیر سیستم',
-        });
-
-      // بروزرسانی وضعیت داشتن سابقه فیش نهایی برای کارمند
-      const stillHasFinalized =
-        nextFinalizedPayslips.some((fp) => fp.employeeId === empId) ||
-        nextAttendanceRecords.some(
-          (a) => a.employeeId === empId && (a.status === 'final' || a.isSubmitted)
-        );
-      const nextEmployees = prev.employees.map((e) =>
-        e.id === empId ? { ...e, hasPayrollHistory: stillHasFinalized } : e
-      );
-
-      const previousStatus: 'draft' | 'final' =
-        targetFin || targetAtt?.status === 'final' || targetAtt?.isSubmitted ? 'final' : 'draft';
-
+      const nextAttendanceRecords = prev.attendanceRecords.filter(a => periodId(a) !== periodId(period));
       const auditEntry: AttendanceDeletionAuditLog = {
         id: `att-del-${empId}-${year}-${month}-${Date.now()}`,
         employeeId: empId,
-        employeeName: emp?.fullName || targetFin?.snapshot.employee.fullName || 'کارمند',
-        personnelCode: emp?.personnelCode || targetFin?.snapshot.employee.personnelCode || '—',
-        workshopName: ws?.name || targetFin?.snapshot.workshop.name || '—',
+        employeeName: emp?.fullName || 'کارمند',
+        personnelCode: emp?.personnelCode || '—',
+        workshopName: ws?.name || '—',
         year,
         month,
         deletedAt: nowIso,
         deletedBy: 'مدیر سیستم',
-        previousStatus,
-        hadFinalizedPayslip: Boolean(targetFin),
-        previousNetPayable: targetFin?.snapshot.netPayable,
-        reversedLoanDeductionTotal: totalReversedAmount,
+        previousStatus: 'draft',
+        hadFinalizedPayslip: false,
+        reversedLoanDeductionTotal: 0,
         reason: reason?.trim() || undefined,
       };
 
       return {
         ...prev,
         attendanceRecords: nextAttendanceRecords,
-        finalizedPayslips: nextFinalizedPayslips,
-        loans: nextLoans,
-        employees: nextEmployees,
         attendanceDeletionAuditLogs: [
           auditEntry,
           ...(prev.attendanceDeletionAuditLogs || []),
@@ -1658,6 +1591,7 @@ export default function App() {
 
       for (const item of items) {
         const att = item.attendance;
+        if (lockedPeriod(prev, att)) continue;
         const isFinal = att.status === 'final' || att.isSubmitted;
         const normalizedAtt: AttendanceRecord = {
           ...att,
@@ -1898,6 +1832,7 @@ export default function App() {
     };
 
     setDb((prev) => {
+      if (lockedPeriod(prev, payroll.attendance)) return prev;
       const exists = prev.finalizedPayslips.some((fp) => fp.id === finalizedId);
       if (exists) return prev;
 
@@ -2543,6 +2478,11 @@ export default function App() {
             onResetToHome={() => setActiveTab('dashboard')}
             title="خطای غیرمنتظره در نمایش این بخش"
           >
+          <ArchiveContext.Provider value={(collection, key, restore) => {
+            const date = restore ? undefined : new Date().toISOString();
+            setDb(prev => setArchived(prev, collection, key, date));
+          }}>
+          <ArchiveControl.Provider value={<ArchivePanel key={activeTab} tab={activeTab} db={db}/>}>
           {/* صفحه اصلی («خانه»): کارت عنوان باریک و متمایز + شبکه ۴ ستونه دسکتاپ / ۳ ستونه موبایل */}
           {activeTab === 'dashboard' && (
             <div className="space-y-4">
@@ -2666,7 +2606,7 @@ export default function App() {
 
           {activeTab === 'attendance' && (
             <AttendanceAndItemsView
-              employees={db.employees}
+              employees={currentEmployees}
               workshops={db.workshops}
               contracts={db.contracts}
               selectedEmployeeId={selectedEmployeeId}
@@ -2694,6 +2634,7 @@ export default function App() {
                   `${currentPayroll?.employee.id || selectedEmployeeId}-${selectedYear}-${selectedMonth}`
               )}
               allAttendanceRecords={db.attendanceRecords}
+              canDelete={a => !protectedPeriod(db, a)}
               allFinalizedPayslips={db.finalizedPayslips}
               openFormSignal={attendanceOpenFormSignal}
               resetListSignal={attendanceResetListSignal}
@@ -2713,7 +2654,7 @@ export default function App() {
             <LoansAndAdvancesView
               employees={db.employees}
               loans={db.loans}
-              attendanceRecords={db.attendanceRecords}
+              attendanceRecords={db.attendanceRecords.filter(a => !a.archivedAt)}
               fiscalYears={db.fiscalYears}
               selectedYear={selectedYear}
               selectedMonth={selectedMonth}
@@ -2733,7 +2674,7 @@ export default function App() {
             <SalaryItemsSettingsView
               configs={activeSalaryItemConfigs}
               salaryItemConfigsByYear={db.salaryItemConfigsByYear}
-              employees={db.employees}
+              employees={currentEmployees}
               workshops={db.workshops}
               contracts={db.contracts}
               annualLaws={db.annualLaws}
@@ -2761,7 +2702,7 @@ export default function App() {
 
           {activeTab === 'severance' && (
             <SeveranceAndSettlementView
-              employees={db.employees}
+              employees={currentEmployees}
               contracts={db.contracts}
               currentLaw={currentLaw}
               settlements={db.settlements}
@@ -2777,7 +2718,7 @@ export default function App() {
               payroll={currentPayroll}
               allPayrolls={allPayrolls}
               registeredYearPayrolls={registeredYearPayrolls}
-              employees={db.employees}
+              employees={currentEmployees}
               finalizedPayslips={db.finalizedPayslips}
               smsSettings={db.smsSettings || getDefaultSmsSettings()}
               smsHistory={db.smsHistory || []}
@@ -2854,6 +2795,8 @@ export default function App() {
               onDeleteEmployeeGroup={handleDeleteEmployeeGroup}
             />
           )}
+          </ArchiveControl.Provider>
+          </ArchiveContext.Provider>
           </ErrorBoundary>
           </div>
         </main>

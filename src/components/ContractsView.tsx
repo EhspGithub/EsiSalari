@@ -1,3 +1,4 @@
+import { ArchiveButton, ArchiveTrigger } from './ArchiveButton';
 import React, { useState } from 'react';
 import {
   FileSignature,
@@ -61,7 +62,7 @@ interface ContractsViewProps {
   salaryItemConfigs: SalaryItemConfig[];
   onSaveContract: (contract: EmploymentContractTemplate) => void;
   onToggleContractActive: (contractId: string) => void;
-  onDeleteContract: (contractId: string) => void;
+  onDeleteContract: (contractId: string) => boolean;
   onOpenEmployeeDossier?: (employeeId: string) => void;
 }
 
@@ -448,18 +449,23 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
     if (assignedCount > 0) {
       setNotice({
         type: 'error',
-        text: `حذف قرارداد «${cnt.title}» مجاز نیست؛ زیرا در پرونده یا تاریخچه ${toPersianDigits(assignedCount)} کارمند ثبت شده است. می‌توانید آن را غیرفعال کنید.`,
+        text: `حذف قرارداد «${cnt.title}» مجاز نیست؛ زیرا در پرونده یا تاریخچه ${toPersianDigits(assignedCount)} کارمند ثبت شده است. می‌توانید آن را آرشیو کنید.`,
       });
       setTimeout(() => setNotice(null), 6000);
       return;
     }
 
-    onDeleteContract(cnt.id);
+    if (!window.confirm('حذف دائمی قرارداد «' + cnt.title + '»؟')) return;
+    if (!onDeleteContract(cnt.id)) {
+      setNotice({ type: 'error', text: 'این قرارداد در فیش قطعی ثبت شده است. از انتقال به آرشیو استفاده کنید.' });
+      return;
+    }
     setNotice({ type: 'success', text: `قرارداد «${cnt.title}» حذف شد.` });
     setTimeout(() => setNotice(null), 4000);
   };
 
   const filteredContracts = contracts.filter((c) => {
+    if (c.archivedAt) return false;
     const q = searchQuery.trim();
     if (!q) return true;
     return (
@@ -520,15 +526,18 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
       {/* جستجو و جدول مدیریت قراردادها (نمایش در حالت لیست) */}
       {!showFormModal && !previewContract && !connectedContract && (
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-5 no-print">
-        <div className="relative w-full max-w-md">
-          <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="جستجو بر اساس عنوان، کد یا توضیحات قرارداد..."
-            className="w-full pr-10 pl-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
-          />
+        <div className="flex items-center gap-2 min-w-0 flex-1 w-full">
+          <div className="relative flex-1 min-w-0">
+            <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="جستجو بر اساس عنوان، کد یا توضیحات قرارداد..."
+              className="w-full pr-10 pl-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
+            />
+          </div>
+          <ArchiveTrigger/>
         </div>
 
         {/* جدول دسکتاپ قراردادها */}
@@ -630,7 +639,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                       )}
                     </td>
                     <td className="py-3 px-3 text-center">
-                      <div className="flex items-center justify-center gap-1">
+                      <div className="flex flex-wrap items-center justify-center gap-1 sm:min-w-[135px] sm:max-w-[170px]">
                         <button
                           onClick={() => setPreviewContract(cnt)}
                           title="پیش‌نمایش و چاپ قرارداد"
@@ -652,6 +661,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                         >
                           <Power className="w-4 h-4" />
                         </button>
+                        <ArchiveButton collection="contracts" id={cnt.id} label={cnt.title}/>
                         <button
                           onClick={() => handleAttemptDelete(cnt)}
                           title="حذف قرارداد (فقط در صورت عدم اتصال به پرسنل)"
@@ -731,7 +741,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                     </button>
                   </div>
                 </div>
-                <div className="flex items-center justify-end gap-1.5 pt-2 border-t border-slate-200 dark:border-slate-700">
+                <div className="flex flex-wrap items-center justify-center gap-1 gap-1.5 pt-2 border-t border-slate-200 dark:border-slate-700">
                   <button
                     onClick={() => setPreviewContract(cnt)}
                     className="px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
@@ -752,6 +762,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                   >
                     <Power className="w-4 h-4" />
                   </button>
+                  <ArchiveButton collection="contracts" id={cnt.id} label={cnt.title}/>
                   <button
                     onClick={() => handleAttemptDelete(cnt)}
                     className="p-1.5 rounded-lg text-rose-600 bg-rose-50 cursor-pointer"
