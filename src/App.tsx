@@ -696,7 +696,7 @@ export default function App() {
       ...prev,
       annualLaws: {
         ...prev.annualLaws,
-        [year]: updatedLaw,
+        [year]: { ...updatedLaw, seniorityTable: prev.annualLaws[year]?.seniorityTable },
       },
     }));
   };
@@ -727,6 +727,7 @@ export default function App() {
         if (template) {
           nextAnnualLaws[fy.lawReferenceYear] = {
             ...template,
+            seniorityTable: undefined,
             year: fy.lawReferenceYear,
             circularNumber: `نسخه قوانین سال ${toPersianDigits(fy.lawReferenceYear)} (ایجادشده از الگوی سال ${toPersianDigits(templateYear)})`,
             effectiveDate: `${fy.lawReferenceYear}/01/01`,
@@ -2748,6 +2749,11 @@ export default function App() {
 
           {activeTab === 'severance' && (
             <SeveranceAndSettlementView
+              periodYear={selectedYear}
+              annualLaws={db.annualLaws}
+              onSaveTable={(year, seniorityTable) => setDb(prev => ({ ...prev, annualLaws: {
+                ...prev.annualLaws, [year]: { ...prev.annualLaws[year], seniorityTable },
+              } }))}
               employees={currentEmployees}
               contracts={db.contracts}
               currentLaw={currentLaw}

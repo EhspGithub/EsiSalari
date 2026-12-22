@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getDefaultSnapshot, migrateDatabaseSnapshot } from '../src/utils/db.ts';
-import { resolveSeniorityBase } from '../src/utils/seniorityBase.ts';
+import { parseSeniorityTable } from '../src/utils/seniorityOnline.ts';
+import { resolveSeniorityBase, seniorityRates } from '../src/utils/seniorityBase.ts';
 import { calculateMonthlyPayroll, recalculateFinalizedPayslipWithFrozenContext } from '../src/utils/payrollEngine.ts';
 
 const db = migrateDatabaseSnapshot(getDefaultSnapshot());
@@ -26,28 +27,28 @@ test('1405 daily rials convert only after multiplication, using completed years'
   assert.ok(resolveSeniorityBase({previousYearsExperience:30},law).warning);
 });
 
-test('work coefficient and item-specific amount each apply once', () => {
+test('work coefficient applies once and item-specific amount cannot mask table', () => {
   const partial=pay({attendance:{...attendance,actualWorkDays:15}});
   assert.equal(line(partial).amount,Math.round(908901/2));
   const custom=pay({salaryItemOverrides:[{id:'sen',employeeId:employee.id,scopeType:'year',
     year:1405,itemCode:'seniority_base',customAmount:887766}]});
-  assert.equal(line(custom).amount,887766);
-  assert.doesNotMatch(line(custom).formulaSummary,/ریال/);
+  assert.equal(line(custom).amount,908901);
+  assert.match(line(custom).formulaSummary,/ریال/);
 });
 
-test('preserve fixed contracts, manually set reference and other fiscal years', () => {
+test('year table takes precedence over fixed contracts and manual reference', () => {
   for(const fixed of [0,678900]) {
     const result=pay({contract:{...contract,method:'custom_employer',seniorityMonthlySalary:fixed}});
-    assert.equal(line(result)?.amount ?? 0,fixed);
+    assert.equal(line(result)?.amount ?? 0,908901);
   }
   const manual={...law,itemMeta:{monthlySeveranceBase:{status:'manual_entry'}}};
-  assert.equal(line(pay({law:manual})).amount,500000);
-  assert.equal(resolveSeniorityBase(employee,db.annualLaws[1404]).monthlyToman,db.annualLaws[1404].monthlySeveranceBase);
+  assert.equal(line(pay({law:manual})).amount,908901);
+  assert.equal(resolveSeniorityBase(employee,db.annualLaws[1404]).monthlyToman,559203);
 });
 
 test('old flat-rate and new cumulative payslips retain their respective basis when edited', () => {
   const latest=pay();
-  const old=pay({law:{...law,itemMeta:{monthlySeveranceBase:{status:'manual_entry'}}}});
+  const old=pay({frozenSeniorityBase:{years:2,monthlyToman:500000}});
   delete old.seniorityBaseSnapshot;
   old.law=law;
   for(const [snapshot,amount] of [[old,500000],[latest,908901]]) {
@@ -56,5 +57,35 @@ test('old flat-rate and new cumulative payslips retain their respective basis wh
     const edited=recalculateFinalizedPayslipWithFrozenContext({finalizedRecord,
       revisedAttendance:{...attendance,overtimeHours:1},loans:[],fallbackContracts:[contract],fallbackItemConfigs:params.itemConfigs});
     assert.equal(line(edited).amount,amount);
+  }
+});
+
+test('validate Persian rial rows, reject incomplete or wrong units, store by year and revert', () => {
+  const rates = [...seniorityRates(1405), 1950000];
+  rates[3] = 436947;
+  const html = '<table><tr><th>سابقه</th><th>تجمیعی ۱۴۰۵ ریال</th></tr>' +
+    rates.map((value,i) => '<tr><td>'+i+'</td><td>'+value.toLocaleString('fa-IR')+'</td></tr>').join('')+'</table>';
+  for (const bad of [html.replace('ریال','تومان'),html.replace('>2<','>1<'),
+    html.replace('۱۶۶٬۶۶۷','۱۶٬۶۶۷'),html.replace(/<tr><td>30.*?tr>/,'')])
+    assert.throws(()=>parseSeniorityTable(bad,1405));
+  assert.throws(()=>parseSeniorityTable(html,1404));
+  const seniorityTable=parseSeniorityTable(html,1405);
+  const restored=migrateDatabaseSnapshot(JSON.parse(JSON.stringify({...db, annualLaws:{
+    ...db.annualLaws,1405:{...law,seniorityTable}
+  }})));
+  const person={...employee,previousYearsExperience:3};
+  assert.equal(line(pay({employee:person,law:restored.annualLaws[1405]})).amount,1310841);
+  assert.equal(line(pay({employee:person,law:{...law,seniorityTable:undefined}})).amount,1310847);
+  assert.equal(line(pay({law:restored.annualLaws[1405],attendance:{...attendance,year:1404}})).amount,559203);
+  assert.equal(line(pay({employee:person,law:{...law,seniorityTable:{...seniorityTable,dailyRials:[0]}}})).amount,1310847);
+});
+
+test('general salary setting cannot replace a table rate or revive a zero-year benefit', () => {
+  const itemConfigs=params.itemConfigs.map(item=>item.code==='seniority_base'
+    ? {...item,defaultAmount:888888,useCustomAmountOverride:true} : item);
+  for (const [years,amount] of [[0,0],[1,500001],[2,908901],[3,1310847]]) {
+    const result=pay({itemConfigs,employee:{...employee,previousYearsExperience:years,agreedSeniorityMonthly:777777},
+      contract:{...contract,method:'custom_employer',seniorityMonthlySalary:999999}});
+    assert.equal(line(result)?.amount??0,amount);
   }
 });

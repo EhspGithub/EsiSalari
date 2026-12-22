@@ -51,6 +51,14 @@ function verifyDirectoryWritable(dirPath) {
 }
 
 function registerAutoBackupIpcHandlers() {
+  ipcMain.handle('nasim:seniority-source', async () => {
+    const res = await fetch('https://bidbarg.net/blog/base-annuities/', {
+      signal: AbortSignal.timeout(15000), redirect: 'error'
+    });
+    if (!res.ok) throw new Error('Seniority source unavailable');
+    return res.text();
+  });
+
   ipcMain.handle('nasim:get-default-backup-dir', async () => {
     return resolveDefaultBackupDir();
   });
@@ -409,7 +417,7 @@ const ALLOWED_UPDATE_HOSTS = [
 ];
 
 function computeElectronVersionCode(versionStr) {
-  const clean = String(versionStr || '1.38.0').trim().replace(/^v/i, '');
+  const clean = String(versionStr || '1.39.0').trim().replace(/^v/i, '');
   const parts = clean.split('.').map((n) => parseInt(n, 10) || 0);
   return (parts[0] || 1) * 10000 + (parts[1] || 0) * 100 + (parts[2] || 0);
 }
@@ -422,7 +430,7 @@ function getElectronUpdatesDir() {
 
 function registerAutoUpdateIpcHandlers() {
   ipcMain.handle('nasim:get-native-app-info', async () => {
-    const versionName = app.getVersion() || '1.38.0';
+    const versionName = app.getVersion() || '1.39.0';
     return {
       packageName: 'ir.nasim.payroll.desktop',
       versionName,

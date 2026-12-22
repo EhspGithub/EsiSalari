@@ -351,7 +351,15 @@ export interface OfficialLawValidationResult {
   protectedManualFieldIds: string[];
 }
 
+export interface SeniorityTable {
+  year: number;
+  dailyRials: number[];
+  fetchedAt: string;
+  imported?: boolean;
+}
+
 export interface AnnualLaw {
+  seniorityTable?: SeniorityTable;
   year: number;
   minDailyWage: number; // تومان
   minMonthlyWage: number; // ۳۰ روزه (تومان)
@@ -853,6 +861,7 @@ export interface PayrollExplanationItem {
 }
 
 export interface SeniorityBase {
+  tableYear?: number;
   monthlyToman: number;
   dailyRial?: number;
   years: number;

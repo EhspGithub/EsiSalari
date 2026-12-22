@@ -4113,6 +4113,11 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                     {formatToman(e.amount)} تومان
                   </span>
                 </div>
+                {e.code === 'seniority_base' && livePayroll.seniorityBaseSnapshot?.tableYear && (
+                  <div className="text-[11px] text-slate-500 dark:text-slate-300">
+                    {toPersianDigits(livePayroll.seniorityBaseSnapshot.years)} سال سابقه · روزانه {formatToman((livePayroll.seniorityBaseSnapshot.dailyRial ?? 0) / 10)} تومان
+                  </div>
+                )}
                 <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500">
                   <span className="truncate">{e.coefficientLabel}</span>
                   {e.baseAmount > 0 && e.baseAmount !== e.amount && (

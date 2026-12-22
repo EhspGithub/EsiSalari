@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   platform: process.platform,
   appName: 'حقوق و دستمزد نسیم',
   isOfflineDesktop: true,
+  senioritySource: () => ipcRenderer.invoke('nasim:seniority-source'),
   getDefaultBackupDir: () => ipcRenderer.invoke('nasim:get-default-backup-dir'),
   selectBackupDir: (currentPath) => ipcRenderer.invoke('nasim:select-backup-dir', currentPath),
   writeAutoBackupFile: (payload) => ipcRenderer.invoke('nasim:write-auto-backup-file', payload),

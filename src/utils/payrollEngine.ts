@@ -1380,7 +1380,8 @@ export function resolveAnnualLawForPeriod(
 ): AnnualLaw {
   const fy = fiscalYears?.find((f) => f.year === year);
   if (fy && fy.lawReferenceYear && annualLaws[fy.lawReferenceYear]) {
-    return annualLaws[fy.lawReferenceYear];
+    const reference = annualLaws[fy.lawReferenceYear];
+    return fy.lawReferenceYear === year ? reference : { ...reference, seniorityTable: annualLaws[year]?.seniorityTable };
   }
   if (annualLaws[year]) {
     return annualLaws[year];
@@ -2053,7 +2054,7 @@ export function calculateMonthlyPayroll(params: {
       ? employee.agreedBaseMonthly
       : law.minMonthlyWage;
 
-  const seniorityBase = params.frozenSeniorityBase ?? resolveSeniorityBase(employee, law, contract);
+  const seniorityBase = params.frozenSeniorityBase ?? resolveSeniorityBase(employee, law, contract, null, attendance.year);
   const seniorityMonthlyRef = seniorityBase.monthlyToman;
 
   const housingBaseRef =
@@ -2204,7 +2205,9 @@ export function calculateMonthlyPayroll(params: {
   const contractBaseSalary = earnings.find((e) => e.code === 'base_salary')?.amount || 0;
 
   // ۲. پایه سنوات (مستقل از سنوات پایان کار)
-  const seniorityOverrideAmount = resolveItemRule('seniority_base')?.overrideCustomAmount;
+  // Stored fixed amounts remain available for non-table years and historical edits.
+  const seniorityOverrideAmount = seniorityBase.tableYear == null
+    ? resolveItemRule('seniority_base')?.overrideCustomAmount : null;
   const effectiveSeniorityMonthly =
     seniorityOverrideAmount != null ? seniorityOverrideAmount : seniorityMonthlyRef;
   if (effectiveSeniorityMonthly > 0) {
@@ -6388,6 +6391,7 @@ export function runAllTwentyTestScenarios(
     isSubmitted: true,
   };
   const snap47Initial = calculateMonthlyPayroll({
+    frozenSeniorityBase: { years: 1, monthlyToman: 375000 },
     employee: emp47,
     workshop,
     contract: contract47Statutory,
