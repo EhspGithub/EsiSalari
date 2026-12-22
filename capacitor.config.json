@@ -6,7 +6,7 @@
     "androidScheme": "https"
   },
   "plugins": {
-    "SQLite": {
+    "CapacitorSQLite": {
       "iosDatabaseLocation": "Library/CapacitorDatabase",
       "iosIsEncryption": false,
       "androidIsEncryption": false

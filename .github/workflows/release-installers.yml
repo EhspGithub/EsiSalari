@@ -156,6 +156,7 @@ jobs:
         run: |
           if [ ! -d "android" ]; then npx cap add android; fi
           npx cap sync android
+          grep -qi capacitor-community-sqlite android/capacitor.settings.gradle
 
       - name: Configure Permanent Signing Key, VersionCode & Native Version Bridge
         run: node scripts/configure-android-release.mjs
@@ -224,7 +225,8 @@ jobs:
             sleep 10
           done
           if [ ! -d "ios" ]; then npx cap add ios; fi
-          npx cap copy ios
+          npx cap sync ios
+          grep -q CapacitorCommunitySqlite ios/App/Podfile
           if [ -f "scripts/ios-icons/AppIcon-512@2x.png" ] && [ -d "ios/App/App/Assets.xcassets/AppIcon.appiconset" ]; then
             cp "scripts/ios-icons/AppIcon-512@2x.png" "ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png"
             echo "Synced unified iOS AppIcon (1024x1024)"

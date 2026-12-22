@@ -1,3 +1,4 @@
+import { nativePlatform } from './utils/payrollStorage';
 import { ArchiveContext, ArchiveControl } from './components/ArchiveButton';
 import { ArchivePanel } from './components/Archive';
 import { archivedPeriods, employeeDependencies, lockedPeriod, periodId, protectedPeriod, setArchived } from './utils/archive';
@@ -56,7 +57,8 @@ import {
   cleanupDemoDataSnapshot,
   flushDatabaseSave,
   getDefaultSnapshot,
-  loadDatabaseFromIndexedDB,
+  loadPayrollDatabase,
+  hasPendingNativeWrite,
   readPayrollSnapshot,
   PayrollDatabaseSnapshot,
   scheduleDatabaseSave,
@@ -152,6 +154,7 @@ const EMPTY_WORKSHOP_FALLBACK: Workshop = {
 
 export default function App() {
   const [db, setDb] = useState<PayrollDatabaseSnapshot>(() => getDefaultSnapshot());
+  const initialNativeData = useRef<PayrollDatabaseSnapshot | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
@@ -213,7 +216,7 @@ export default function App() {
   useEffect(() => {
     let active = true;
     Promise.all([
-      loadDatabaseFromIndexedDB(),
+      loadPayrollDatabase(),
       resolveNativeAppRuntimeInfo(),
       resolveInitialNativeBackupPath(loadAutoBackupSettings()),
     ]).then(([loaded, runtimeInfo, resolvedBackupCfg]) => {
@@ -239,6 +242,7 @@ export default function App() {
         },
       });
       setUpgradeHistory(history);
+      if (nativePlatform()) initialNativeData.current = loaded;
       setDb(loaded);
       const defaultFy = loaded.fiscalYears.find((fy) => fy.isDefault && fy.isActive);
       if (defaultFy) {
@@ -291,16 +295,23 @@ export default function App() {
     setAutoBackupSettings(res.updatedSettings);
   };
 
-  // ذخیره خودکار تغییرات در IndexedDB با Debounce کوتاه جهت حفظ نرمی رابط کاربری
+  // SQLite starts a write immediately. Browser writes keep their existing debounce.
   useEffect(() => {
-    if (isLoaded) {
+    if (isLoaded && db !== initialNativeData.current) {
+      initialNativeData.current = null;
       scheduleDatabaseSave(db, 180, setSaveFailed);
     }
   }, [db, isLoaded]);
 
   // تضمین ذخیره فوری تغییرات صف‌شده هنگام خروج از صفحه یا مخفی شدن تب
   useEffect(() => {
-    const handleFlush = () => flushDatabaseSave();
+    const handleFlush = (event: BeforeUnloadEvent) => {
+      flushDatabaseSave();
+      if (hasPendingNativeWrite()) {
+        event.preventDefault();
+        event.returnValue = true;
+      }
+    };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         flushDatabaseSave();
@@ -2283,7 +2294,7 @@ export default function App() {
             <h1 className="font-bold text-rose-700">بارگذاری اطلاعات انجام نشد</h1>
             <p>برای حفاظت از سوابق، ذخیره خودکار متوقف شد. دسترسی به حافظه را بررسی کنید و بدون پاک کردن داده‌های برنامه دوباره تلاش کنید.</p>
             <button onClick={() => window.location.reload()} className="mt-3 rounded-xl bg-blue-700 px-4 py-2 text-white">تلاش دوباره</button>
-          </> : 'در حال بارگذاری اطلاعات…'}
+          </> : nativePlatform() ? 'در حال بررسی پایگاه داده و انتقال سوابق در صورت نیاز… برنامه را باز نگه دارید.' : 'در حال بارگذاری اطلاعات…'}
         </div>
       </main>
     );

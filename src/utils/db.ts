@@ -1,3 +1,4 @@
+import { connectNativeStore, nativePlatform, SQLiteSession } from './payrollStorage';
 import { resolveSeniorityBase } from './seniorityBase';
 import { periodId } from './archive';
 import {
@@ -2979,11 +2980,6 @@ export function readPayrollSnapshot(raw: unknown): PayrollDatabaseSnapshot {
   return result.snapshot;
 }
 
-function loadFromLocalStorageFallback(): PayrollDatabaseSnapshot | null {
-  const raw = window.localStorage.getItem(LOCAL_STORAGE_FALLBACK_KEY);
-  return raw === null ? null : readPayrollSnapshot(JSON.parse(raw));
-}
-
 function saveToLocalStorageFallback(snapshot: PayrollDatabaseSnapshot): boolean {
   try {
     if (typeof window === 'undefined' || !window.localStorage) return false;
@@ -3077,7 +3073,7 @@ export async function restorePreMigrationSafetySnapshot(): Promise<PayrollDataba
     });
     if (!env || !env.rawSnapshot) return null;
     const restored = readPayrollSnapshot(env.rawSnapshot);
-    await saveDatabaseToIndexedDB(restored);
+    await savePayrollDatabase(restored);
     return restored;
   } catch {
     return null;
@@ -3114,10 +3110,18 @@ export function runSafeDatabaseMigration(raw: Partial<PayrollDatabaseSnapshot>):
   }
 }
 
-export async function loadDatabaseFromIndexedDB(): Promise<PayrollDatabaseSnapshot> {
-  if (typeof window === 'undefined') return getDefaultSnapshot();
-  if (!window.indexedDB) return loadFromLocalStorageFallback() ?? getDefaultSnapshot();
-
+async function legacySource(strict = false): Promise<Partial<PayrollDatabaseSnapshot> | null> {
+  const local = () => {
+    const text = window.localStorage.getItem(LOCAL_STORAGE_FALLBACK_KEY);
+    if (text === null) return null;
+    const value = JSON.parse(text);
+    if (!value || typeof value !== 'object') throw new Error('Invalid local recovery data');
+    return value;
+  };
+  if (!window.indexedDB) {
+    if (strict) throw new Error('Cannot verify legacy storage');
+    return local();
+  }
   const db = await openIndexedDB();
   const raw = await new Promise<Partial<PayrollDatabaseSnapshot> | undefined>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readonly');
@@ -3127,14 +3131,28 @@ export async function loadDatabaseFromIndexedDB(): Promise<PayrollDatabaseSnapsh
     tx.onabort = () => reject(tx.error || new Error('IndexedDB read aborted'));
   });
   // Only an absent key is a clean install. On errors leave both copies untouched.
-  if (raw === undefined) return loadFromLocalStorageFallback() ?? getDefaultSnapshot();
-  // A tab can close between the synchronous fallback and the IndexedDB commit.
-  let pending: string | null = null;
-  try { pending = window.localStorage.getItem(PENDING_SAVE_KEY); } catch { /* IndexedDB is available */ }
-  if (pending && (!raw?.exportedAt || pending > raw.exportedAt)) {
-    const recovery = loadFromLocalStorageFallback();
-    if (recovery?.exportedAt === pending) return recovery;
+  if (raw === undefined) {
+    const recovery = local();
+    const pending = strict && window.localStorage.getItem(PENDING_SAVE_KEY);
+    if (pending && recovery?.exportedAt !== pending) throw new Error('Pending recovery unavailable');
+    return recovery;
   }
+  let pending: string | null = null;
+  try { pending = window.localStorage.getItem(PENDING_SAVE_KEY); }
+  catch (error) { if (strict) throw error; }
+  if (pending && (!raw?.exportedAt || pending > raw.exportedAt)) {
+    const recovery = local();
+    if (recovery?.exportedAt === pending) return recovery;
+    if (strict) throw new Error('Missing pending save');
+  }
+  if (!raw) throw new Error('Invalid stored data');
+  return raw;
+}
+
+export async function loadDatabaseFromIndexedDB(): Promise<PayrollDatabaseSnapshot> {
+  if (typeof window === 'undefined') return getDefaultSnapshot();
+  const raw = await legacySource();
+  if (!raw) return getDefaultSnapshot();
   const snapshot = readPayrollSnapshot(raw);
   if (raw.version && raw.version !== BUILD_APP_VERSION) {
     await savePreMigrationSafetySnapshot(raw, raw.version);
@@ -3142,12 +3160,27 @@ export async function loadDatabaseFromIndexedDB(): Promise<PayrollDatabaseSnapsh
   return snapshot;
 }
 
+let sqlite: SQLiteSession | undefined;
+let opening: Promise<PayrollDatabaseSnapshot> | undefined;
+
+export async function loadPayrollDatabase(): Promise<PayrollDatabaseSnapshot> {
+  if (!nativePlatform()) return loadDatabaseFromIndexedDB();
+  if (opening) return opening;
+  opening = (async () => {
+    const session = new SQLiteSession(await connectNativeStore());
+    const loaded = await session.load(window.localStorage, () => legacySource(true), getDefaultSnapshot, readPayrollSnapshot);
+    sqlite = session;
+    return loaded;
+  })();
+  try { return await opening; } finally { opening = undefined; }
+}
+
 let activeWrite: Promise<void> | undefined;
 let pendingQueuedSnapshot: PayrollDatabaseSnapshot | null = null;
 let debounceTimerId: ReturnType<typeof setTimeout> | null = null;
 let debouncedSnapshot: PayrollDatabaseSnapshot | null = null;
 
-async function commitSingleSnapshotToIndexedDB(
+async function commitSingleSnapshot(
   snapshot: PayrollDatabaseSnapshot
 ): Promise<void> {
   const updated: PayrollDatabaseSnapshot = {
@@ -3155,6 +3188,8 @@ async function commitSingleSnapshotToIndexedDB(
     version: BUILD_APP_VERSION,
     exportedAt: new Date().toISOString(),
   };
+  if (sqlite) return sqlite.save(updated);
+  if (nativePlatform()) throw new Error('SQLite not ready');
   const fallbackSaved = saveToLocalStorageFallback(updated);
   if (!window.indexedDB && fallbackSaved) return;
   try {
@@ -3178,15 +3213,18 @@ async function commitSingleSnapshotToIndexedDB(
 }
 
 /**
- * ذخیره ایمن و ترتیبی (Serialized + Coalesced) در IndexedDB
+ * ذخیره ایمن و ترتیبی (Serialized + Coalesced) در پایگاه داده فعال
  * - از هم‌پوشانی و بازنویسی داده جدید با داده قدیمی (Write Race Condition) جلوگیری می‌کند
  * - پیش از اتمام کامل تراکنش (tx.oncomplete) وضعیت ذخیره را پایان‌یافته تلقی نمی‌کند
  */
-export function saveDatabaseToIndexedDB(snapshot: PayrollDatabaseSnapshot): Promise<void> {
+export function savePayrollDatabase(snapshot: PayrollDatabaseSnapshot): Promise<void> {
   pendingQueuedSnapshot = snapshot;
   if (!activeWrite) activeWrite = drainWrites();
   return activeWrite;
 }
+
+/** @deprecated Call savePayrollDatabase to use the active store. */
+export const saveDatabaseToIndexedDB = savePayrollDatabase;
 
 async function drainWrites(): Promise<void> {
   try {
@@ -3194,7 +3232,7 @@ async function drainWrites(): Promise<void> {
       const next = pendingQueuedSnapshot;
       pendingQueuedSnapshot = null;
       try {
-        await commitSingleSnapshotToIndexedDB(next);
+        await commitSingleSnapshot(next);
       } catch (error) {
         // A newer full snapshot supersedes this one, including after a write error.
         if (!pendingQueuedSnapshot) throw error;
@@ -3220,7 +3258,8 @@ export function scheduleDatabaseSave(
   if (debounceTimerId !== null) {
     clearTimeout(debounceTimerId);
   }
-  debounceTimerId = setTimeout(flushDatabaseSave, delayMs);
+  if (sqlite) flushDatabaseSave();
+  else debounceTimerId = setTimeout(flushDatabaseSave, delayMs);
 }
 
 /**
@@ -3236,6 +3275,8 @@ export function flushDatabaseSave(): void {
     debouncedSnapshot = null;
     const report = reportWriteFailure;
     reportWriteFailure = undefined;
-    void saveDatabaseToIndexedDB(snap).then(() => report?.(false), () => report?.(true));
+    void savePayrollDatabase(snap).then(() => report?.(false), () => report?.(true));
   }
 }
+
+export function hasPendingNativeWrite() { return !!sqlite && !!activeWrite; }

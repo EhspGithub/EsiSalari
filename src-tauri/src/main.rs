@@ -1,3 +1,4 @@
+mod payroll;
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use base64::{engine::general_purpose, Engine as _};
@@ -784,6 +785,8 @@ async fn seniority_source() -> Result<String, String> {
 fn main() {
   tauri::Builder::default()
     .invoke_handler(tauri::generate_handler![
+      payroll::payroll_read,
+      payroll::payroll_write,
       seniority_source,
       save_export_file,
       save_and_open_pdf_for_print,

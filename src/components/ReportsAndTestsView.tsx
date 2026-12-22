@@ -1,3 +1,4 @@
+import { nativePlatform } from '../utils/payrollStorage';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   FileSpreadsheet,
@@ -3575,7 +3576,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                   مدیریت و ذخیره‌سازی اطلاعات (Database)
                 </div>
                 <div className="text-[#163B6D] dark:text-sky-300 font-bold" dir="ltr">
-                  IndexedDB · LocalStorage
+                  {nativePlatform() ? 'SQLite' : 'IndexedDB · LocalStorage'}
                 </div>
                 <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
                   ذخیره‌سازی کاملاً آفلاین و پایدار روی دستگاه کاربر به‌همراه پشتیبان‌گیری و بازیابی JSON.
