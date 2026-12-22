@@ -2,8 +2,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  getDefaultSnapshot, readPayrollSnapshot, loadDatabaseFromIndexedDB,
-  saveDatabaseToIndexedDB, scheduleDatabaseSave, flushDatabaseSave,
+  getDefaultSnapshot, readPayrollSnapshot, loadPayrollDatabase,
+  savePayrollDatabase, scheduleDatabaseSave, flushDatabaseSave,
 } from '../src/utils/db.ts';
 
 test('reject incomplete backups before migration, accept empty and legacy collections', () => {
@@ -55,7 +55,7 @@ test('read failures never trigger a write, interrupted saves recover, and retrie
   t.after(()=>{delete globalThis.window});
   stored = {...change('old'),exportedAt:'2020-01-01T00:00:00.000Z'};
   fault='read';
-  await assert.rejects(loadDatabaseFromIndexedDB());
+  await assert.rejects(loadPayrollDatabase());
   assert.equal(writes,0);
   assert.equal(memory.size,0);
   fault='write';
@@ -66,14 +66,14 @@ test('read failures never trigger a write, interrupted saves recover, and retrie
   assert.equal(failed,true);
   assert.equal(id(stored),'old');
   fault=undefined;
-  assert.equal(id(await loadDatabaseFromIndexedDB()),'new');
-  const pending=['A','B','C'].map(key=>saveDatabaseToIndexedDB(change(key)));
+  assert.equal(id(await loadPayrollDatabase()),'new');
+  const pending=['A','B','C'].map(key=>savePayrollDatabase(change(key)));
   await Promise.all(pending);
   assert.equal(id(stored),'C');
-  assert.equal(id(await loadDatabaseFromIndexedDB()),'C');
+  assert.equal(id(await loadPayrollDatabase()),'C');
   const before = writes;
   stored = {employees:'invalid'};
-  await assert.rejects(loadDatabaseFromIndexedDB());
+  await assert.rejects(loadPayrollDatabase());
   assert.equal(writes,before);
   assert.deepEqual(stored,{employees:'invalid'});
 });

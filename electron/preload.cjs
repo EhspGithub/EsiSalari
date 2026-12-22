@@ -1,6 +1,10 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  payroll: {
+    read: () => ipcRenderer.invoke('payroll:read'),
+    write: (expected, payload, original) => ipcRenderer.invoke('payroll:write', expected, payload, original),
+  },
   platform: process.platform,
   appName: 'حقوق و دستمزد نسیم',
   isOfflineDesktop: true,

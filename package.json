@@ -1,7 +1,7 @@
 {
   "name": "parsian-payroll-system",
   "private": true,
-  "version": "1.39.0",
+  "version": "1.40.0",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
@@ -30,6 +30,8 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
+    "@capacitor-community/sqlite": "6.0.2",
+    "@capacitor/core": "^6.2.0",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",

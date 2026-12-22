@@ -51,6 +51,19 @@ function verifyDirectoryWritable(dirPath) {
 }
 
 function registerAutoBackupIpcHandlers() {
+  let payroll;
+  function database(event) {
+    const frame = event.senderFrame;
+    const url = require('node:url').pathToFileURL(path.join(__dirname, '..', 'dist', 'index.html')).href;
+    if (!frame || frame !== event.sender.mainFrame || frame.url.split('#')[0] !== url)
+      throw new Error('Invalid payroll origin');
+    return payroll ??= require('./payroll.cjs').openPayroll(path.join(app.getPath('userData'), 'payroll-v1.sqlite'));
+  }
+  ipcMain.handle('payroll:read', event => database(event).read());
+  ipcMain.handle('payroll:write', (event, expected, payload, original) =>
+    database(event).write(expected, payload, original));
+  app.once('will-quit', () => payroll?.close());
+
   ipcMain.handle('nasim:seniority-source', async () => {
     const res = await fetch('https://bidbarg.net/blog/base-annuities/', {
       signal: AbortSignal.timeout(15000), redirect: 'error'
@@ -417,7 +430,7 @@ const ALLOWED_UPDATE_HOSTS = [
 ];
 
 function computeElectronVersionCode(versionStr) {
-  const clean = String(versionStr || '1.39.0').trim().replace(/^v/i, '');
+  const clean = String(versionStr || '1.40.0').trim().replace(/^v/i, '');
   const parts = clean.split('.').map((n) => parseInt(n, 10) || 0);
   return (parts[0] || 1) * 10000 + (parts[1] || 0) * 100 + (parts[2] || 0);
 }
@@ -430,7 +443,7 @@ function getElectronUpdatesDir() {
 
 function registerAutoUpdateIpcHandlers() {
   ipcMain.handle('nasim:get-native-app-info', async () => {
-    const versionName = app.getVersion() || '1.39.0';
+    const versionName = app.getVersion() || '1.40.0';
     return {
       packageName: 'ir.nasim.payroll.desktop',
       versionName,
