@@ -916,7 +916,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     : null;
 
   const selectedFormContract = contracts.find((c) => c.id === empForm.currentContractId);
-  const seniorityPreview = resolveSeniorityBase(empForm, currentLaw, selectedFormContract);
+  const seniorityPreview = resolveSeniorityBase(empForm, currentLaw, selectedFormContract, null, effectiveYear);
 
   const activeInlineHistoryEntry: EmployeeContractAssignment | null = useMemo(() => {
     if (!liveEditingEmployee) return null;
@@ -1661,11 +1661,11 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                       ariaLabel="سابقه در همین کارگاه (سال)"
                       className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
                     />
-                    {currentLaw.year === 1405 && (
+                    {(seniorityPreview.tableYear != null || seniorityPreview.warning) && (
                       <div className="mt-1 text-[11px] leading-5 text-slate-600 dark:text-slate-300" aria-live="polite">
                         {seniorityPreview.warning ? <span className="text-amber-700">{seniorityPreview.warning}</span> : <>
                           {seniorityPreview.dailyRial != null
-                            ? 'پایه سنوات تجمیعی روزانه ' + formatToman(seniorityPreview.dailyRial) + ' ریال'
+                            ? 'پایه سنوات تجمیعی روزانه ' + formatToman(seniorityPreview.dailyRial / 10) + ' تومان (' + formatToman(seniorityPreview.dailyRial) + ' ریال)'
                             : 'پایه سنوات مبنا'}
                           {' · ۳۰ روز ' + formatToman(seniorityPreview.monthlyToman) + ' تومان'}
                         </>}

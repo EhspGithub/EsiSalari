@@ -1,4 +1,4 @@
-import { resolveSeniorityBase } from '../utils/seniorityBase';
+import { resolveSeniorityBase, seniorityYears } from '../utils/seniorityBase';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -631,7 +631,11 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
     [contracts, selectedPerson]
   );
 
+  const personalBase = selectedPerson && currentYearLaw
+    ? resolveSeniorityBase(selectedPerson, currentYearLaw, selectedPersonContract) : undefined;
+  const usesTable = (cfg: SalaryItemConfig) => cfg.code === 'seniority_base' && personalBase?.tableYear != null;
   const personBaseAmount = (cfg: SalaryItemConfig) => {
+    if (usesTable(cfg)) return personalBase!.monthlyToman;
     if (cfg.code !== 'seniority_base' || !selectedPerson || !currentYearLaw || cfg.useCustomAmountOverride)
       return cfg.defaultAmount;
     const rule = selectedPersonContract?.itemRules?.find(item => item.code === cfg.code);
@@ -684,7 +688,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
       if (patch[key] === (inherited?.[key] ?? baseCfg[key])) delete record[key];
       else record[key] = patch[key];
     }
-    if (patch.customAmount !== undefined && patch.customAmount !== (existing?.customAmount ?? personBaseAmount(baseCfg)))
+    if (!usesTable(baseCfg) && patch.customAmount !== undefined && patch.customAmount !== (existing?.customAmount ?? personBaseAmount(baseCfg)))
       record.customAmount = patch.customAmount;
     if (patch.ratePercent !== undefined && patch.ratePercent !== (existing?.ratePercent ?? baseCfg.ratePercent ?? 0))
       record.ratePercent = patch.ratePercent;
@@ -879,6 +883,12 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
               <span>تعریف آیتم حقوقی جدید</span>
             </button>
           </div>
+
+          {seniorityYears.includes(selectedYear) && (
+            <p className="text-xs leading-6 text-slate-600 dark:text-slate-300">
+              پایه سنوات این صفحه نرخ عمومی است. برای هر شخص، مبلغ بر اساس سابقه کامل در «سنوات و تسویه حساب ← جدول پایه سنوات» تعیین می‌شود.
+            </p>
+          )}
 
           {/* نمای کارتی موبایل تب اول (ریسپانسیو بدون نیاز به اسکرول افقی) */}
           <div className="md:hidden space-y-3">
@@ -1731,7 +1741,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                 const personOv = getPersonOverrideForItem(selectedPerson.id, baseItem.code);
                 const isCustomized = Boolean(personOv);
                 const effectiveAmount =
-                  personOv?.customAmount !== undefined && personOv.customAmount !== null
+                  !usesTable(baseItem) && personOv?.customAmount !== undefined && personOv.customAmount !== null
                     ? personOv.customAmount
                     : personBaseAmount(baseItem);
                 const effectiveRate =
@@ -1780,6 +1790,9 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                           <span className="font-black text-slate-900 dark:text-white text-sm text-right">
                             {baseItem.title}
+                            {usesTable(baseItem) && <small className="block font-medium leading-5">
+                              {toPersianDigits(personalBase!.years)} سال سابقه · ۳۰ روز {formatToman(effectiveAmount)} تومان
+                            </small>}
                           </span>
                           {isCustomized && personOv?.updatedAt && (
                             <span className="text-[10px] font-bold text-amber-800/90 dark:text-amber-300 text-left mr-auto whitespace-nowrap">
@@ -1958,7 +1971,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                       const isCustomized = Boolean(personOv);
 
                       const effectiveAmount =
-                        personOv?.customAmount !== undefined && personOv.customAmount !== null
+                        !usesTable(baseItem) && personOv?.customAmount !== undefined && personOv.customAmount !== null
                           ? personOv.customAmount
                           : personBaseAmount(baseItem);
                       const effectiveRate =
@@ -2006,6 +2019,9 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                               <span className="font-black text-slate-900 dark:text-white text-xs sm:text-sm text-right">
                                 {baseItem.title}
+                                {usesTable(baseItem) && <small className="block font-medium leading-5">
+                                  {toPersianDigits(personalBase!.years)} سال سابقه · ۳۰ روز {formatToman(effectiveAmount)} تومان
+                                </small>}
                               </span>
                               {isCustomized && personOv?.updatedAt && (
                                 <span className="text-[10px] sm:text-[11px] font-bold text-amber-800/90 dark:text-amber-300 text-left mr-auto whitespace-nowrap">
@@ -3219,6 +3235,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                     مبلغ اختصاصی برای این کارمند (ت)
                   </label>
                   <NumericInput
+                    disabled={usesTable(editingPersonItem.baseConfig)}
                     value={editingPersonItem.effectiveAmount}
                     onChange={(val) =>
                       setEditingPersonItem({ ...editingPersonItem, effectiveAmount: val })
@@ -3226,7 +3243,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                     className="w-full px-3 py-2 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50/50 dark:bg-amber-950/30 font-black"
                   />
                   <div className="text-[10px] text-slate-400 mt-1">
-                    مبلغ عمومی تب اول: {formatToman(editingPersonItem.baseConfig.defaultAmount)} ت
+                    {usesTable(editingPersonItem.baseConfig) ? 'مبلغ از جدول پایه سنوات و سابقه فرد محاسبه می‌شود.' : <>مبلغ عمومی تب اول: {formatToman(editingPersonItem.baseConfig.defaultAmount)} ت</>}
                   </div>
                 </div>
 

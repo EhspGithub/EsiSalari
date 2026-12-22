@@ -758,9 +758,33 @@ fn download_and_install_update(
   }
 }
 
+#[tauri::command]
+async fn seniority_source() -> Result<String, String> {
+  tauri::async_runtime::spawn_blocking(|| -> Result<String, String> {
+    use std::io::Read;
+    let response = ureq::AgentBuilder::new()
+      .timeout(std::time::Duration::from_secs(15))
+      .redirects(0)
+      .build()
+      .get("https://bidbarg.net/blog/base-annuities/")
+      .call().map_err(|e| e.to_string())?;
+    if response.status() != 200 {
+      return Err("Seniority table unavailable".into());
+    }
+    let mut html = String::new();
+    response.into_reader().take(3_000_001).read_to_string(&mut html)
+      .map_err(|e| e.to_string())?;
+    if html.len() > 3_000_000 {
+      return Err("Seniority source too large".into());
+    }
+    Ok(html)
+  }).await.map_err(|e| e.to_string())?
+}
+
 fn main() {
   tauri::Builder::default()
     .invoke_handler(tauri::generate_handler![
+      seniority_source,
       save_export_file,
       save_and_open_pdf_for_print,
       get_default_backup_dir,

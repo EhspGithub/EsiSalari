@@ -2616,6 +2616,11 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                         </td>
                         <td className="py-1.5 px-2 text-right border-l border-slate-300 font-bold text-slate-900">
                           {item.title}
+                          {item.code === 'seniority_base' && payroll.seniorityBaseSnapshot?.tableYear && (
+                            <div className="text-[10px] font-medium">
+                              {toPersianDigits(payroll.seniorityBaseSnapshot.years)} سال سابقه · روزانه {formatToman((payroll.seniorityBaseSnapshot.dailyRial ?? 0) / 10)} تومان
+                            </div>
+                          )}
                         </td>
                         <td className="py-1.5 px-2 text-right border-l border-slate-300 tabular-nums leading-snug">
                           <div className="text-[11px] font-bold text-slate-900">

@@ -1,3 +1,5 @@
+import { SeniorityTableView } from './SeniorityTableView';
+import type { SeniorityTable } from '../types/payroll';
 import { resolveSeniorityBase } from '../utils/seniorityBase';
 import React, { useState } from 'react';
 import {
@@ -25,6 +27,9 @@ interface SeveranceAndSettlementViewProps {
   employees: Employee[];
   contracts: EmploymentContractTemplate[];
   currentLaw: AnnualLaw;
+  periodYear: number;
+  annualLaws: Record<number, AnnualLaw>;
+  onSaveTable: (year: number, table?: SeniorityTable) => void;
   settlements: EndOfServiceSettlement[];
   onAddSettlement: (s: EndOfServiceSettlement) => void;
   loans: EmployeeLoan[];
@@ -35,14 +40,14 @@ interface SeveranceAndSettlementViewProps {
 export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProps> = ({
   employees,
   contracts,
-  currentLaw,
+  currentLaw, periodYear, annualLaws, onSaveTable,
   settlements,
   onAddSettlement,
   loans,
   onAddLoan,
   onOpenLoansModule,
 }) => {
-  const [activeTab, setActiveTab] = useState<'daily_base' | 'end_of_service' | 'loans'>('daily_base');
+  const [activeTab, setActiveTab] = useState<'daily_base' | 'end_of_service' | 'loans' | 'table'>('daily_base');
   const [selectedEmpId, setSelectedEmpId] = useState(employees[0]?.id || 'emp-1023');
   const [totalServiceDays, setTotalServiceDays] = useState(1095); // ۳ سال
   const [currentYearWorkDays, setCurrentYearWorkDays] = useState(240); // ۸ ماه
@@ -72,6 +77,7 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
 
   const selectedEmployee = employees.find((e) => e.id === selectedEmpId) || employees[0];
 
+  const table = <SeniorityTableView laws={annualLaws} initialYear={periodYear} onSave={onSaveTable} />;
   if (employees.length === 0 || !selectedEmployee) {
     return (
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-10 text-center space-y-3">
@@ -84,6 +90,7 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
         <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
           ابتدا در بخش «پرسنل و کارگاه» کارکنان خود را ثبت نمایید تا امکان محاسبه پایه سنوات، سنوات پایان کار، عیدی و مدیریت وام فعال شود.
         </p>
+        {table}
       </div>
     );
   }
@@ -208,9 +215,21 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
             <CreditCard className="w-3.5 h-3.5 shrink-0" />
             <span>ج) ماژول مساعده‌ها و وام‌ها</span>
           </button>
+          <button
+            onClick={() => setActiveTab('table')}
+            className={`inline-flex items-center justify-center sm:justify-start gap-1.5 px-3 py-2 sm:py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              activeTab === 'table'
+                ? 'bg-white text-[#12335D] shadow-sm'
+                : 'text-white/90 hover:bg-white/15'
+            }`}
+          >
+            <Award className="w-3.5 h-3.5 shrink-0" />
+            <span>جدول پایه سنوات</span>
+          </button>
         </div>
       </div>
 
+      {activeTab === 'table' && table}
       {notice && (
         <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 text-emerald-800 dark:text-emerald-200 text-xs font-bold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -225,7 +244,7 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
               الف) جدول استحقاق و مبالغ «پایه سنوات» کارکنان (خوانده‌شده از قرارداد کاری و قوانین سالانه)
             </h3>
             <p className="text-xs text-slate-500 mt-1">
-              پایه سنوات بر اساس سال‌های کامل سابقه در همین کارگاه محاسبه می‌شود. برای سال ۱۴۰۵ جدول تجمیعی کارگاه‌های فاقد طبقه‌بندی و گروه یک مبناست. مبالغ اختصاصی قرارداد اولویت دارند.
+              پایه سنوات بر اساس سال‌های کامل سابقه در همین کارگاه محاسبه می‌شود. در سال‌های ۱۴۰۴ و ۱۴۰۵ نرخ‌های جدول تجمیعی کارگاه‌های فاقد طبقه‌بندی و گروه یک بر مبلغ ثابت اولویت دارند.
             </p>
           </div>
 
@@ -246,7 +265,7 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
                 {employees.map((emp) => {
                   const cnt = resolveEmployeeContract(emp);
                   const eligible = emp.previousYearsExperience >= 1;
-                  const { monthlyToman: monthlySen, dailyRial, warning } = resolveSeniorityBase(emp, currentLaw, cnt);
+                  const { monthlyToman: monthlySen, dailyRial, warning } = resolveSeniorityBase(emp, currentLaw, cnt, null, periodYear);
                   const dailySen = dailyRial != null ? dailyRial / 10 : Math.round(monthlySen / 30);
                   return (
                     <tr key={emp.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
@@ -272,7 +291,7 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
                         )}
                       </td>
                       <td className="py-3 px-3 text-center tabular-nums font-semibold">
-                        {dailySen.toLocaleString('fa-IR', { maximumFractionDigits: 1 })}
+                        {dailySen.toLocaleString('fa-IR', { maximumFractionDigits: 0 })}
                       </td>
                       <td className="py-3 px-3 text-center font-extrabold tabular-nums text-[#163B6D] dark:text-sky-300">
                         {formatToman(monthlySen)} تومان
