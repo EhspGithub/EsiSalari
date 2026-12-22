@@ -1956,8 +1956,8 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
         </div>
 
         {/* جدول پرسنل در بخش کارکرد و مأموریت با ۸ ستون استاندارد */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 sm:p-5 space-y-3.5">
-          <div className="hidden md:block overflow-x-auto">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 @container/list p-3.5 sm:p-5 space-y-3.5">
+          <div className="hidden @min-[51rem]/list:block overflow-x-auto">
             <table className="w-full text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
@@ -2121,7 +2121,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
           </div>
 
           {/* نمای کارت موبایل در فهرست پرسنل کارکرد */}
-          <div className="md:hidden space-y-2.5">
+          <div className="@min-[51rem]/list:hidden space-y-2.5">
             {periodRows.map((row) => {
               const { employee: emp, workshop: ws, year, month, attRec, finRec, isFinalized, isDraft } = row;
               const isHighlighted = Boolean(
@@ -2207,9 +2207,10 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                           <span>حذف</span>
                         </button>
                       )}
-                      <span className="font-bold text-[#163B6D] dark:text-sky-300">
+                      <button type="button" aria-label={'ورود به کارکرد ' + emp.fullName}
+                        className="min-h-9 rounded-lg px-2 font-bold text-[#163B6D] dark:text-sky-300">
                         ورود به کارکرد ←
-                      </span>
+                      </button>
                     </div>
                   </div>
                 </div>

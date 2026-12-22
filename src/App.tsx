@@ -57,7 +57,7 @@ import {
   flushDatabaseSave,
   getDefaultSnapshot,
   loadDatabaseFromIndexedDB,
-  migrateDatabaseSnapshot,
+  readPayrollSnapshot,
   PayrollDatabaseSnapshot,
   scheduleDatabaseSave,
 } from './utils/db';
@@ -152,9 +152,13 @@ const EMPTY_WORKSHOP_FALLBACK: Workshop = {
 
 export default function App() {
   const [db, setDb] = useState<PayrollDatabaseSnapshot>(() => getDefaultSnapshot());
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
   const [isLoaded, setIsLoaded] = useState(false);
   const [activeTab, setActiveTab] = useState<NavTabId>('dashboard');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
+  useEffect(() => { mainRef.current?.scrollTo(0, 0); }, [activeTab]);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [attendanceOpenFormSignal, setAttendanceOpenFormSignal] = useState(0);
   const [attendanceResetListSignal, setAttendanceResetListSignal] = useState(0);
@@ -249,6 +253,8 @@ export default function App() {
         setSelectedEmployeeId('');
       }
       setIsLoaded(true);
+    }).catch(() => {
+      if (active) setLoadFailed(true);
     });
     return () => {
       active = false;
@@ -288,7 +294,7 @@ export default function App() {
   // ذخیره خودکار تغییرات در IndexedDB با Debounce کوتاه جهت حفظ نرمی رابط کاربری
   useEffect(() => {
     if (isLoaded) {
-      scheduleDatabaseSave(db, 180);
+      scheduleDatabaseSave(db, 180, setSaveFailed);
     }
   }, [db, isLoaded]);
 
@@ -2249,6 +2255,15 @@ export default function App() {
     { id: 'guide', order: 12, label: 'راهنما', shortTitle: 'راهنما', icon: BookOpen },
   ];
 
+  useEffect(() => {
+    if (!mobileMoreOpen) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileMoreOpen(false);
+    };
+    window.addEventListener('keydown', closeOnEscape);
+    return () => window.removeEventListener('keydown', closeOnEscape);
+  }, [mobileMoreOpen]);
+
   const handleSelectNavTab = (tabId: NavTabId) => {
     if (tabId === 'attendance') {
       setAttendanceResetListSignal((s) => s + 1);
@@ -2258,6 +2273,20 @@ export default function App() {
     }
     setActiveTab(tabId);
   };
+
+  if (!isLoaded) {
+    return (
+      <main dir="rtl" className="grid min-h-[100dvh] place-items-center bg-slate-50 p-5 text-slate-800">
+        <div className="max-w-md rounded-2xl bg-white p-6 text-sm leading-7 shadow" role={loadFailed ? 'alert' : 'status'}>
+          {loadFailed ? <>
+            <h1 className="font-bold text-rose-700">بارگذاری اطلاعات انجام نشد</h1>
+            <p>برای حفاظت از سوابق، ذخیره خودکار متوقف شد. دسترسی به حافظه را بررسی کنید و بدون پاک کردن داده‌های برنامه دوباره تلاش کنید.</p>
+            <button onClick={() => window.location.reload()} className="mt-3 rounded-xl bg-blue-700 px-4 py-2 text-white">تلاش دوباره</button>
+          </> : 'در حال بارگذاری اطلاعات…'}
+        </div>
+      </main>
+    );
+  }
 
   return (
     <div
@@ -2477,7 +2506,13 @@ export default function App() {
         </header>
 
         {/* محتوای صفحه بر اساس تب فعال — ناحیه اسکرول‌شونده مستقل زیر هدر ثابت در موبایل و دسکتاپ */}
-        <main className="flex-1 overflow-y-auto overflow-x-hidden">
+        {saveFailed && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 bg-rose-100 p-3 text-xs font-bold leading-6 text-rose-950 no-print">
+            <span>ذخیره تغییرات تأیید نشد. پیش از بستن برنامه از بخش تنظیمات فایل پشتیبان بگیرید و فضای ذخیره‌سازی را بررسی کنید.</span>
+            <button className="rounded-lg bg-rose-800 px-3 py-1 text-white" onClick={() => scheduleDatabaseSave(db, 0, setSaveFailed)}>تلاش دوباره</button>
+          </div>
+        )}
+        <main ref={mainRef} className="flex-1 overflow-y-auto overflow-x-hidden">
           <div className="p-3 sm:p-5 max-w-[1440px] w-full mx-auto space-y-4">
           <ErrorBoundary
             resetKey={activeTab}
@@ -2775,7 +2810,7 @@ export default function App() {
               selectedYear={selectedYear}
               selectedMonth={selectedMonth}
               dbSnapshot={db}
-              onRestoreSnapshot={(snap) => setDb(migrateDatabaseSnapshot(snap))}
+              onRestoreSnapshot={(snap) => setDb(readPayrollSnapshot(snap))}
               fiscalYears={db.fiscalYears}
               availableLawYears={availableLawYears}
               onSaveFiscalYear={handleSaveFiscalYear}
@@ -2815,7 +2850,7 @@ export default function App() {
         {/* پاپ‌آپ کنترلی پشتیبان‌گیری خودکار هنگام بازشدن برنامه در پایین سمت چپ */}
         {isLoaded && showStartupBackupToast && (
           <div
-            className="fixed bottom-16 md:bottom-4 left-4 z-40 w-[310px] sm:w-[345px] bg-[#0E233E] text-white rounded-2xl border border-sky-400/30 shadow-xl p-3.5 text-xs space-y-3 no-print"
+            className="fixed bottom-16 md:bottom-4 left-4 z-40 max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto w-[310px] sm:w-[345px] bg-[#0E233E] text-white rounded-2xl border border-sky-400/30 shadow-xl p-3.5 text-xs space-y-3 no-print"
             dir="rtl"
           >
             <div className="flex items-center justify-between gap-2">
@@ -2936,7 +2971,7 @@ export default function App() {
             onClick={() => setMobileMoreOpen(false)}
           >
             <div
-              className="w-full bg-white dark:bg-slate-900 rounded-t-2xl border-t border-slate-200 dark:border-slate-800 p-4 space-y-3"
+              className="w-full max-h-[95dvh] overflow-y-auto overscroll-contain bg-white dark:bg-slate-900 rounded-t-2xl border-t border-slate-200 dark:border-slate-800 p-4 space-y-3"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
@@ -3006,7 +3041,7 @@ export default function App() {
         )}
 
         {/* نوار ناوبری ثابت پایین صفحه در موبایل با ۵ گزینه استاندارد: ۱. خانه ۲. پرسنل ۳. کارکرد ۴. فیش حقوقی ۵. سایر */}
-        <nav className="md:hidden fixed bottom-0 inset-x-0 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-2 py-2 flex items-center justify-around z-40 no-print">
+        <nav className="md:hidden fixed bottom-0 inset-x-0 [&>button]:min-w-11 [&>button]:min-h-11 [&>button]:justify-center bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 px-2 py-2 flex items-center justify-around z-40 no-print">
           <button
             type="button"
             onClick={() => {

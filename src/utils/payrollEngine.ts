@@ -1,6 +1,8 @@
+import { resolveSeniorityBase } from './seniorityBase';
 import { calculateInsuranceCompletion } from './insuranceCompletion';
 import {
   AnnualLaw,
+  SeniorityBase,
   AttendanceRecord,
   CalculatedFacilityDeductionItem,
   CalculatedPayrollResult,
@@ -616,16 +618,7 @@ export function computeEmployeeWorkHourRates(params: {
       ? employee.agreedBaseMonthly
       : law.minMonthlyWage;
 
-  const seniorityMonthlyRef =
-    contract?.method === 'labor_law'
-      ? employee.previousYearsExperience >= 1
-        ? law.monthlySeveranceBase
-        : 0
-      : contract?.seniorityMonthlySalary != null
-      ? contract.seniorityMonthlySalary
-      : employee.previousYearsExperience >= 1
-      ? law.monthlySeveranceBase
-      : 0;
+  const seniorityMonthlyRef = resolveSeniorityBase(employee, law, contract).monthlyToman;
 
   const isHourlyContract = contract?.payBasis === 'hourly' || contract?.contractType === 'hourly';
   const effectiveMonthlyForHourly =
@@ -1872,6 +1865,7 @@ export function convertHoursToEquivalentDays(
 }
 
 export function calculateMonthlyPayroll(params: {
+  frozenSeniorityBase?: SeniorityBase;
   employee: Employee;
   workshop: Workshop;
   contract?: EmploymentContractTemplate;
@@ -2059,18 +2053,8 @@ export function calculateMonthlyPayroll(params: {
       ? employee.agreedBaseMonthly
       : law.minMonthlyWage;
 
-  const seniorityMonthlyRef =
-    contract?.method === 'labor_law'
-      ? employee.previousYearsExperience >= 1
-        ? law.monthlySeveranceBase
-        : 0
-      : contract?.seniorityMonthlySalary != null
-      ? contract.seniorityMonthlySalary
-      : employee.agreedSeniorityMonthly != null && employee.agreedSeniorityMonthly > 0
-      ? employee.agreedSeniorityMonthly
-      : employee.previousYearsExperience >= 1
-      ? law.monthlySeveranceBase
-      : 0;
+  const seniorityBase = params.frozenSeniorityBase ?? resolveSeniorityBase(employee, law, contract);
+  const seniorityMonthlyRef = seniorityBase.monthlyToman;
 
   const housingBaseRef =
     contract?.method === 'labor_law'
@@ -2224,7 +2208,14 @@ export function calculateMonthlyPayroll(params: {
   const effectiveSeniorityMonthly =
     seniorityOverrideAmount != null ? seniorityOverrideAmount : seniorityMonthlyRef;
   if (effectiveSeniorityMonthly > 0) {
-    addEarningIfActive('seniority_base', null, effectiveSeniorityMonthly);
+    const tableRate = seniorityOverrideAmount == null ? seniorityBase.dailyRial : undefined;
+    const seniorityFormula = tableRate
+      ? toPersianDigits(seniorityBase.years) + ' سال سابقه، ' + formatToman(tableRate) + ' ریال × ۳۰ ÷ ۱۰'
+      : undefined;
+    addEarningIfActive('seniority_base', null, effectiveSeniorityMonthly, seniorityFormula);
+    if (seniorityOverrideAmount == null && seniorityBase.warning && earnings.some(e => e.code === 'seniority_base')) {
+      warnings.push(seniorityBase.warning);
+    }
   }
 
   // ۳. حق مسکن
@@ -3187,6 +3178,7 @@ export function calculateMonthlyPayroll(params: {
     contractAssignmentSnapshot: effectiveContractAssignment
       ? { ...effectiveContractAssignment }
       : undefined,
+    seniorityBaseSnapshot: seniorityBase,
     itemConfigsSnapshot: itemConfigs.map((cfg) => ({ ...cfg })),
     salaryItemOverridesSnapshot: (salaryItemOverrides || []).map((ov) => ({ ...ov })),
     insuranceAppliedSnapshot: effectiveInsuranceApplied,
@@ -3252,6 +3244,14 @@ export function recalculateFinalizedPayslipWithFrozenContext(params: {
   return calculateMonthlyPayroll({
     employee: frozenEmployee,
     workshop: frozenWorkshop,
+    // Older payslips used one flat reference for everyone with at least a year.
+    frozenSeniorityBase: snap.seniorityBaseSnapshot ?? {
+      years: Math.floor(frozenEmployee.previousYearsExperience),
+      monthlyToman: frozenContract?.method === 'labor_law'
+        ? (frozenEmployee.previousYearsExperience >= 1 ? frozenLaw.monthlySeveranceBase : 0)
+        : frozenContract?.seniorityMonthlySalary ?? (frozenEmployee.agreedSeniorityMonthly ||
+          (frozenEmployee.previousYearsExperience >= 1 ? frozenLaw.monthlySeveranceBase : 0)),
+    },
     contract: frozenContract,
     contractAssignment: effectiveAssignmentForCalc,
     attendance: params.revisedAttendance,
@@ -6344,7 +6344,7 @@ export function runAllTwentyTestScenarios(
     actualSummary: `قبل=${pay46BeforeActive.workerInsurance} | زنده فعال=${pay46ActiveLiveAfterEdit.workerInsurance} | زنده قبلی=${pay46InactiveLiveAfterEdit.workerInsurance} | فیش نهایی=${pay46FinalizedUnchanged.workerInsurance} | پرسنل دیگر=${pay46PeerUnchanged.workerInsurance}`,
   });
 
-  // ۴۷. بروزرسانی محاسبات (Calculation Refresh) در کارکردهای نهایی‌شده: عدم تغییر خودکار با باز کردن فرم + بروزرسانی صریح پایه سنوات ۱۴۰۵ از ۳۷۵,۰۰۰ به ۵۰۰,۰۰۰ تومان
+  // ۴۷. بروزرسانی محاسبات (Calculation Refresh) در کارکردهای نهایی‌شده: عدم تغییر خودکار با باز کردن فرم + بروزرسانی صریح پایه سنوات ۱۴۰۵ از ۳۷۵,۰۰۰ به ۵۰۰,۰۰۱ تومان
   const law1405OldSeverance: AnnualLaw = {
     ...law1405Ref,
     dailySeveranceBase: 12500,
@@ -6423,7 +6423,7 @@ export function runAllTwentyTestScenarios(
     fallbackContracts: [contract47Statutory],
     fallbackItemConfigs: configs1405Corrected,
   });
-  // ۲) اجرای صریح «بروزرسانی محاسبات» (comparePayrollWithCurrentReferences) آخرین پایه سنوات (۵۰۰,۰۰۰ تومان) را دریافت و مابه‌التفات را محاسبه می‌کند
+  // ۲) اجرای صریح «بروزرسانی محاسبات» (comparePayrollWithCurrentReferences) پایه سنوات جدول (۵۰۰,۰۰۱ تومان) را دریافت و مابه‌التفات را محاسبه می‌کند
   const refreshComparison47 = comparePayrollWithCurrentReferences({
     employee: emp47,
     workshop,
@@ -6457,15 +6457,15 @@ export function runAllTwentyTestScenarios(
       openSen47 === 375000 &&
       frozenEditSen47 === 375000 &&
       refreshComparison47.hasChanges === true &&
-      refreshedSen47 === 500000 &&
+      refreshedSen47 === 500001 &&
       senDiffItem47 !== undefined &&
       senDiffItem47.previousAmount === 375000 &&
-      senDiffItem47.newAmount === 500000 &&
-      senDiffItem47.delta === 125000 &&
+      senDiffItem47.newAmount === 500001 &&
+      senDiffItem47.delta === 125001 &&
       refreshComparison47.refreshedResult.netPayable >
         refreshComparison47.previousResult.netPayable,
     expectedSummary:
-      'باز کردن یا ویرایش عادی کارکرد نهایی‌شده پایه سنوات منجمد (۳۷۵,۰۰۰) را تغییر نمی‌دهد، اما «بروزرسانی محاسبات» مقدار جدید (۵۰۰,۰۰۰) و اختلاف (+۱۲۵,۰۰۰) را محاسبه می‌کند',
+      'باز کردن یا ویرایش عادی کارکرد نهایی‌شده پایه سنوات منجمد (۳۷۵,۰۰۰) را تغییر نمی‌دهد، اما «بروزرسانی محاسبات» مقدار جدول ریالی (۵۰۰,۰۰۱) و اختلاف (+۱۲۵,۰۰۱) را محاسبه می‌کند',
     actualSummary: `منجمد=${oldSen47} | بازکردن=${openSen47} | ویرایش منجمد=${frozenEditSen47} | پس از بروزرسانی=${refreshedSen47} (اختلاف=${senDiffItem47?.delta ?? 0})`,
   });
 

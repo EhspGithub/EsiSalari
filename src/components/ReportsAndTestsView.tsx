@@ -660,6 +660,12 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
       });
   };
 
+  const confirmRestore = (snapshot: PayrollDatabaseSnapshot) => window.confirm(
+    'بازیابی این نسخه جایگزین اطلاعات فعلی همه کارگاه‌ها می‌شود. پیش از ادامه از اطلاعات فعلی پشتیبان بگیرید.\n' +
+    'تعداد پرسنل نسخه انتخابی: ' + toPersianDigits(snapshot.employees.length) +
+    '، فیش قطعی: ' + toPersianDigits(snapshot.finalizedPayslips?.length ?? 0) + ' — ادامه می‌دهید؟'
+  );
+
   const handleImportBackupFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -669,8 +675,9 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
       try {
         const parsed = JSON.parse(String(ev.target?.result));
         if (parsed && typeof parsed === 'object' && Array.isArray(parsed.employees) && Array.isArray(parsed.workshops)) {
+          if (!confirmRestore(parsed)) return;
           onRestoreSnapshot(parsed as PayrollDatabaseSnapshot);
-          notify('بازیابی اطلاعات از فایل پشتیبان با موفقیت کامل در پایگاه داده انجام شد.');
+          notify('اطلاعات پشتیبان بارگذاری شد.');
         } else {
           notify('خطا: ساختار فایل انتخاب‌شده با فرمت استاندارد پشتیبان سامانه نسیم مطابقت ندارد (لیست پرسنل یا کارگاه یافت نشد).');
         }
@@ -2158,6 +2165,7 @@ export const ReportsAndTestsView: React.FC<ReportsAndTestsViewProps> = ({
                                   Array.isArray(parsed.employees) &&
                                   Array.isArray(parsed.workshops)
                                 ) {
+                                  if (!confirmRestore(parsed)) return;
                                   onRestoreSnapshot(parsed as PayrollDatabaseSnapshot);
                                   notify(`اطلاعات از نسخه پشتیبان خودکار «${item.fileName}» با موفقیت بازیابی شد.`);
                                 } else {

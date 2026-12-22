@@ -239,6 +239,8 @@ export const PersianDatePicker: React.FC<PersianDatePickerProps> = ({
       top = Math.max(margin, viewportH - calendarHeight - margin);
     }
 
+    // Keep the popup visible even if its anchor moves outside the scroll area.
+    top = Math.max(margin, Math.min(top, viewportH - calendarHeight - margin));
     return { top: Math.round(top), left: Math.round(left) };
   }, [align]);
 
@@ -367,7 +369,7 @@ export const PersianDatePicker: React.FC<PersianDatePickerProps> = ({
   const calendarBody = (
     <div
       dir="rtl"
-      className="w-[272px] bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden select-none"
+      className="w-[272px] max-h-[calc(100dvh-2rem)] overflow-y-auto bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl overflow-x-hidden select-none"
     >
       {/* هدر تقویم با گرادیان آبی تیره هماهنگ با اپلیکیشن نسیم */}
       <div className="bg-gradient-to-b from-[#0E284D] via-[#153D73] to-[#235898] text-white px-3 py-2.5 flex items-center justify-between gap-1.5">

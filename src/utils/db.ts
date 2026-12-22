@@ -1,3 +1,4 @@
+import { resolveSeniorityBase } from './seniorityBase';
 import { periodId } from './archive';
 import {
   AnnualLaw,
@@ -209,7 +210,9 @@ ${durationClauseText}
 - کمک‌هزینه اقلام مصرفی خانوار (بن کارگری): ${formatToman(grocery)} تومان
 - کمک‌هزینه مسکن ماهانه: ${formatToman(housing)} تومان
 - حق تأهل (در صورت تأهل قانونی): ${formatToman(marriage)} تومان
-- پایه سنوات ماهانه (در صورت احراز حداقل یک سال سابقه مطابق بخشنامه): ${formatToman(seniority)} تومان
+- پایه سنوات ماهانه: ${method === 'labor_law' && year === 1405
+  ? 'بر اساس سال‌های کامل سابقه در همین کارگاه و جدول پایه سنوات تجمیعی سال ۱۴۰۵'
+  : formatToman(seniority) + ' تومان (در صورت احراز حداقل یک سال سابقه مطابق بخشنامه)'}
 - فوق‌العاده اضافه‌کاری (ماده ۵۹ قانون کار): با توافق کارگر و رعایت سقف قانونی، معادل ۴۰٪ مازاد بر مزد هر ساعت کار عادی (مگر آنکه توافق قانونی مساعدتر یا نرخ مصوب معتبر دیگری ثبت شده باشد).
 - فوق‌العاده جمعه‌کاری (ماده ۶۲)، شب‌کاری (ماده ۵۸) و نوبت‌کاری (ماده ۵۶): مطابق بخشنامه مصوب سال ${toPersianDigits(year)} و در صورت احراز شرایط قانونی.
 
@@ -322,14 +325,10 @@ export function generatePopulatedHistoricalContractDocument(params: {
       ? contractTemplate.baseMonthlySalary
       : fallbackLaw.minMonthlyWage;
 
-  const seniorityMonthly =
-    historyEntry.seniorityMonthlySnapshot != null
-      ? historyEntry.seniorityMonthlySnapshot
-      : contractTemplate?.seniorityMonthlySalary != null
-      ? contractTemplate.seniorityMonthlySalary
-      : employee.previousYearsExperience >= 1
-      ? fallbackLaw.monthlySeveranceBase
-      : 0;
+  const seniorityMonthly = historyEntry.seniorityMonthlySnapshot ?? resolveSeniorityBase(employee, fallbackLaw, {
+    method,
+    seniorityMonthlySalary: contractTemplate?.seniorityMonthlySalary ?? null,
+  }).monthlyToman;
 
   const housingAllowance =
     historyEntry.housingSnapshot != null
@@ -2899,6 +2898,7 @@ export function compareSemver(a?: string, b?: string): number {
 }
 
 const LOCAL_STORAGE_FALLBACK_KEY = 'parsian_payroll_snapshot_fallback_v1';
+const PENDING_SAVE_KEY = LOCAL_STORAGE_FALLBACK_KEY + '_pending';
 const LOCAL_STORAGE_MAX_CHARS = 3_800_000;
 
 let cachedDbPromise: Promise<IDBDatabase> | null = null;
@@ -2953,28 +2953,50 @@ function openIndexedDB(): Promise<IDBDatabase> {
   return cachedDbPromise;
 }
 
-function loadFromLocalStorageFallback(): PayrollDatabaseSnapshot | null {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return null;
-    const raw = window.localStorage.getItem(LOCAL_STORAGE_FALLBACK_KEY);
-    if (!raw) return null;
-    return migrateDatabaseSnapshot(JSON.parse(raw) as Partial<PayrollDatabaseSnapshot>);
-  } catch {
-    return null;
+// Validate before migration: defaults must never replace unreadable payroll records.
+export function readPayrollSnapshot(raw: unknown): PayrollDatabaseSnapshot {
+  if (!raw || typeof raw !== 'object') throw new Error('Invalid payroll snapshot');
+  const data = raw as Partial<PayrollDatabaseSnapshot>;
+  for (const key of ['employees', 'workshops', 'contracts', 'attendanceRecords', 'loans',
+    'settlements', 'finalizedPayslips', 'salaryItemOverrides'] as const) {
+    const rows = data[key];
+    if (rows === undefined && key !== 'employees' && key !== 'workshops' &&
+        key !== 'contracts' && key !== 'attendanceRecords' && data.version !== BUILD_APP_VERSION) continue;
+    if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row))) {
+      throw new Error('Invalid payroll collection: ' + key);
+    }
+    if (key !== 'attendanceRecords' &&
+        rows.some(row => typeof row.id !== 'string' || !row.id.trim())) {
+      throw new Error('Missing payroll record ID');
+    }
   }
+  if (data.attendanceRecords?.some(row => !row.employeeId || typeof row.employeeId !== 'string') ||
+      data.finalizedPayslips?.some(row => !row.snapshot?.employee || !row.snapshot.attendance)) {
+    throw new Error('Incomplete payroll history');
+  }
+  const result = runSafeDatabaseMigration({ ...data, loans: data.loans ?? [], settlements: data.settlements ?? [] });
+  if (!result.ok) throw new Error('Payroll migration failed');
+  return result.snapshot;
 }
 
-function saveToLocalStorageFallback(snapshot: PayrollDatabaseSnapshot): void {
+function loadFromLocalStorageFallback(): PayrollDatabaseSnapshot | null {
+  const raw = window.localStorage.getItem(LOCAL_STORAGE_FALLBACK_KEY);
+  return raw === null ? null : readPayrollSnapshot(JSON.parse(raw));
+}
+
+function saveToLocalStorageFallback(snapshot: PayrollDatabaseSnapshot): boolean {
   try {
-    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (typeof window === 'undefined' || !window.localStorage) return false;
     const serialized = JSON.stringify(snapshot);
     if (serialized.length > LOCAL_STORAGE_MAX_CHARS) {
       // دیتای حجیم (مثلاً دارای تصاویر/مهرها) در IndexedDB ذخیره می‌شود تا QuotaExceeded باعث کندی UI نشود
-      return;
+      return false;
     }
     window.localStorage.setItem(LOCAL_STORAGE_FALLBACK_KEY, serialized);
+    if (window.indexedDB) window.localStorage.setItem(PENDING_SAVE_KEY, snapshot.exportedAt);
+    return true;
   } catch {
-    // Ignore storage quota or security restrictions in restricted file:// contexts
+    return false;
   }
 }
 
@@ -3054,7 +3076,7 @@ export async function restorePreMigrationSafetySnapshot(): Promise<PayrollDataba
       req.onerror = () => resolve(null);
     });
     if (!env || !env.rawSnapshot) return null;
-    const restored = migrateDatabaseSnapshot(env.rawSnapshot);
+    const restored = readPayrollSnapshot(env.rawSnapshot);
     await saveDatabaseToIndexedDB(restored);
     return restored;
   } catch {
@@ -3093,52 +3115,35 @@ export function runSafeDatabaseMigration(raw: Partial<PayrollDatabaseSnapshot>):
 }
 
 export async function loadDatabaseFromIndexedDB(): Promise<PayrollDatabaseSnapshot> {
-  try {
-    const db = await openIndexedDB();
-    const rawLoaded = await new Promise<Partial<PayrollDatabaseSnapshot> | null>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.get(SNAPSHOT_KEY);
+  if (typeof window === 'undefined') return getDefaultSnapshot();
+  if (!window.indexedDB) return loadFromLocalStorageFallback() ?? getDefaultSnapshot();
 
-      req.onsuccess = () => {
-        resolve((req.result as Partial<PayrollDatabaseSnapshot>) || null);
-      };
-      req.onerror = () => reject(req.error);
-      tx.onabort = () => reject(tx.error || new Error('IndexedDB read transaction aborted'));
-    });
-
-    if (rawLoaded) {
-      // اگر نسخه پایگاه داده ذخیره شده قدیمی‌تر یا متفاوت از نسخه فعلی است،
-      // پیش از اجرای Migration یک نسخه پشتیبان ایمن و قابل بازیابی ذخیره می‌کنیم
-      if (rawLoaded.version && rawLoaded.version !== BUILD_APP_VERSION) {
-        await savePreMigrationSafetySnapshot(rawLoaded, rawLoaded.version);
-      }
-      const migrationRes = runSafeDatabaseMigration(rawLoaded);
-      if (migrationRes.ok) {
-        saveToLocalStorageFallback(migrationRes.snapshot);
-        return migrationRes.snapshot;
-      }
-      // در صورت شکست غیرمنتظره Migration، از آخرین نسخه پشتیبان امن یا Fallback بازیابی می‌کنیم
-      const fallback = loadFromLocalStorageFallback();
-      return fallback || getDefaultSnapshot();
-    }
-
-    const fallback = loadFromLocalStorageFallback();
-    if (fallback) {
-      saveDatabaseToIndexedDB(fallback).catch(() => {});
-      return fallback;
-    }
-    const def = getDefaultSnapshot();
-    saveDatabaseToIndexedDB(def).catch(() => {});
-    return def;
-  } catch {
-    return loadFromLocalStorageFallback() || getDefaultSnapshot();
+  const db = await openIndexedDB();
+  const raw = await new Promise<Partial<PayrollDatabaseSnapshot> | undefined>((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readonly');
+    const request = tx.objectStore(STORE_NAME).get(SNAPSHOT_KEY);
+    tx.oncomplete = () => resolve(request.result);
+    tx.onerror = () => reject(tx.error || new Error('IndexedDB read failed'));
+    tx.onabort = () => reject(tx.error || new Error('IndexedDB read aborted'));
+  });
+  // Only an absent key is a clean install. On errors leave both copies untouched.
+  if (raw === undefined) return loadFromLocalStorageFallback() ?? getDefaultSnapshot();
+  // A tab can close between the synchronous fallback and the IndexedDB commit.
+  let pending: string | null = null;
+  try { pending = window.localStorage.getItem(PENDING_SAVE_KEY); } catch { /* IndexedDB is available */ }
+  if (pending && (!raw?.exportedAt || pending > raw.exportedAt)) {
+    const recovery = loadFromLocalStorageFallback();
+    if (recovery?.exportedAt === pending) return recovery;
   }
+  const snapshot = readPayrollSnapshot(raw);
+  if (raw.version && raw.version !== BUILD_APP_VERSION) {
+    await savePreMigrationSafetySnapshot(raw, raw.version);
+  }
+  return snapshot;
 }
 
-let isWritingSnapshot = false;
+let activeWrite: Promise<void> | undefined;
 let pendingQueuedSnapshot: PayrollDatabaseSnapshot | null = null;
-let pendingWaiters: Array<() => void> = [];
 let debounceTimerId: ReturnType<typeof setTimeout> | null = null;
 let debouncedSnapshot: PayrollDatabaseSnapshot | null = null;
 
@@ -3150,7 +3155,8 @@ async function commitSingleSnapshotToIndexedDB(
     version: BUILD_APP_VERSION,
     exportedAt: new Date().toISOString(),
   };
-  saveToLocalStorageFallback(updated);
+  const fallbackSaved = saveToLocalStorageFallback(updated);
+  if (!window.indexedDB && fallbackSaved) return;
   try {
     const db = await openIndexedDB();
     await new Promise<void>((resolve, reject) => {
@@ -3161,9 +3167,13 @@ async function commitSingleSnapshotToIndexedDB(
       tx.onerror = () => reject(tx.error || new Error('IndexedDB write error'));
       tx.onabort = () => reject(tx.error || new Error('IndexedDB write aborted'));
     });
-  } catch {
-    // در صورت بسته شدن اتصال قبلی، کش اتصال پاک می‌شود تا ذخیره بعدی اتصال تازه باز کند
+    try {
+      if (window.localStorage.getItem(PENDING_SAVE_KEY) === updated.exportedAt)
+        window.localStorage.removeItem(PENDING_SAVE_KEY);
+    } catch { /* The primary transaction already committed. */ }
+  } catch (error) {
     cachedDbPromise = null;
+    throw error;
   }
 }
 
@@ -3172,51 +3182,45 @@ async function commitSingleSnapshotToIndexedDB(
  * - از هم‌پوشانی و بازنویسی داده جدید با داده قدیمی (Write Race Condition) جلوگیری می‌کند
  * - پیش از اتمام کامل تراکنش (tx.oncomplete) وضعیت ذخیره را پایان‌یافته تلقی نمی‌کند
  */
-export async function saveDatabaseToIndexedDB(snapshot: PayrollDatabaseSnapshot): Promise<void> {
+export function saveDatabaseToIndexedDB(snapshot: PayrollDatabaseSnapshot): Promise<void> {
   pendingQueuedSnapshot = snapshot;
+  if (!activeWrite) activeWrite = drainWrites();
+  return activeWrite;
+}
 
-  if (isWritingSnapshot) {
-    return new Promise<void>((resolve) => {
-      pendingWaiters.push(resolve);
-    });
-  }
-
-  isWritingSnapshot = true;
+async function drainWrites(): Promise<void> {
   try {
     while (pendingQueuedSnapshot) {
-      const nextToWrite = pendingQueuedSnapshot;
+      const next = pendingQueuedSnapshot;
       pendingQueuedSnapshot = null;
-      await commitSingleSnapshotToIndexedDB(nextToWrite);
+      try {
+        await commitSingleSnapshotToIndexedDB(next);
+      } catch (error) {
+        // A newer full snapshot supersedes this one, including after a write error.
+        if (!pendingQueuedSnapshot) throw error;
+      }
     }
   } finally {
-    isWritingSnapshot = false;
-    const waiters = pendingWaiters;
-    pendingWaiters = [];
-    for (const resolve of waiters) {
-      resolve();
-    }
+    activeWrite = undefined;
   }
 }
+
+let reportWriteFailure: ((failed: boolean) => void) | undefined;
 
 /**
  * زمان‌بندی ذخیره با Debounce کوتاه جهت جلوگیری از فریز شدن رابط کاربری در ویرایش‌های پی‌درپی
  */
 export function scheduleDatabaseSave(
   snapshot: PayrollDatabaseSnapshot,
-  delayMs = 180
+  delayMs = 180,
+  onFailureChange?: (failed: boolean) => void
 ): void {
+  reportWriteFailure = onFailureChange;
   debouncedSnapshot = snapshot;
   if (debounceTimerId !== null) {
     clearTimeout(debounceTimerId);
   }
-  debounceTimerId = setTimeout(() => {
-    debounceTimerId = null;
-    const snap = debouncedSnapshot;
-    debouncedSnapshot = null;
-    if (snap) {
-      void saveDatabaseToIndexedDB(snap);
-    }
-  }, delayMs);
+  debounceTimerId = setTimeout(flushDatabaseSave, delayMs);
 }
 
 /**
@@ -3230,6 +3234,8 @@ export function flushDatabaseSave(): void {
   if (debouncedSnapshot) {
     const snap = debouncedSnapshot;
     debouncedSnapshot = null;
-    void saveDatabaseToIndexedDB(snap);
+    const report = reportWriteFailure;
+    reportWriteFailure = undefined;
+    void saveDatabaseToIndexedDB(snap).then(() => report?.(false), () => report?.(true));
   }
 }

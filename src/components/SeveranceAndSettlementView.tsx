@@ -1,3 +1,4 @@
+import { resolveSeniorityBase } from '../utils/seniorityBase';
 import React, { useState } from 'react';
 import {
   Award,
@@ -67,18 +68,6 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
     if (cnt?.baseMonthlySalary && cnt.baseMonthlySalary > 0) return cnt.baseMonthlySalary;
     if (emp.agreedBaseMonthly && emp.agreedBaseMonthly > 0) return emp.agreedBaseMonthly;
     return currentLaw.minMonthlyWage;
-  };
-
-  const resolveEmployeeSeniorityMonthly = (emp: Employee): number => {
-    const cnt = resolveEmployeeContract(emp);
-    if (cnt?.method === 'labor_law') {
-      return emp.previousYearsExperience >= 1 ? currentLaw.monthlySeveranceBase : 0;
-    }
-    if (cnt && cnt.seniorityMonthlySalary !== null && cnt.seniorityMonthlySalary !== undefined) {
-      return cnt.seniorityMonthlySalary;
-    }
-    if (emp.agreedSeniorityMonthly !== undefined) return emp.agreedSeniorityMonthly;
-    return emp.previousYearsExperience >= 1 ? currentLaw.monthlySeveranceBase : 0;
   };
 
   const selectedEmployee = employees.find((e) => e.id === selectedEmpId) || employees[0];
@@ -236,7 +225,7 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
               الف) جدول استحقاق و مبالغ «پایه سنوات» کارکنان (خوانده‌شده از قرارداد کاری و قوانین سالانه)
             </h3>
             <p className="text-xs text-slate-500 mt-1">
-              مبنای پایه سنوات هر کارمند به‌صورت خودکار از قرارداد تخصیص‌یافته در بخش «مدیریت قراردادها» و بخشنامه سالانه (سال {toPersianDigits(currentLaw.year)}: {formatToman(currentLaw.monthlySeveranceBase)} تومان) محاسبه می‌شود.
+              پایه سنوات بر اساس سال‌های کامل سابقه در همین کارگاه محاسبه می‌شود. برای سال ۱۴۰۵ جدول تجمیعی کارگاه‌های فاقد طبقه‌بندی و گروه یک مبناست. مبالغ اختصاصی قرارداد اولویت دارند.
             </p>
           </div>
 
@@ -257,8 +246,8 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
                 {employees.map((emp) => {
                   const cnt = resolveEmployeeContract(emp);
                   const eligible = emp.previousYearsExperience >= 1;
-                  const monthlySen = resolveEmployeeSeniorityMonthly(emp);
-                  const dailySen = Math.round(monthlySen / 30);
+                  const { monthlyToman: monthlySen, dailyRial, warning } = resolveSeniorityBase(emp, currentLaw, cnt);
+                  const dailySen = dailyRial != null ? dailyRial / 10 : Math.round(monthlySen / 30);
                   return (
                     <tr key={emp.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                       <td className="py-3 px-3 font-bold text-slate-900 dark:text-white">
@@ -283,10 +272,11 @@ export const SeveranceAndSettlementView: React.FC<SeveranceAndSettlementViewProp
                         )}
                       </td>
                       <td className="py-3 px-3 text-center tabular-nums font-semibold">
-                        {formatToman(dailySen)}
+                        {dailySen.toLocaleString('fa-IR', { maximumFractionDigits: 1 })}
                       </td>
                       <td className="py-3 px-3 text-center font-extrabold tabular-nums text-[#163B6D] dark:text-sky-300">
                         {formatToman(monthlySen)} تومان
+                        {warning && <div className="text-amber-700 text-xs">{warning}</div>}
                       </td>
                     </tr>
                   );

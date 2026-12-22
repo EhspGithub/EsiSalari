@@ -655,8 +655,8 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
       </div>
 
       {filteredPayrolls.length > 0 ? (
-        <div className="pt-1.5">
-          <div className="hidden md:block overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
+        <div className="@container/list pt-1.5">
+          <div className="hidden @min-[54rem]/list:block overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
             <table className="w-full text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
@@ -823,7 +823,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
             </table>
           </div>
 
-          <div className="md:hidden grid grid-cols-1 gap-2">
+          <div className="@min-[54rem]/list:hidden grid grid-cols-1 gap-2">
             {filteredPayrolls.map((p) => {
               const rowKey = getPayslipKey(p);
               const isSelected = selectedPayslipKey === rowKey;
@@ -2154,7 +2154,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
             {/* ردیف ۲: تاریخ صدور فیش (با تقویم شمسی گرافیکی) + ذخیره پیش‌نویس + ویرایش کارکرد و فیش + ثبت نهایی فیش */}
             <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-2.5">
               {onUpdateIssueDate && !workWarning(payroll) && (
-                <div className="flex items-center justify-between sm:justify-start gap-1.5 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
+                <div className="flex flex-wrap items-center justify-between sm:justify-start gap-1.5 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs">
                   <div className="flex items-center gap-1.5 shrink-0">
                     <Calendar className="w-3.5 h-3.5 text-[#163B6D] dark:text-sky-400 shrink-0" />
                     <span className="font-bold text-slate-600 dark:text-slate-300 text-[11px] whitespace-nowrap">
@@ -2445,12 +2445,12 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
             return (
               <div className="payslip-print-header grid grid-cols-12 items-center pb-4 border-b-2 border-slate-300 gap-4">
                 {/* ستون سمت راست */}
-                <div className="col-span-12 sm:col-span-4 flex items-center justify-start">
+                <div className="col-span-12 sm:col-span-4 md:col-span-12 lg:col-span-4 flex items-center justify-start">
                   {logoAlignment === 'right' ? (logoBoxNode || metaBlockNode) : metaBlockNode}
                 </div>
 
                 {/* ستون وسط: عنوان کارگاه (و لوگو در حالت بالا، وسط) */}
-                <div className="col-span-12 sm:col-span-4 text-center space-y-1">
+                <div className="col-span-12 sm:col-span-4 md:col-span-12 lg:col-span-4 text-center space-y-1">
                   {logoAlignment === 'center' && logoBoxNode && (
                     <div className="flex justify-center mb-1.5">{logoBoxNode}</div>
                   )}
@@ -2469,7 +2469,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                 </div>
 
                 {/* ستون سمت چپ */}
-                <div className="col-span-12 sm:col-span-4 flex items-center justify-center sm:justify-end">
+                <div className="col-span-12 sm:col-span-4 md:col-span-12 lg:col-span-4 flex items-center justify-center sm:justify-end">
                   {logoAlignment === 'right'
                     ? logoBoxNode
                       ? metaBlockNode
@@ -2588,14 +2588,14 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
           </div>
 
           {/* بخش ۳ و بخش ۴: جدول حقوق و مزایا (تک‌خطی و فشرده) و جدول کسورات */}
-          <div className="payslip-print-tables-row grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <div className="payslip-print-tables-row grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
             {/* جدول حقوق و مزایا (۴ ستون استاندارد در دسکتاپ بدون اسکرول افقی، ستون سوم دوخطی خوانا) */}
-            <div className="payslip-print-col7 lg:col-span-7 border border-slate-300 rounded-xl overflow-hidden">
+            <div className="payslip-print-col7 xl:col-span-7 border border-slate-300 rounded-xl overflow-hidden">
               <div className="bg-[#133863] text-white text-center py-2 font-bold text-xs sm:text-sm">
                 جدول حقوق و مزایا (مبنا، ضرایب اعمال‌شده و مبلغ نهایی)
               </div>
-              <div className="overflow-x-auto lg:overflow-x-visible payslip-print-scroll">
-                <table className="w-full text-xs border-collapse lg:table-fixed">
+              <div className="overflow-x-auto payslip-print-scroll">
+                <table className="w-full text-xs border-collapse">
                   <thead>
                     <tr className="bg-[#E6EEF8] text-slate-800 border-b border-slate-300">
                       <th className="py-2 px-1 text-center border-l border-slate-300 w-8">ردیف</th>
@@ -2645,7 +2645,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
             </div>
 
             {/* جدول کسورات */}
-            <div className="payslip-print-col5 lg:col-span-5 border border-slate-300 rounded-xl overflow-hidden">
+            <div className="payslip-print-col5 xl:col-span-5 border border-slate-300 rounded-xl overflow-hidden">
               <div className="bg-[#133863] text-white text-center py-2 font-bold text-xs sm:text-sm">
                 جدول کسورات قانونی و قراردادی
               </div>
