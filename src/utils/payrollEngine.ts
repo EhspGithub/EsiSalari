@@ -197,36 +197,54 @@ export function resolveEffectiveEmployeeItemOverride(
 ): EmployeeSalaryItemOverride | undefined {
   if (!overrides || overrides.length === 0) return undefined;
 
-  const forEmpItem = overrides.filter(
-    (ov) => ov.employeeId === employeeId && ov.itemCode === itemCode
-  );
-  if (forEmpItem.length === 0) return undefined;
+  const matching = overrides.filter(ov => ov.employeeId === employeeId && ov.itemCode === itemCode);
+  const annual = matching.filter(ov => ov.year === year);
+  const permanent = matching.find(ov => ov.scopeType === 'permanent' && !ov.excludedYears?.includes(year));
+  const layers = [
+    permanent,
+    annual.find(ov => ov.scopeType === 'year'),
+    annual.find(ov => ov.scopeType === 'range' && (ov.fromMonth ?? 1) <= month && month <= (ov.toMonth ?? 12)),
+    annual.find(ov => ov.scopeType === 'month' && ov.month === month),
+  ];
+  let result: EmployeeSalaryItemOverride | undefined;
+  for (const layer of layers) {
+    if (!layer) continue;
+    result = { ...result, ...layer };
+    if (layer.isActive !== undefined && layer.showInPayslip === undefined) result.showInPayslip = layer.isActive;
+  }
+  return result;
+}
 
-  const matchingYear = forEmpItem.filter((ov) => ov.year === year);
+export function resetSalaryOverrides(
+  overrides: EmployeeSalaryItemOverride[], year: number, employeeIds: Set<string>, itemCode?: string
+): EmployeeSalaryItemOverride[] {
+  return overrides.flatMap(ov => {
+    if (!employeeIds.has(ov.employeeId) || (itemCode && ov.itemCode !== itemCode)) return [ov];
+    // The individual row represents annual settings, not separate month/range edits.
+    if (itemCode && (ov.scopeType === 'month' || ov.scopeType === 'range')) return [ov];
+    if (ov.scopeType !== 'permanent') return ov.year === year ? [] : [ov];
+    if (ov.excludedYears?.includes(year)) return [ov];
+    return [{ ...ov, excludedYears: [...(ov.excludedYears ?? []), year] }];
+  });
+}
 
-  const exactMonth = matchingYear.find((ov) => ov.scopeType === 'month' && ov.month === month);
-  if (exactMonth) return exactMonth;
+export const salaryFlags = ['isInsurable', 'isTaxable', 'applyPartTimeCoefficient',
+  'applyMonthlyWorkCoefficient', 'isActive', 'showInPayslip'] as const;
 
-  const matchingRange = matchingYear.find(
-    (ov) =>
-      ov.scopeType === 'range' &&
-      (ov.fromMonth ?? 1) <= month &&
-      month <= (ov.toMonth ?? 12)
-  );
-  if (matchingRange) return matchingRange;
-
-  const fullYear = matchingYear.find((ov) => ov.scopeType === 'year');
-  if (fullYear) return fullYear;
-
-  const permanentSameYear = matchingYear.find((ov) => ov.scopeType === 'permanent');
-  if (permanentSameYear) return permanentSameYear;
-
-  const permanentAnyYear = forEmpItem.find((ov) => ov.scopeType === 'permanent');
-  if (permanentAnyYear) return permanentAnyYear;
-
-  // اگر تنظیم اختصاصی سالانه در تب سوم ثبت شده باشد (فقط برای scopeType === 'year')
-  const anyYearFullScope = forEmpItem.filter((ov) => ov.scopeType === 'year');
-  return anyYearFullScope.length > 0 ? anyYearFullScope[anyYearFullScope.length - 1] : undefined;
+// Older annual edits copied every checkbox, even when only one option was changed.
+export function inheritCopiedFlags(overrides: EmployeeSalaryItemOverride[], year: number, configs: SalaryItemConfig[]) {
+  return overrides.map(ov => {
+    if (ov.year !== year || ov.scopeType !== 'year' || ov.customAmount === undefined ||
+        ov.ratePercent === undefined || !salaryFlags.every(key => ov[key] !== undefined)) return ov;
+    const base = configs.find(c => c.code === ov.itemCode);
+    if (!base) return ov;
+    const next = { ...ov };
+    for (const key of salaryFlags) {
+      if (key === 'isTaxable' && ov.autoTaxExemptByEmployerDiscretion) continue;
+      if (ov[key] === (base[key] ?? base.isActive)) delete next[key];
+    }
+    return next;
+  });
 }
 
 export const LEGAL_WEEKLY_HOURS = 44;
@@ -1727,22 +1745,14 @@ export function syncEmployeeOverridesForTaxExemptionStatus(params: {
     for (const cfg of itemConfigs) {
       if (!cfg.isTaxable) continue;
       if (handledCodesForActiveYear.has(cfg.code)) continue;
-      const showVal = cfg.showInPayslip !== undefined ? cfg.showInPayslip : cfg.isActive;
       nextOverrides.push({
         id: `ov-${empId}-${cfg.code}-${activeYear}`,
         employeeId: empId,
         itemCode: cfg.code,
         scopeType: 'year',
         year: activeYear,
-        isActive: showVal,
-        showInPayslip: showVal,
-        customAmount: cfg.defaultAmount,
-        ratePercent: cfg.ratePercent ?? null,
-        isInsurable: cfg.isInsurable,
         isTaxable: false,
         autoTaxExemptByEmployerDiscretion: true,
-        applyPartTimeCoefficient: cfg.applyPartTimeCoefficient,
-        applyMonthlyWorkCoefficient: cfg.applyMonthlyWorkCoefficient,
         note: 'عدم شمول مالیات خودکار (معاف با صلاحدید کارفرما)',
         updatedAt: nowDate,
         updatedBy: 'سیستم (صلاحدید کارفرما)',
@@ -2792,6 +2802,33 @@ export function calculateMonthlyPayroll(params: {
     );
   }
 
+  // Describe only paid items and the flags actually used in this period.
+  const paid = earnings.filter(item => item.amount > 0);
+  const explainItems = (key: string, title: string, items: PayslipLineItem[], suffix: string) => {
+    if (!items.length) return;
+    const names = joinPersianList([...new Set(items.map(item => '«' + item.title + '»'))]);
+    pushExplanation({ key, title, category: 'other', tone: 'info', text: names + ' ' + suffix });
+  };
+  if (effectiveInsuranceApplied) {
+    explainItems('insurance_exclusions', 'بیمه سهم کارگر',
+      paid.filter(item => !item.isInsurable && (!['children', 'mission'].includes(item.code) ||
+        itemConfigs.some(cfg => cfg.code === item.code && cfg.isInsurable))),
+      'طبق تنظیمات این دوره در مبنای بیمه منظور نشد و بابت آن حق بیمه‌ای از حقوق شما کسر نشد.');
+  }
+  if (employee.taxExemptionStatus === 'normal') {
+    explainItems('tax_exclusions', 'مالیات اقلام',
+      paid.filter(item => !item.isTaxable && (item.code !== 'mission' ||
+        itemConfigs.some(cfg => cfg.code === item.code && cfg.isTaxable))),
+      'طبق تنظیمات این دوره در درآمد مشمول مالیات شما منظور نشد.');
+  }
+  if (monthlyWorkCoefficient < 1) {
+    explainItems('monthly_exclusions', 'ضریب کارکرد',
+      paid.filter(item => !item.monthlyCoefficientApplied &&
+        (['base_salary', 'seniority_base', 'housing', 'grocery', 'marriage', 'children'].includes(item.code) ||
+          customConfigs.some(cfg => cfg.code === item.code && cfg.category === 'earning'))),
+      'بدون کاهش بابت ضریب کارکرد ماهانه محاسبه شد.');
+  }
+
   // ج) توضیح مزد تعطیل هفتگی جمعه (خط مستقل با رنگ سبز طبق ماده ۶۲ قانون کار)
   if (weeklyFridayRest && weeklyFridayRest.weeklyWorkHours > 0 && weeklyFridayRest.weeklyFridayRestPay > 0) {
     const fridayRestText = weeklyFridayRest.includedInMonthlyBase
@@ -3444,8 +3481,8 @@ export function comparePayrollWithCurrentReferences(params: {
       })`
     );
   }
-  const activeEmpOverrides = (salaryItemOverrides || []).filter(
-    (ov) => ov.employeeId === employee.id
+  const activeEmpOverrides = liveItemConfigs.filter(cfg =>
+    resolveEffectiveEmployeeItemOverride(salaryItemOverrides, employee.id, cfg.code, year, month)
   );
   if (activeEmpOverrides.length > 0) {
     referenceSourcesUsed.push(

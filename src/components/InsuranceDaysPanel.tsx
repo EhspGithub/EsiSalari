@@ -59,6 +59,19 @@ export function InsuranceDaysPanel({ payroll, locked, onChange }: {
         <span>مانده تا پایان ماه {toPersianDigits(remainingDays)} روز</span>
         <span>مجموع {toPersianDigits(ordinaryDays + extraDays)} روز</span>
       </div>
+      {cost > 0 && (
+        <label className="flex items-center gap-2 font-semibold text-sky-900 dark:text-sky-200">
+          <input type="checkbox" className="shrink-0 accent-sky-700" disabled={locked}
+            checked={result.deduction > 0}
+            onChange={e => onChange({
+              ...input,
+              approval: e.target.checked ? {
+                basis: result.approvalBasis, confirmedAt: new Date().toISOString(), permissionVerified: true,
+              } : undefined,
+            })} />
+          احراز شرایط کسر هزینه تکمیل سابقه از حقوق را تأیید می‌کنم
+        </label>
+      )}
       {!locked && (input.ordinaryDays !== undefined || input.extraDays !== undefined) && (
         <button type="button" className="text-sky-700 dark:text-sky-300 underline" onClick={() => onChange()}>بازگشت به روزهای پیشنهادی</button>
       )}

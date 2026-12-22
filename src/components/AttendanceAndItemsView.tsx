@@ -4157,32 +4157,10 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               <span>{livePayroll.insuranceCompletion ? 'حق بیمه کارکرد عادی' : 'بیمه سهم کارگر (۷٪)'}</span>
               <span className="tabular-nums">{formatToman(livePayroll.workerInsurance)} تومان</span>
             </div>
-            {!!livePayroll.insuranceCompletion?.cost && (!isLocked || !!livePayroll.insuranceCompletion.deduction) && (
+            {!!livePayroll.insuranceCompletion?.deduction && (
               <div className="flex flex-wrap justify-between gap-1 items-center text-rose-600 font-semibold">
-                {!!livePayroll.insuranceCompletion.deduction && <>
-                  <span>حق بیمه تکمیل سابقه</span>
-                  <span>{formatToman(livePayroll.insuranceCompletion.deduction)} تومان</span>
-                </>}
-                {!isLocked && (
-                  <button type="button" className="text-sky-700 dark:text-sky-300 text-[11px] py-1 underline"
-                    onClick={() => {
-                      const result = livePayroll.insuranceCompletion;
-                      if (!result) return;
-                      if (!result.deduction && !window.confirm(
-                        'آیا مجاز بودن کسر کل هزینه را احراز کرده‌اید و کسر ' + formatToman(result.cost) +
-                        ' تومان بابت تکمیل سابقه این ماه را تأیید می‌کنید؟'
-                      )) return;
-                      const approval = result.deduction ? undefined : {
-                        basis: result.approvalBasis, confirmedAt: new Date().toISOString(), permissionVerified: true,
-                      };
-                      updateDraft(prev => ({
-                        ...prev,
-                        insuranceCompletion: { ...prev.insuranceCompletion, approval },
-                      }));
-                    }}>
-                    {livePayroll.insuranceCompletion.deduction ? 'لغو کسر' : 'اعمال هزینه تکمیل سابقه در فیش'}
-                  </button>
-                )}
+                <span>حق بیمه تکمیل سابقه</span>
+                <span>{formatToman(livePayroll.insuranceCompletion.deduction)} تومان</span>
               </div>
             )}
             <div className="flex justify-between text-rose-600 font-semibold">

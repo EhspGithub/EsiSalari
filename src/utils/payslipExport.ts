@@ -3,7 +3,7 @@ import { jsPDF } from 'jspdf';
 import { CalculatedPayrollResult, PayslipStampAlignment } from '../types/payroll';
 import { formatToman, getMonthName, toPersianDigits } from './numberToPersianWords';
 import { getShiftRotationLabel, splitPersianFullName } from './payrollEngine';
-import { buildUnifiedPayslipNotes, PeriodReportSummary } from './payslipHelpers';
+import { payrollFooterNotes, PeriodReportSummary } from './payslipHelpers';
 
 export type PayslipSaveStatus = 'saved' | 'cancelled';
 export type PayslipPageOrientation = 'portrait' | 'landscape';
@@ -915,11 +915,7 @@ export function buildStandalonePayslipBodyHtml(
     ).toFixed(2)
   );
 
-  const unifiedNotes = buildUnifiedPayslipNotes(
-    payroll.dynamicExplanations,
-    attendance.description,
-    attendance.syncedAutoNotes
-  );
+  const unifiedNotes = payrollFooterNotes(payroll);
 
   const earningsRowsHtml = payroll.earnings
     .map((item, idx) => {

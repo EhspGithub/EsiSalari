@@ -58,7 +58,7 @@ import {
   normalizeIranianMobile,
   renderPayrollSmsTemplate,
 } from '../utils/smsService';
-import { buildUnifiedPayslipNotes } from '../utils/payslipHelpers';
+import { payrollFooterNotes } from '../utils/payslipHelpers';
 import {
   downloadPayslipHtml,
   downloadPayslipPdf,
@@ -1966,11 +1966,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
     }
   };
 
-  const unifiedNotes = buildUnifiedPayslipNotes(
-    payroll.dynamicExplanations,
-    attendance.description,
-    attendance.syncedAutoNotes
-  );
+  const unifiedNotes = payrollFooterNotes(payroll);
 
   const renderEmployerSignatureBlock = () => (
     <div className="inline-flex flex-col items-center justify-end gap-1.5 min-h-[76px] p-2">

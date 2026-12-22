@@ -78,6 +78,7 @@ import {
   resolveContractForPeriod,
   resolveSalaryItemConfigsForYear,
   syncEmployeeOverridesForTaxExemptionStatus,
+  resetSalaryOverrides, inheritCopiedFlags,
 } from './utils/payrollEngine';
 import { formatToman, getMonthName, toPersianDigits } from './utils/numberToPersianWords';
 import {
@@ -1753,6 +1754,8 @@ export default function App() {
   const handleSyncYearConfigsFromLaw = (year: number, syncedConfigs: SalaryItemConfig[]) => {
     setDb((prev) => ({
       ...prev,
+      salaryItemOverrides: inheritCopiedFlags(prev.salaryItemOverrides, year,
+        prev.salaryItemConfigsByYear?.[year] ?? prev.salaryItemConfigs),
       salaryItemConfigs: year === selectedYear ? syncedConfigs : prev.salaryItemConfigs,
       salaryItemConfigsByYear: {
         ...(prev.salaryItemConfigsByYear || {}),
@@ -2688,6 +2691,11 @@ export default function App() {
               onAddConfig={handleAddSalaryItemConfig}
               onDeleteConfig={handleDeleteSalaryItemConfig}
               onSaveBulkOverrides={handleSaveBulkOverrides}
+              onResetOverrides={(year, ids, log, code) => setDb(prev => ({
+                ...prev,
+                salaryItemOverrides: resetSalaryOverrides(prev.salaryItemOverrides, year, ids, code),
+                salarySettingsAuditLogs: [log, ...prev.salarySettingsAuditLogs].slice(0, 150),
+              }))}
               onDeleteOverride={handleDeleteOverride}
               onSyncYearConfigsFromLaw={handleSyncYearConfigsFromLaw}
               onSaveEmployeeWorkHours={handleSaveEmployeeWorkHours}
