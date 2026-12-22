@@ -1513,7 +1513,7 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
           <div className="text-[11px] font-bold text-slate-600 dark:text-slate-400 whitespace-nowrap truncate">
             جمع تسهیلات پرداخت‌شده
           </div>
-          <div className="mt-1 flex items-baseline gap-1 whitespace-nowrap">
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-1 gap-y-0 [overflow-wrap:anywhere]">
             <span className="text-sm sm:text-base font-extrabold tabular-nums text-[#163B6D] dark:text-sky-300">
               {formatToman(globalStats.totalGranted)}
             </span>
@@ -1524,7 +1524,7 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
           <div className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300 whitespace-nowrap truncate">
             جمع کسرشده از حقوق
           </div>
-          <div className="mt-1 flex items-baseline gap-1 whitespace-nowrap">
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-1 gap-y-0 [overflow-wrap:anywhere]">
             <span className="text-sm sm:text-base font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400">
               {formatToman(globalStats.totalDeducted)}
             </span>
@@ -1535,7 +1535,7 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
           <div className="text-[11px] font-bold text-rose-800 dark:text-rose-300 whitespace-nowrap truncate">
             مانده بدهی پرسنل
           </div>
-          <div className="mt-1 flex items-baseline gap-1 whitespace-nowrap">
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-1 gap-y-0 [overflow-wrap:anywhere]">
             <span className="text-sm sm:text-base font-extrabold tabular-nums text-rose-700 dark:text-rose-400">
               {formatToman(globalStats.totalRemaining)}
             </span>
@@ -1546,7 +1546,7 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
           <div className="text-[11px] font-bold text-amber-800 dark:text-amber-300 whitespace-nowrap truncate">
             اقساط سررسیدشده
           </div>
-          <div className="mt-1 flex items-baseline gap-1 whitespace-nowrap">
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-1 gap-y-0 [overflow-wrap:anywhere]">
             <span className="text-sm sm:text-base font-extrabold tabular-nums text-amber-700 dark:text-amber-400">
               {toPersianDigits(globalStats.dueOrOverdueCount)}
             </span>

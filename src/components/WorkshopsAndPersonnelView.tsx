@@ -1,3 +1,4 @@
+import { resolveSeniorityBase } from '../utils/seniorityBase';
 import { InsuranceCompletionToggle } from './InsuranceCompletionToggle';
 import { ArchiveButton, ArchiveTrigger } from './ArchiveButton';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -915,6 +916,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
     : null;
 
   const selectedFormContract = contracts.find((c) => c.id === empForm.currentContractId);
+  const seniorityPreview = resolveSeniorityBase(empForm, currentLaw, selectedFormContract);
 
   const activeInlineHistoryEntry: EmployeeContractAssignment | null = useMemo(() => {
     if (!liveEditingEmployee) return null;
@@ -1644,7 +1646,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold mb-1">سابقه کار قبلی (سال)</label>
+                    <label className="block text-xs font-bold mb-1">سابقه در همین کارگاه (سال)</label>
                     <SmartNumberInput
                       allowDecimal={true}
                       min={0}
@@ -1656,9 +1658,19 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                           previousYearsExperience: Math.max(0, val),
                         })
                       }
-                      ariaLabel="سابقه کار قبلی (سال)"
+                      ariaLabel="سابقه در همین کارگاه (سال)"
                       className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs tabular-nums"
                     />
+                    {currentLaw.year === 1405 && (
+                      <div className="mt-1 text-[11px] leading-5 text-slate-600 dark:text-slate-300" aria-live="polite">
+                        {seniorityPreview.warning ? <span className="text-amber-700">{seniorityPreview.warning}</span> : <>
+                          {seniorityPreview.dailyRial != null
+                            ? 'پایه سنوات تجمیعی روزانه ' + formatToman(seniorityPreview.dailyRial) + ' ریال'
+                            : 'پایه سنوات مبنا'}
+                          {' · ۳۰ روز ' + formatToman(seniorityPreview.monthlyToman) + ' تومان'}
+                        </>}
+                      </div>
+                    )}
                   </div>
 
                   <div>
@@ -3014,10 +3026,10 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
             )}
           </div>
         ) : (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 sm:p-5 space-y-4">
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 @container/list p-3.5 sm:p-5 space-y-4">
           {/* فیلتر جستجو (ردیف مستقل در موبایل) + کارگاه و وضعیت پرسنل (در یک ردیف کنار هم در موبایل) */}
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5">
-            <div className="flex items-center gap-2 min-w-0 flex-1 w-full">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 min-w-0 flex-[1_1_20rem] w-full">
               <div className="relative flex-1 min-w-0">
                 <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
                 <input
@@ -3031,7 +3043,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
               <ArchiveTrigger/>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 w-full md:w-auto md:flex md:items-center md:gap-2.5">
+            <div className="grid grid-cols-2 gap-2 w-full md:w-auto max-w-full md:flex md:items-center md:gap-2.5">
               <select
                 aria-label="فیلتر کارگاه"
                 value={workshopFilter}
@@ -3082,7 +3094,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
           </div>
 
           {/* جدول دسکتاپ پرسنل با ستون اول کد پرسنلی و ستون دوم نام و نام خانوادگی یکپارچه (همراه با سمت و کد ملی در زیر نام) */}
-          <div className="hidden md:block overflow-x-auto">
+          <div className="hidden @min-[54rem]/list:block overflow-x-auto">
             <table className="w-full text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
@@ -3216,7 +3228,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
           </div>
 
           {/* نمای کارت موبایل برای پرسنل (بدون اسکرول افقی) */}
-          <div className="md:hidden space-y-3">
+          <div className="@min-[54rem]/list:hidden space-y-3">
             {filteredEmployees.map((emp) => {
               const ws = workshops.find((w) => w.id === emp.workshopId);
               const cnt = contracts.find((c) => c.id === emp.currentContractId);
@@ -3280,7 +3292,7 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
                       <strong>{toPersianDigits(emp.childrenCount)}</strong>
                     </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5 [&>button]:justify-center sm:min-w-[220px] pt-2 border-t border-slate-200 dark:border-slate-700">
+                  <div className="grid grid-cols-2 gap-1.5 [&>button]:justify-center [&>button]:min-h-10 sm:min-w-[220px] pt-2 border-t border-slate-200 dark:border-slate-700">
                     <button
                       type="button"
                       onClick={() => openEditEmployeeForm(emp)}
@@ -3325,8 +3337,8 @@ export const WorkshopsAndPersonnelView: React.FC<WorkshopsAndPersonnelViewProps>
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
           <div className="lg:col-span-7 space-y-3.5 min-w-0">
             {/* نوار جستجو و فیلتر کارگاه‌ها */}
-            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2 min-w-0 flex-1 w-full">
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 min-w-0 flex-[1_1_19rem] w-full">
                 <div className="relative flex-1 min-w-0">
                   <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2" />
                   <input

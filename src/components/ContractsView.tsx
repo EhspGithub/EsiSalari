@@ -525,7 +525,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
 
       {/* جستجو و جدول مدیریت قراردادها (نمایش در حالت لیست) */}
       {!showFormModal && !previewContract && !connectedContract && (
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-5 no-print">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 @container/list p-6 space-y-5 no-print">
         <div className="flex items-center gap-2 min-w-0 flex-1 w-full">
           <div className="relative flex-1 min-w-0">
             <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2" />
@@ -541,7 +541,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
         </div>
 
         {/* جدول دسکتاپ قراردادها */}
-        <div className="hidden md:block overflow-x-auto">
+        <div className="hidden @min-[55rem]/list:block overflow-x-auto">
           <table className="w-full text-xs border-collapse">
             <thead>
               <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
@@ -686,7 +686,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
         </div>
 
         {/* نمای کارت موبایل قراردادها */}
-        <div className="md:hidden space-y-3">
+        <div className="@min-[55rem]/list:hidden space-y-3">
           {filteredContracts.map((cnt) => {
             const yearLaw = annualLaws[cnt.referenceYear] || defaultLaw;
             const effectiveBase =
@@ -741,7 +741,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                     </button>
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center justify-center gap-1 gap-1.5 pt-2 border-t border-slate-200 dark:border-slate-700">
+                <div className="flex flex-wrap items-center justify-center gap-1.5 [&>button]:min-h-10 [&>button]:min-w-10 pt-2 border-t border-slate-200 dark:border-slate-700">
                   <button
                     onClick={() => setPreviewContract(cnt)}
                     className="px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
@@ -758,6 +758,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                   </button>
                   <button
                     onClick={() => onToggleContractActive(cnt.id)}
+                    aria-label={cnt.isActive ? "غیرفعال کردن قرارداد" : "فعال کردن قرارداد"}
                     className="p-1.5 rounded-lg text-amber-600 bg-amber-50 cursor-pointer"
                   >
                     <Power className="w-4 h-4" />
@@ -765,6 +766,7 @@ export const ContractsView: React.FC<ContractsViewProps> = ({
                   <ArchiveButton collection="contracts" id={cnt.id} label={cnt.title}/>
                   <button
                     onClick={() => handleAttemptDelete(cnt)}
+                    aria-label="حذف قرارداد"
                     className="p-1.5 rounded-lg text-rose-600 bg-rose-50 cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />

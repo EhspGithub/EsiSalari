@@ -852,7 +852,15 @@ export interface PayrollExplanationItem {
   tone?: 'default' | 'green' | 'info' | 'warning';
 }
 
+export interface SeniorityBase {
+  monthlyToman: number;
+  dailyRial?: number;
+  years: number;
+  warning?: string;
+}
+
 export interface CalculatedPayrollResult {
+  seniorityBaseSnapshot?: SeniorityBase;
   equivalentInsuranceDays?: number;
   insuranceCompletion?: InsuranceCompletion;
   employee: Employee;

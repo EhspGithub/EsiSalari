@@ -1526,7 +1526,7 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
         </div>
 
         {/* نوار وضعیت آخرین بروزرسانی و مشخصات بخشنامه */}
-        <div className="mt-3.5 pt-3 border-t border-white/15 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+        <div className="mt-3.5 pt-3 border-t border-white/15 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-1 min-[860px]:grid-cols-2 2xl:grid-cols-4 gap-2.5 text-xs">
           <div className="flex items-center gap-2 bg-white/95 dark:bg-slate-900/90 text-slate-800 dark:text-slate-100 border border-white/20 px-3 py-2 rounded-xl">
             <Clock className="w-3.5 h-3.5 text-[#163B6D] dark:text-amber-400 shrink-0" />
             <span className="text-slate-500 dark:text-slate-400">آخرین بروزرسانی:</span>
@@ -1540,6 +1540,7 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
             <span className="text-slate-500 dark:text-slate-400 shrink-0">شماره بخشنامه:</span>
             <input
               type="text"
+              aria-label="شماره بخشنامه"
               value={formLaw.circularNumber || ''}
               onChange={(e) => {
                 setFormLaw({ ...formLaw, circularNumber: e.target.value, entryStatus: 'manual_entry' });
@@ -1554,6 +1555,7 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
             <span className="text-slate-500 dark:text-slate-400 shrink-0">تاریخ اعتبار:</span>
             <input
               type="text"
+              aria-label="تاریخ اعتبار"
               value={formLaw.effectiveDate || ''}
               onChange={(e) => {
                 setFormLaw({ ...formLaw, effectiveDate: e.target.value, entryStatus: 'manual_entry' });
@@ -1568,6 +1570,7 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
             <span className="text-slate-500 dark:text-slate-400 shrink-0">مرجع مصوب:</span>
             <input
               type="text"
+              aria-label="مرجع مصوب"
               value={formLaw.sourceReference || ''}
               onChange={(e) => {
                 setFormLaw({ ...formLaw, sourceReference: e.target.value, entryStatus: 'manual_entry' });
@@ -1670,7 +1673,7 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
                 <th className="py-3 px-3 w-64">عنوان آیتم قانونی</th>
                 <th className="py-3 px-3 w-72">مقدار / ضابطه سال {toPersianDigits(activeYear)}</th>
                 <th className="py-3 px-3 w-28">واحد</th>
-                <th className="py-3 px-3">مستند قانونی یا منبع</th>
+                <th className="py-3 px-3 min-w-52">مستند قانونی یا منبع</th>
                 <th className="py-3 px-3 w-28 text-center">تاریخ اعتبار</th>
                 <th className="py-3 px-3 w-44 text-center">وضعیت ثبت</th>
                 <th className="py-3 px-3 w-28 text-center">آخرین بروزرسانی</th>
@@ -1752,7 +1755,9 @@ export const LawsCenterView: React.FC<LawsCenterViewProps> = ({
                       <td className="py-2.5 px-3 text-slate-600 dark:text-slate-300">
                         <input
                           type="text"
-                          value={rowMeta?.source || row.defaultSource}
+                          aria-label={'منبع ' + row.title}
+                          title={rowMeta?.source ?? row.defaultSource}
+                          value={rowMeta?.source ?? row.defaultSource}
                           onChange={(e) => {
                             const nowDate = getNowPersianDateTime();
                             setFormLaw({

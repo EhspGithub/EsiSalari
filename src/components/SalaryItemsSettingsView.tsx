@@ -1,3 +1,4 @@
+import { resolveSeniorityBase } from '../utils/seniorityBase';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -630,6 +631,13 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
     [contracts, selectedPerson]
   );
 
+  const personBaseAmount = (cfg: SalaryItemConfig) => {
+    if (cfg.code !== 'seniority_base' || !selectedPerson || !currentYearLaw || cfg.useCustomAmountOverride)
+      return cfg.defaultAmount;
+    const rule = selectedPersonContract?.itemRules?.find(item => item.code === cfg.code);
+    return resolveSeniorityBase(selectedPerson, currentYearLaw, selectedPersonContract, rule?.customAmount).monthlyToman;
+  };
+
   // یافتن override اختصاصی یک کارمند برای یک آیتم مشخص
   const getPersonOverrideForItem = (empId: string, itemCode: string) => {
     return resolveEffectiveEmployeeItemOverride(overrides, empId, itemCode, selectedYear, 0);
@@ -676,7 +684,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
       if (patch[key] === (inherited?.[key] ?? baseCfg[key])) delete record[key];
       else record[key] = patch[key];
     }
-    if (patch.customAmount !== undefined && patch.customAmount !== (existing?.customAmount ?? baseCfg.defaultAmount))
+    if (patch.customAmount !== undefined && patch.customAmount !== (existing?.customAmount ?? personBaseAmount(baseCfg)))
       record.customAmount = patch.customAmount;
     if (patch.ratePercent !== undefined && patch.ratePercent !== (existing?.ratePercent ?? baseCfg.ratePercent ?? 0))
       record.ratePercent = patch.ratePercent;
@@ -1725,7 +1733,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                 const effectiveAmount =
                   personOv?.customAmount !== undefined && personOv.customAmount !== null
                     ? personOv.customAmount
-                    : baseItem.defaultAmount;
+                    : personBaseAmount(baseItem);
                 const effectiveRate =
                   personOv?.ratePercent !== undefined && personOv.ratePercent !== null
                     ? personOv.ratePercent
@@ -1952,7 +1960,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                       const effectiveAmount =
                         personOv?.customAmount !== undefined && personOv.customAmount !== null
                           ? personOv.customAmount
-                          : baseItem.defaultAmount;
+                          : personBaseAmount(baseItem);
                       const effectiveRate =
                         personOv?.ratePercent !== undefined && personOv.ratePercent !== null
                           ? personOv.ratePercent

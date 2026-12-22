@@ -278,6 +278,7 @@ export const AutoUpdateSettingsView: React.FC<AutoUpdateSettingsViewProps> = ({
 
   const handleRestorePreMigrationBackup = async () => {
     if (isRestoringRollback || !preMigrationMeta) return;
+    if (!window.confirm('بازیابی نسخه پیش از ارتقا جایگزین اطلاعات فعلی همه کارگاه‌ها می‌شود. ادامه می‌دهید؟')) return;
     setIsRestoringRollback(true);
     setErrorMessage(null);
     setFeedbackMessage(null);
