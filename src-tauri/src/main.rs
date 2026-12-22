@@ -1,5 +1,6 @@
-mod payroll;
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod payroll;
 
 use base64::{engine::general_purpose, Engine as _};
 use rfd::FileDialog;
