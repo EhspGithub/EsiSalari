@@ -456,6 +456,7 @@ export interface SalaryItemConfig {
 export type SalaryOverrideScopeType = 'month' | 'year' | 'range' | 'permanent';
 
 export interface EmployeeSalaryItemOverride {
+  excludedYears?: number[]; // سال‌هایی که تنظیم دائمی به حالت عمومی بازگشته است
   id: string;
   employeeId: string;
   itemCode: string;

@@ -39,6 +39,9 @@ import {
 } from '../types/payroll';
 import { formatToman, toPersianDigits } from '../utils/numberToPersianWords';
 import {
+  inheritCopiedFlags,
+  resolveEffectiveEmployeeItemOverride,
+  salaryFlags,
   calculateMonthlyDutyHours,
   computeEmployeeWorkHourRates,
   syncSalaryItemConfigsFromAnnualLaw,
@@ -63,6 +66,7 @@ interface SalaryItemsSettingsViewProps {
     updatedGlobalConfigs: SalaryItemConfig[] | null,
     logEntry: SalarySettingsAuditLog
   ) => void;
+  onResetOverrides: (year: number, ids: Set<string>, log: SalarySettingsAuditLog, code?: string) => void;
   onDeleteOverride: (overrideId: string) => void;
   onSyncYearConfigsFromLaw?: (year: number, syncedConfigs: SalaryItemConfig[]) => void;
   onSaveEmployeeWorkHours?: (employeeId: string, workHoursConfig: EmployeeWorkHoursConfig) => void;
@@ -113,6 +117,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
   onAddConfig,
   onDeleteConfig,
   onSaveBulkOverrides,
+  onResetOverrides,
   onDeleteOverride,
   onSyncYearConfigsFromLaw,
   onSaveEmployeeWorkHours,
@@ -145,7 +150,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
   }, [annualLaws, activeYear]);
 
   // کانفیگ‌های سال انتخاب‌شده در تب ۱
-  const currentYearConfigs = useMemo(() => {
+  const savedYearConfigs = useMemo(() => {
     const yearList = salaryItemConfigsByYear?.[selectedYear];
     const baseList = Array.isArray(yearList) && yearList.length > 0 ? yearList : configs;
     return baseList.map((c) => ({
@@ -153,6 +158,26 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
       showInPayslip: c.showInPayslip !== undefined ? c.showInPayslip : c.isActive,
     }));
   }, [salaryItemConfigsByYear, selectedYear, configs]);
+
+  const [draftFlags, setDraftFlags] = useState<Record<string, Partial<SalaryItemConfig>>>({});
+  const draftKey = (id: string) => selectedYear + ':' + id;
+  const hasChanges = savedYearConfigs.some(item => draftFlags[draftKey(item.id)]);
+  const currentYearConfigs = activeTab === 'tab1_global_items' && hasChanges
+    ? savedYearConfigs.map(item => ({ ...item, ...draftFlags[draftKey(item.id)] }))
+    : savedYearConfigs;
+
+  const clearDraft = (items: SalaryItemConfig[]) => setDraftFlags(prev => {
+    const next = { ...prev };
+    for (const item of items) delete next[draftKey(item.id)];
+    return next;
+  });
+
+  const saveFlags = () => {
+    if (onSyncYearConfigsFromLaw) onSyncYearConfigsFromLaw(selectedYear, currentYearConfigs);
+    else currentYearConfigs.filter(item => draftFlags[draftKey(item.id)]).forEach(onUpdateConfig);
+    clearDraft(currentYearConfigs);
+    showToast('success', 'تغییرات عمومی ذخیره شد. تنظیمات اختصاصی اشخاص حفظ شد.');
+  };
 
   const currentYearLaw = annualLaws[selectedYear];
 
@@ -196,7 +221,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
       return;
     }
 
-    const synced = syncSalaryItemConfigsFromAnnualLaw(currentYearConfigs, targetLaw);
+    const synced = syncSalaryItemConfigsFromAnnualLaw(savedYearConfigs, targetLaw);
     if (onSyncYearConfigsFromLaw) {
       onSyncYearConfigsFromLaw(selectedYear, synced);
     } else {
@@ -225,17 +250,20 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
         ? !(item.showInPayslip !== undefined ? item.showInPayslip : item.isActive)
         : !item[field];
 
-    const updated: SalaryItemConfig = {
-      ...item,
-      [field]: nextVal,
-      ...(field === 'showInPayslip' ? { isActive: nextVal, showInPayslip: nextVal } : {}),
-    };
-
-    onUpdateConfig(updated);
-    if (onSyncYearConfigsFromLaw) {
-      const nextList = currentYearConfigs.map((c) => (c.id === item.id ? updated : c));
-      onSyncYearConfigsFromLaw(selectedYear, nextList);
-    }
+    const key = draftKey(item.id);
+    setDraftFlags(prev => {
+      const next = { ...prev };
+      const flags = { ...prev[key], [field]: nextVal };
+      const saved = savedYearConfigs.find(c => c.id === item.id);
+      if (saved?.[field] === nextVal) delete flags[field];
+      if (field === 'showInPayslip') {
+        if (flags.showInPayslip === undefined) delete flags.isActive;
+        else flags.isActive = nextVal;
+      }
+      if (Object.keys(flags).length) next[key] = flags;
+      else delete next[key];
+      return next;
+    });
   };
 
   const handleSaveGlobalItemModal = () => {
@@ -254,9 +282,10 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
       showInPayslip: showVal,
     };
 
-    onUpdateConfig(normalized);
+    clearDraft([normalized]);
+    if (!onSyncYearConfigsFromLaw) onUpdateConfig(normalized);
     if (onSyncYearConfigsFromLaw) {
-      const nextList = currentYearConfigs.map((c) =>
+      const nextList = savedYearConfigs.map((c) =>
         c.id === normalized.id ? normalized : c
       );
       onSyncYearConfigsFromLaw(selectedYear, nextList);
@@ -293,7 +322,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
 
     onAddConfig(created);
     if (onSyncYearConfigsFromLaw) {
-      onSyncYearConfigsFromLaw(selectedYear, [...currentYearConfigs, created]);
+      onSyncYearConfigsFromLaw(selectedYear, [...savedYearConfigs, created]);
     }
     setShowNewItemModal(false);
     setNewItemDraft({
@@ -603,14 +632,21 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
 
   // یافتن override اختصاصی یک کارمند برای یک آیتم مشخص
   const getPersonOverrideForItem = (empId: string, itemCode: string) => {
-    const matchingForYear = overrides.find(
-      (ov) =>
-        ov.employeeId === empId &&
-        ov.itemCode === itemCode &&
-        (ov.year === selectedYear || ov.scopeType === 'permanent')
-    );
-    if (matchingForYear) return matchingForYear;
-    return overrides.find((ov) => ov.employeeId === empId && ov.itemCode === itemCode);
+    return resolveEffectiveEmployeeItemOverride(overrides, empId, itemCode, selectedYear, 0);
+  };
+
+  const resetPeople = (ids: Set<string>, code?: string) => {
+    const yearLabel = 'سال مالی ' + toPersianDigits(selectedYear);
+    if (!code && !window.confirm('تنظیمات اختصاصی حقوق و مزایا، از جمله مبلغ و نرخ، برای همه اشخاص در تمام کارگاه‌ها در ' +
+      yearLabel + ' به تنظیمات ذخیره‌شده تب «حقوق و مزایا» برمی‌گردد. پس از آن می‌توانید هر شخص را دوباره شخصی‌سازی کنید. ادامه می‌دهید؟')) return;
+    onResetOverrides(selectedYear, ids, {
+      id: 'log-' + Date.now(), actor: 'مدیر سیستم', timestamp: new Date().toLocaleDateString('fa-IR'),
+      affectedEmployeeCount: ids.size, timeScopeLabel: yearLabel,
+      targetScopeLabel: code ? selectedPerson?.fullName ?? code : 'همه اشخاص',
+      summary: 'بازگشت به تنظیمات عمومی حقوق و مزایا' + (code ? ' (' + code + ')' : ''),
+    }, code);
+    setEditingPersonItem(null);
+    showToast('success', 'تنظیمات عمومی حقوق و مزایا اعمال شد.');
   };
 
   const upsertPersonOverride = (
@@ -625,67 +661,31 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
       day: '2-digit',
     }).format(new Date());
 
-    const showVal =
-      patch.showInPayslip !== undefined
-        ? patch.showInPayslip
-        : patch.isActive !== undefined
-        ? patch.isActive
-        : existing?.showInPayslip !== undefined
-        ? existing.showInPayslip
-        : existing?.isActive !== undefined
-        ? existing.isActive
-        : baseCfg.showInPayslip !== undefined
-        ? baseCfg.showInPayslip
-        : baseCfg.isActive;
-
+    const annual = overrides.find(ov => ov.employeeId === emp.id && ov.itemCode === baseCfg.code &&
+      ov.year === selectedYear && ov.scopeType === 'year');
+    const inherited = overrides.find(ov => ov.employeeId === emp.id && ov.itemCode === baseCfg.code &&
+      ov.scopeType === 'permanent' && !ov.excludedYears?.includes(selectedYear));
     const record: EmployeeSalaryItemOverride = {
-      id: existing?.id || `ov-${emp.id}-${baseCfg.code}-${selectedYear}`,
-      employeeId: emp.id,
-      itemCode: baseCfg.code,
-      scopeType: 'year',
-      year: selectedYear,
-      isActive: showVal,
-      showInPayslip: showVal,
-      customAmount:
-        patch.customAmount !== undefined
-          ? patch.customAmount
-          : existing?.customAmount !== undefined
-          ? existing.customAmount
-          : baseCfg.defaultAmount,
-      ratePercent:
-        patch.ratePercent !== undefined
-          ? patch.ratePercent
-          : existing?.ratePercent !== undefined
-          ? existing.ratePercent
-          : baseCfg.ratePercent ?? null,
-      isInsurable:
-        patch.isInsurable !== undefined
-          ? patch.isInsurable
-          : existing?.isInsurable !== undefined
-          ? existing.isInsurable
-          : baseCfg.isInsurable,
-      applyPartTimeCoefficient:
-        patch.applyPartTimeCoefficient !== undefined
-          ? patch.applyPartTimeCoefficient
-          : existing?.applyPartTimeCoefficient !== undefined
-          ? existing.applyPartTimeCoefficient
-          : baseCfg.applyPartTimeCoefficient,
-      applyMonthlyWorkCoefficient:
-        patch.applyMonthlyWorkCoefficient !== undefined
-          ? patch.applyMonthlyWorkCoefficient
-          : existing?.applyMonthlyWorkCoefficient !== undefined
-          ? existing.applyMonthlyWorkCoefficient
-          : baseCfg.applyMonthlyWorkCoefficient,
-      isTaxable:
-        patch.isTaxable !== undefined
-          ? patch.isTaxable
-          : existing?.isTaxable !== undefined
-          ? existing.isTaxable
-          : baseCfg.isTaxable,
-      note: patch.note !== undefined ? patch.note : existing?.note || '',
-      updatedAt: nowDate,
-      updatedBy: 'مدیر سیستم',
+      ...(annual && inheritCopiedFlags([annual], selectedYear, [baseCfg])[0]),
+      id: annual?.id ?? ('ov-' + emp.id + '-' + baseCfg.code + '-' + selectedYear),
+      employeeId: emp.id, itemCode: baseCfg.code, scopeType: 'year', year: selectedYear,
+      updatedAt: nowDate, updatedBy: 'مدیر سیستم',
     };
+    for (const key of salaryFlags) {
+      if (patch[key] === undefined || (key === 'isTaxable' && emp.taxExemptionStatus === 'employer_discretion')) continue;
+      if (patch[key] === (inherited?.[key] ?? baseCfg[key])) delete record[key];
+      else record[key] = patch[key];
+    }
+    if (patch.customAmount !== undefined && patch.customAmount !== (existing?.customAmount ?? baseCfg.defaultAmount))
+      record.customAmount = patch.customAmount;
+    if (patch.ratePercent !== undefined && patch.ratePercent !== (existing?.ratePercent ?? baseCfg.ratePercent ?? 0))
+      record.ratePercent = patch.ratePercent;
+    if (patch.note !== undefined) record.note = patch.note;
+    if (!salaryFlags.some(key => record[key] !== undefined) && record.customAmount == null &&
+        record.ratePercent == null && !record.note) {
+      if (annual) onDeleteOverride(annual.id);
+      return;
+    }
 
     const logEntry: SalarySettingsAuditLog = {
       id: `log-${Date.now()}`,
@@ -703,11 +703,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
   const handleRevertPersonOverride = (emp: Employee, baseCfg: SalaryItemConfig) => {
     const existing = getPersonOverrideForItem(emp.id, baseCfg.code);
     if (!existing) return;
-    onDeleteOverride(existing.id);
-    showToast(
-      'success',
-      `تنظیم اختصاصی آیتم «${baseCfg.title}» برای «${emp.fullName}» حذف شد و به تنظیم عمومی تب اول بازگشت.`
-    );
+    resetPeople(new Set([emp.id]), baseCfg.code);
   };
 
   // شمارنده آیتم‌های اختصاصی کارمند انتخاب‌شده در تب ۳
@@ -839,6 +835,11 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>بارگذاری قوانین و نرخ‌ها از منوی مرجع قوانین</span>
+              </button>
+
+              <button type="button" onClick={saveFlags} disabled={!hasChanges}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black bg-indigo-600 text-white disabled:opacity-50">
+                <Save className="w-4 h-4" /> ذخیره تغییرات
               </button>
 
               {/* چک‌باکس نمایش توضیحات در تب اول */}
@@ -1153,7 +1154,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                                   if (onSyncYearConfigsFromLaw) {
                                     onSyncYearConfigsFromLaw(
                                       selectedYear,
-                                      currentYearConfigs.filter((c) => c.id !== item.id)
+                                      savedYearConfigs.filter((c) => c.id !== item.id)
                                     );
                                   }
                                   showToast('success', `آیتم «${item.title}» حذف شد.`);
@@ -1474,6 +1475,16 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
          ======================================================================== */}
       {activeTab === 'tab3_person_items' && (
         <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-3 text-xs font-bold">
+            <button type="button" disabled={hasChanges || !employees.length}
+              onClick={() => resetPeople(new Set(employees.map(emp => emp.id)))}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 text-white disabled:opacity-50">
+              <RotateCcw className="w-4 h-4 shrink-0" />
+              برگشت به تنظیمات کلی (تنظیمات تب حقوق و مزایا)
+            </button>
+            <span>سال مالی {toPersianDigits(selectedYear)}</span>
+            {hasChanges && <span>ابتدا تغییرات تب «حقوق و مزایا» را ذخیره کنید.</span>}
+          </div>
           {/* نوار فیلتر بالای تب سوم: ۱. فیلتر انتخاب کارگاه + ۲. فیلتر انتخاب پرسنل */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">

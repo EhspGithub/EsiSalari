@@ -147,6 +147,17 @@ export function syncAutoCalculationNotes(
  * استخراج فهرست یکپارچه و بدون تکرار توضیحات جهت نمایش در کادر «توضیحات فیش»
  * اگر کاربر متن را در فرم کارکرد ویرایش یا تکمیل کرده باشد، نسخه ویرایش‌شده بدون تکرار نمایش داده می‌شود.
  */
+export function payrollFooterNotes(payroll: CalculatedPayrollResult) {
+  const { attendance, dynamicExplanations } = payroll;
+  const previous = attendance.syncedAutoNotes;
+  if (!payroll.isFinalized && previous?.length && dynamicExplanations &&
+      previous.join('\n') !== dynamicExplanations.join('\n')) {
+    const updated = syncAutoCalculationNotes(attendance.description ?? '', previous, dynamicExplanations);
+    return buildUnifiedPayslipNotes(dynamicExplanations, updated.description, updated.syncedAutoNotes);
+  }
+  return buildUnifiedPayslipNotes(dynamicExplanations, attendance.description, previous);
+}
+
 export function buildUnifiedPayslipNotes(
   dynamicExplanations: string[] = [],
   attendanceDescription?: string,
