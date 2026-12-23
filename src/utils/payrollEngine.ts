@@ -2841,28 +2841,12 @@ export function calculateMonthlyPayroll(params: {
     );
   }
 
-  // د) توضیح پویا و دقیق اضافه‌کاری (متناسب با درصد فوق‌العاده، ضریب و نرخ واقعی)
+  // د) توضیح فیش بر اساس مبلغ نهایی ردیف، مستقل از شیوه تعیین نرخ
   const overtimeItem = earnings.find((e) => e.code === 'overtime');
   if (attendance.overtimeHours > 0 && overtimeItem) {
-    const isZeroExtraDirect =
-      resolvedCustomOvertimeHourly != null &&
-      Math.abs(resolvedCustomOvertimeHourly - hourlyBaseRate) <= 1;
-    const isZeroExtraPercent =
-      resolvedCustomOvertimeHourly == null &&
-      (resolvedOvertimeRatePercent <= 0 || resolvedOvertimeFactor <= 1);
-
-    let overtimeText: string;
-    if (isZeroExtraDirect || isZeroExtraPercent) {
-      const effectiveRate = resolvedCustomOvertimeHourly ?? hourlyBaseRate;
-      overtimeText = `${toPersianDigits(attendance.overtimeHours)} ساعت کار با معادل مزد ساعتی (نرخ ${formatToman(effectiveRate)} تومان، ضریب ۱)، بدون فوق‌العاده اضافه‌کاری، به مبلغ ${formatToman(overtimeItem.amount)} تومان محاسبه و در حقوق منظور شد.`;
-    } else if (resolvedCustomOvertimeHourly != null) {
-      const impliedFactor =
-        hourlyBaseRate > 0 ? Number((resolvedCustomOvertimeHourly / hourlyBaseRate).toFixed(2)) : 1;
-      overtimeText = `${toPersianDigits(attendance.overtimeHours)} ساعت اضافه‌کاری با نرخ دستی ${formatToman(resolvedCustomOvertimeHourly)} تومان/ساعت (ضریب مؤثر ${toPersianDigits(impliedFactor)}) به مبلغ ${formatToman(overtimeItem.amount)} تومان محاسبه و در حقوق منظور شد.`;
-    } else {
-      const effectiveOtHourly = Math.round(hourlyBaseRate * resolvedOvertimeFactor);
-      overtimeText = `${toPersianDigits(attendance.overtimeHours)} ساعت اضافه‌کاری با ضریب ${toPersianDigits(resolvedOvertimeFactor)} (${toPersianDigits(resolvedOvertimeRatePercent)}٪ فوق‌العاده) و نرخ پایه ساعتی ${formatToman(hourlyBaseRate)} تومان (نرخ هر ساعت اضافه‌کاری ${formatToman(effectiveOtHourly)} تومان) به مبلغ ${formatToman(overtimeItem.amount)} تومان محاسبه و در حقوق منظور شد.`;
-    }
+    const overtimeText =
+      `برای ${toPersianDigits(attendance.overtimeHours)} ساعت کار، مبلغ ${formatToman(overtimeItem.amount)} تومان محاسبه و در حقوق منظور شد. ` +
+      '(اضافه‌کاری یعنی کار فراتر از ساعات عادی کار. انجام وظیفه‌ای دیگر در همان ساعات، به‌خودی‌خود اضافه‌کاری محسوب نمی‌شود. با این حال، کارفرما این مبلغ را برای شما در نظر گرفته است.)';
 
     pushExplanation(
       {
@@ -5580,10 +5564,10 @@ export function runAllTwentyTestScenarios(
       !exp39AllText.includes('مجدداً اضافه نمی‌شود') &&
       Boolean(exp39PartTime?.text.includes('اقلام مشمول')) &&
       Boolean(exp39PartTime?.text.includes('حقوق پایه')) &&
-      Boolean(exp39Overtime?.text.includes('ضریب ۱.۴') || exp39Overtime?.text.includes('۱.۴')) &&
+      Boolean(exp39Overtime?.text.includes('فراتر از ساعات عادی کار') && exp39Overtime.text.includes('کارفرما')) &&
       Boolean(exp39Bonus) &&
       !exp39Absence,
-    expectedSummary: 'خط سبز مزد جمعه بدون «مجدداً اضافه نمی‌شود»، اقلام واقعی پاره‌وقت، اضافه‌کاری با ضریب ۱.۴، پاداش و نبود خط غیبت صفر',
+    expectedSummary: 'خط سبز مزد جمعه بدون «مجدداً اضافه نمی‌شود»، اقلام واقعی پاره‌وقت، توضیح کوتاه اضافه‌کاری، پاداش و نبود خط غیبت صفر',
     actualSummary: `خط جمعه: ${exp39Friday?.tone || 'ندارد'} | اقلام پاره‌وقت: ${exp39PartTime ? 'ثبت شد' : 'ندارد'} | پاداش: ${exp39Bonus ? 'ثبت شد' : 'ندارد'} | غیبت صفر: ${exp39Absence ? 'خطا' : 'حذف شد'}`,
   });
 
@@ -5624,13 +5608,14 @@ export function runAllTwentyTestScenarios(
   const ot40Amount = pay40.earnings.find((e) => e.code === 'overtime')?.amount || 0;
   results.push({
     id: 40,
-    title: '۴۰. توضیح پویای اضافه‌کاری با ۰٪ فوق‌العاده (محاسبه با معادل مزد ساعتی بدون فوق‌العاده اضافه‌کاری)',
+    title: '۴۰. حفظ مبلغ و نمایش توضیح کوتاه اضافه‌کاری با نرخ عادی',
     passed:
       ot40Amount === 5 * 75571 &&
-      Boolean(exp40Ot?.text.includes('بدون فوق‌العاده اضافه‌کاری')) &&
-      Boolean(exp40Ot?.text.includes('معادل مزد ساعتی')) &&
-      Boolean(exp40Ot?.text.includes(formatToman(ot40Amount))),
-    expectedSummary: `۵س × ۷۵٬۵۷۱ = ${formatToman(5 * 75571)} ت همراه با متن «معادل مزد ساعتی ... بدون فوق‌العاده اضافه‌کاری»`,
+      Boolean(exp40Ot?.text.startsWith(`برای ۵ ساعت کار، مبلغ ${formatToman(ot40Amount)} تومان`) &&
+        exp40Ot.text.includes('انجام وظیفه‌ای دیگر') && exp40Ot.text.includes('کارفرما') &&
+        !/معادل مزد ساعتی|بدون فوق‌العاده|ضریب/.test(exp40Ot.text) &&
+        pay40.dynamicExplanations?.includes('اضافه‌کاری: ' + exp40Ot.text)),
+    expectedSummary: `۵س × ۷۵٬۵۷۱ = ${formatToman(5 * 75571)} ت همراه با تعریف اضافه‌کاری و توضیح کارفرما`,
     actualSummary: `مبلغ: ${formatToman(ot40Amount)} ت | متن: ${exp40Ot?.text.slice(0, 65) || 'ندارد'}`,
   });
 

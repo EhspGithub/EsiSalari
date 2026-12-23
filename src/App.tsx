@@ -1,7 +1,7 @@
 import { nativePlatform } from './utils/payrollStorage';
 import { ArchiveContext, ArchiveControl } from './components/ArchiveButton';
 import { ArchivePanel } from './components/Archive';
-import { archivedPeriods, employeeDependencies, lockedPeriod, periodId, protectedPeriod, setPayslipDeleted, setArchived } from './utils/archive';
+import { loanRemovalBlock, setLoanDeleted, archivedPeriods, employeeDependencies, lockedPeriod, periodId, protectedPeriod, setPayslipDeleted, setArchived } from './utils/archive';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Home,
@@ -2705,6 +2705,12 @@ export default function App() {
               selectedMonth={selectedMonth}
               onAddLoan={handleAddLoan}
               onUpdateLoan={handleUpdateLoan}
+              deletedLoans={db.deletedLoans ?? []}
+              onChangeDeleted={(id, deleted) => {
+                const block = deleted && loanRemovalBlock(db, id);
+                if (block) return window.alert(block);
+                setDb(prev => setLoanDeleted(prev, id, deleted));
+              }}
               onJumpToAttendance={(empId, year, month) => {
                 setSelectedEmployeeId(empId);
                 setSelectedYear(year);

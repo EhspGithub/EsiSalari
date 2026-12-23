@@ -21,7 +21,7 @@ export function employeeDependencies(db: DB, employee: Employee) {
     (employee.currentContractId || employee.contractHistory?.length) && 'قرارداد',
     (employee.hasPayrollHistory || db.finalizedPayslips.some(linked)) && 'فیش',
     db.attendanceRecords.some(linked) && 'کارکرد',
-    db.loans.some(linked) && 'وام یا مساعده',
+    (db.loans.some(linked) || db.deletedLoans?.some(linked)) && 'وام یا مساعده',
     db.settlements.some(linked) && 'تسویه',
     db.salaryItemOverrides.some(linked) && 'تنظیمات حقوق',
     db.attendanceDeletionAuditLogs?.some(linked) && 'تاریخچه حذف',
@@ -67,4 +67,36 @@ export function setPayslipDeleted(db: DB, key: string, deletedAt?: string): DB {
   if (records.length !== 1) return db;
   return { ...db, attendanceRecords: db.attendanceRecords.map(a =>
     a === records[0] ? { ...a, payslipDeletedAt: deletedAt } : a) };
+}
+
+export function loanRemovalBlock(db: DB, id: string): string {
+  const matches = db.loans.filter(l => l.id === id);
+  const loan = matches[0];
+  if (!id || matches.length !== 1 || db.deletedLoans?.some(l => l.id === id))
+    return 'شناسهٔ تسهیلات یکتا نیست یا ردیف قبلاً حذف شده است.';
+  if (loan.paidInstallments || loan.totalDeductedAmount || loan.totalForgivenAmount ||
+      loan.totalEarlySettledAmount || loan.earlySettlement || loan.forgivenessRecords?.length ||
+      loan.remainingAmount !== loan.totalAmount || (loan.status && loan.status !== 'active') ||
+      loan.history?.some(h => ['payroll_deducted','payroll_revised','early_settlement','forgiveness'].includes(h.action)) ||
+      loan.installments?.some(i => i.deductionHistory?.length || i.deductedAmount || i.forgivenAmount || i.earlySettledAmount))
+    return 'این تسهیلات سابقهٔ کسر، تسویه یا بخشودگی دارد و قابل حذف نیست.';
+  const linked = (r: {loanId: string}) => r.loanId === id;
+  if (db.finalizedPayslips.some(p => p.snapshot?.facilityDeductions?.some(linked) ||
+      p.snapshot?.attendance?.loanInstallmentDeductions?.some(r => linked(r) && r.enabled)))
+    return 'این تسهیلات در فیش قطعی ثبت شده است و قابل حذف نیست.';
+  if (db.attendanceRecords.some(a => a.loanInstallmentDeductions?.some(r => linked(r) && r.enabled)))
+    return 'قسط این تسهیلات برای کسر از حقوق انتخاب شده است. ابتدا انتخاب آن را در کارکرد بررسی کنید.';
+  return '';
+}
+
+export function setLoanDeleted(db: DB, id: string, deleted: boolean): DB {
+  const removed = db.deletedLoans ?? [];
+  if (deleted) {
+    if (loanRemovalBlock(db, id)) return db;
+    return { ...db, loans: db.loans.filter(l => l.id !== id),
+      deletedLoans: [...db.loans.filter(l => l.id === id), ...removed] };
+  }
+  const matches = removed.filter(l => l.id === id);
+  if (matches.length !== 1 || db.loans.some(l => l.id === id)) return db;
+  return { ...db, loans: [...matches, ...db.loans], deletedLoans: removed.filter(l => l.id !== id) };
 }

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { getDefaultSnapshot, migrateDatabaseSnapshot, cleanupDemoDataSnapshot } from '../src/utils/db.ts';
 import { computePeriodReportRows } from '../src/utils/payslipHelpers.ts';
 import { runAllTwentyTestScenarios } from '../src/utils/payrollEngine.ts';
-import { employeeDependencies, protectedPeriod, lockedPeriod, periodId, setArchived, setPayslipDeleted } from '../src/utils/archive.ts';
+import { setLoanDeleted, loanRemovalBlock, employeeDependencies, protectedPeriod, lockedPeriod, periodId, setArchived, setPayslipDeleted } from '../src/utils/archive.ts';
 
 const db = migrateDatabaseSnapshot(getDefaultSnapshot());
 const a = db.attendanceRecords[0];
@@ -105,4 +105,32 @@ test('a removed draft keeps its source and is protected until restored',()=>{
   assert.equal(deleted.attendanceRecords[0].payslipDeletedAt,stamp);
   const restored=setPayslipDeleted(deleted,id);
   assert.deepEqual(JSON.parse(JSON.stringify(restored)),JSON.parse(JSON.stringify(db)));
+});
+
+test('unused loans and advances remain recoverable after storage migration', () => {
+  for (const type of ['loan', 'advance']) {
+    const loan = { ...db.loans[0], id: 'new-' + type, type, isSeedData: false,
+      paidInstallments: 0, remainingAmount: db.loans[0].totalAmount, totalDeductedAmount: 0,
+      status: 'active', installments: [], history: [] };
+    const original = { ...db, loans: [loan] };
+    assert.equal(loanRemovalBlock(original, loan.id), '');
+    const removed = migrateDatabaseSnapshot(setLoanDeleted(original, loan.id, true));
+    assert.equal(removed.loans.length, 0);
+    assert.deepEqual(removed.deletedLoans, [loan]);
+    const restored = setLoanDeleted(removed, loan.id, false);
+    assert.deepEqual(restored.loans, [loan]);
+    assert.equal(setLoanDeleted(restored, loan.id, false), restored);
+    const ref = {loanId: loan.id, enabled: true};
+    for (const changes of [
+      {paidInstallments: 1}, {earlySettlement: {amount: 100}}, {forgivenessRecords: [{}]},
+      {installments: [{deductionHistory: [{}]}]}, {history: [{action:'payroll_revised'}]}
+    ]) {
+      const linked = {...original, loans: [{...loan, ...changes}]};
+      assert.equal(setLoanDeleted(linked, loan.id, true), linked);
+    }
+    for (const linked of [
+      {...original, attendanceRecords:[{...a, loanInstallmentDeductions:[ref]}]},
+      {...original, finalizedPayslips:[{archivedAt:stamp, snapshot:{facilityDeductions:[ref]}}]}
+    ]) assert.equal(setLoanDeleted(linked, loan.id, true), linked);
+  }
 });
