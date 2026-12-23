@@ -519,7 +519,11 @@ export default function App() {
   ]);
 
   // فهرست فیش‌های دارای کارکرد ثبت‌شده (ثبت موقت یا ثبت نهایی) در تمام ماه‌های سال انتخابی برای منوی «فیش حقوقی»
-  const registeredYearPayrolls = useMemo(() => {
+  const payrollsForYear = React.useCallback((selectedYear: number) => {
+    const currentLaw = resolveAnnualLawForPeriod(selectedYear, db.annualLaws, db.fiscalYears);
+    const activeSalaryItemConfigs = resolveSalaryItemConfigsForYear(
+      selectedYear, db.salaryItemConfigsByYear, db.salaryItemConfigs, currentLaw
+    );
     const workshopById = new Map<string, Workshop>();
     for (const w of db.workshops) {
       workshopById.set(w.id, w);
@@ -675,12 +679,11 @@ export default function App() {
     db.contracts,
     db.attendanceRecords,
     db.workshops,
-    activeSalaryItemConfigs,
+    db.salaryItemConfigsByYear, db.salaryItemConfigs,
     db.salaryItemOverrides,
     db.loans,
     db.finalizedPayslips,
-    selectedYear,
-    currentLaw,
+    db.annualLaws, db.fiscalYears,
     currentWorkshop,
   ]);
 
@@ -2769,7 +2772,7 @@ export default function App() {
             <PayslipA4View
               payroll={currentPayroll}
               allPayrolls={allPayrolls}
-              registeredYearPayrolls={registeredYearPayrolls}
+              payrollsForYear={payrollsForYear}
               employees={currentEmployees}
               finalizedPayslips={db.finalizedPayslips}
               smsSettings={db.smsSettings || getDefaultSmsSettings()}

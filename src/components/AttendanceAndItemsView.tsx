@@ -1,3 +1,4 @@
+import { usePeriodSort } from './PeriodSort';
 import { getTodayJalaliDateString } from '../utils/jalaliCalendar';
 import { displayCalculationNote, displayMonthlyPercent } from '../utils/payrollDisplay';
 import { InsuranceDaysPanel } from './InsuranceDaysPanel';
@@ -1357,6 +1358,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     selectedMonth,
   ]);
 
+  const periodSort = usePeriodSort(periodRows);
   const employmentTypeLabel = (t: Employee['employmentType']) => {
     if (t === 'official') return 'رسمی';
     if (t === 'project') return 'پیمانی';
@@ -2017,18 +2019,18 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
             <table className="w-full text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
-                  <th className="py-2.5 px-3 text-right">نام و نام خانوادگی</th>
+                  {periodSort.header('surname', 'نام و نام خانوادگی')}
                   <th className="py-2.5 px-3 text-right">کارگاه</th>
                   <th className="py-2.5 px-3 text-center">وضعیت استخدام</th>
-                  <th className="py-2.5 px-3 text-center">سال مالی</th>
-                  <th className="py-2.5 px-3 text-center">ماه</th>
+                  {periodSort.header('year', 'سال مالی')}
+                  {periodSort.header('month', 'ماه')}
                   <th className="py-2.5 px-3 text-center">وضعیت کارکرد</th>
                   <th className="py-2.5 px-3 text-center">وضعیت ثبت یا نهایی‌شدن محاسبه</th>
                   <th className="py-2.5 px-3 text-center">عملیات</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {periodRows.map((row) => {
+                {periodSort.sorted.map((row) => {
                   const { employee: emp, workshop: ws, year, month, attRec, finRec, isFinalized, isDraft } = row;
                   const isHighlighted = Boolean(
                     highlightedTarget &&
@@ -2162,7 +2164,8 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
           {/* نمای کارت موبایل در فهرست پرسنل کارکرد */}
           <div className="@min-[51rem]/list:hidden space-y-2.5">
-            {periodRows.map((row) => {
+            {periodSort.mobile}
+            {periodSort.sorted.map((row) => {
               const { employee: emp, workshop: ws, year, month, attRec, finRec, isFinalized, isDraft } = row;
               const isHighlighted = Boolean(
                 highlightedTarget &&
