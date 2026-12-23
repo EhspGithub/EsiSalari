@@ -105,3 +105,24 @@ test('snapshot and backup round-trip, historical payment and frozen calculation'
   const old = pay({},{employee:staff});
   assert.equal(pay({},{finalizedRecord:{...fp,snapshot:old}}).insuranceCompletion,undefined);
 });
+
+test('payslip shows frozen dates, equivalent days and rounded monthly percent without duplicate leave', () => {
+  const slip = structuredClone(approved);
+  slip.contractAssignmentSnapshot = { ...assignment, startDate:'1405/01/12', endDate:'1405/12/29' };
+  slip.monthlyWorkCoefficient = 0.9667;
+  slip.earnings[0].coefficientLabel = 'ضریب پاره‌وقت ۷۶.۷۰٪ × ضریب کارکرد ماهانه ۹۶.۶۷٪ = ضریب نهایی ۷۴.۱۵٪';
+  slip.isFinalized = true;
+  const leave = 'مرخصی استحقاقی با حقوق: ۲ ساعت در کارکرد قابل قبول لحاظ شده و کسری از حقوق ایجاد نکرده است.';
+  slip.attendance.syncedAutoNotes = [leave];
+  slip.attendance.description = [leave, leave.replace('ساعت در', 'ساعت مرخصی استحقاقی در'), 'یادداشت دستی'].join('\n');
+  const html = buildStandalonePayslipBodyHtml(slip,true);
+  assert.match(html,/۱۴۰۵\/۰۱\/۱۲/);
+  assert.match(html,/۱۴۰۵\/۱۲\/۲۹/);
+  assert.ok(html.includes('تعداد روز کارکرد کامل معادل کارکرد بیمه‌ای'));
+  assert.ok(html.includes('۲۳٫۰۱ روز'));
+  assert.ok(html.includes('ماهانه ۹۷٪'));
+  assert.ok(html.includes('۷۶.۷۰٪'));
+  assert.equal(html.match(/مرخصی استحقاقی/g)?.length,1);
+  assert.ok(html.includes('یادداشت دستی'));
+  assert.equal(slip.monthlyWorkCoefficient,0.9667);
+});

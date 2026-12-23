@@ -1,6 +1,6 @@
 import React from 'react';
 import type { CalculatedPayrollResult, InsuranceCompletionInput } from '../types/payroll';
-import { computePayrollCoefficients } from '../utils/payrollEngine';
+import { insuranceDaysText, insuranceDaysTitle } from '../utils/payrollDisplay';
 import { getJalaliMonthLength } from '../utils/jalaliCalendar';
 import { formatToman, toPersianDigits } from '../utils/numberToPersianWords';
 
@@ -11,20 +11,13 @@ export function InsuranceDaysPanel({ payroll, locked, onChange }: {
   locked: boolean;
   onChange: (input?: InsuranceCompletionInput) => void;
 }) {
-  const { attendance, insuranceCompletion: result, equivalentInsuranceDays } = payroll;
+  const { attendance, insuranceCompletion: result } = payroll;
   const monthDays = getJalaliMonthLength(attendance.year, attendance.month);
   const input = attendance.insuranceCompletion ?? {};
-  // Derive the indicator for legacy slips only from their frozen inputs.
-  const unroundedDays = equivalentInsuranceDays ?? monthDays * computePayrollCoefficients({
-    weeklyWorkHours: payroll.weeklyWorkHours,
-    calendarEmploymentDays: payroll.effectivePaidDays,
-    standardMonthDays: attendance.calculationBaseDays || attendance.standardMonthDays,
-  }).finalCoefficient;
-  const equivalent = unroundedDays.toLocaleString('fa-IR', { maximumFractionDigits: 2 });
   const metric = (
     <div className="flex flex-wrap justify-between items-center gap-1">
-      <span>روزهای معادل کارکرد بیمه‌ای</span>
-      <strong>{equivalent} روز</strong>
+      <span>{insuranceDaysTitle}</span>
+      <strong>{insuranceDaysText(payroll)}</strong>
     </div>
   );
   if (!result) return <div className="rounded-lg bg-slate-50 dark:bg-slate-800 p-2.5 text-[11px]">{metric}</div>;

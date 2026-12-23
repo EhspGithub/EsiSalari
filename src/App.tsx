@@ -1,7 +1,7 @@
 import { nativePlatform } from './utils/payrollStorage';
 import { ArchiveContext, ArchiveControl } from './components/ArchiveButton';
 import { ArchivePanel } from './components/Archive';
-import { archivedPeriods, employeeDependencies, lockedPeriod, periodId, protectedPeriod, setArchived } from './utils/archive';
+import { archivedPeriods, employeeDependencies, lockedPeriod, periodId, protectedPeriod, setPayslipDeleted, setArchived } from './utils/archive';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Home,
@@ -561,7 +561,7 @@ export default function App() {
       for (const month of sortedMonths) {
         const key = `${emp.id}-${month}`;
         const finalizedRecord = finalizedByKey.get(key);
-        if (finalizedRecord?.archivedAt) continue;
+        if (finalizedRecord?.archivedAt || finalizedRecord?.payslipDeletedAt || attendanceByKey.get(key)?.payslipDeletedAt) continue;
         if (finalizedRecord?.snapshot) {
           results.push({
             ...finalizedRecord.snapshot,
@@ -665,7 +665,7 @@ export default function App() {
     // فیش‌های واردشده با پرونده ناموجود از نسخه زمان صدور قابل مشاهده‌اند.
     const knownEmployees = new Set(db.employees.map(e => e.id));
     for (const fp of finalizedByKey.values()) {
-      if (!knownEmployees.has(fp.employeeId) && !fp.archivedAt && fp.snapshot) {
+      if (!knownEmployees.has(fp.employeeId) && !fp.payslipDeletedAt && !fp.archivedAt && fp.snapshot) {
         results.push({ ...fp.snapshot, isFinalized: true, finalizedAt: fp.finalizedAt });
       }
     }
@@ -1339,20 +1339,6 @@ export default function App() {
     return { deleted: true, deactivated: false };
   };
 
-  const handleEditFromPayslip = (empId: string, year: number, month: number) => {
-    setSelectedEmployeeId(empId);
-    setSelectedYear(year);
-    setSelectedMonth(month);
-    setHighlightedAttendanceTarget({
-      employeeId: empId,
-      year,
-      month,
-      signal: Date.now(),
-    });
-    setAttendanceResetListSignal((s) => s + 1);
-    setActiveTab('attendance');
-  };
-
   const handleOpenAttendanceFormFromPayslip = (empId: string, year: number, month: number) => {
     setSelectedEmployeeId(empId);
     setSelectedYear(year);
@@ -1363,6 +1349,7 @@ export default function App() {
       month,
       signal: Date.now(),
     });
+    setAttendanceResetListSignal(0);
     setAttendanceOpenFormSignal((s) => s + 1);
     setActiveTab('attendance');
   };
@@ -2278,6 +2265,8 @@ export default function App() {
 
   const handleSelectNavTab = (tabId: NavTabId) => {
     if (tabId === 'attendance') {
+      setHighlightedAttendanceTarget(null);
+      setAttendanceOpenFormSignal(0);
       setAttendanceResetListSignal((s) => s + 1);
     }
     if (tabId === 'payslip') {
@@ -2796,7 +2785,11 @@ export default function App() {
               onSelectEmployee={setSelectedEmployeeId}
               onFinalizePayslip={handleFinalizePayslip}
               onSaveDraftPayslip={handleSavePayslipDraft}
-              onEditAttendance={handleEditFromPayslip}
+              onEditAttendance={handleOpenAttendanceFormFromPayslip}
+              onChangeDeleted={(key, deleted) => {
+                const date = deleted ? new Date().toISOString() : undefined;
+                setDb(prev => setPayslipDeleted(prev, key, date));
+              }}
               onRegisterAttendanceForPeriod={handleOpenAttendanceFormFromPayslip}
               onUpdateIssueDate={handleUpdatePayslipIssueDate}
               onRegisterPayment={handleRegisterPayslipPayment}

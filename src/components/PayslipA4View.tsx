@@ -1,3 +1,4 @@
+import { contractPeriod, earningCoefficient, insuranceDaysText, insuranceDaysTitle } from '../utils/payrollDisplay';
 import { ArchiveButton, ArchiveTrigger } from './ArchiveButton';
 import { periodId } from '../utils/archive';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -87,6 +88,7 @@ interface PayslipA4ViewProps {
   onSelectEmployee?: (empId: string) => void;
   onFinalizePayslip?: (payroll: CalculatedPayrollResult) => void;
   onSaveDraftPayslip?: (payroll: CalculatedPayrollResult) => void;
+  onChangeDeleted?: (key: string, deleted: boolean) => void;
   onEditAttendance?: (employeeId: string, year: number, month: number) => void;
   onRegisterAttendanceForPeriod?: (employeeId: string, year: number, month: number) => void;
   onUpdateIssueDate?: (
@@ -132,6 +134,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   onSelectEmployee,
   onFinalizePayslip,
   onSaveDraftPayslip,
+  onChangeDeleted,
   onEditAttendance,
   onRegisterAttendanceForPeriod,
   onUpdateIssueDate,
@@ -443,12 +446,35 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
     );
   };
 
-  const handleSelectPayslipRow = (p: CalculatedPayrollResult) => {
+  const [showDeleted, setShowDeleted] = useState(false);
+  const deleted = useMemo(() => [
+    ...finalizedPayslips.filter(row => row.payslipDeletedAt).map(row => ({
+      key: periodId(row), name: row.snapshot.employee.fullName, year: row.year, month: row.month,
+      type: row.payment?.status === 'paid' ? 'پرداخت‌شده' : 'قطعی',
+    })),
+    ...attendanceRecords.filter(row => row.payslipDeletedAt).map(row => ({
+      key: periodId(row), name: liveEmployeeById.get(row.employeeId)?.fullName || row.employeeId,
+      year: row.year, month: row.month, type: 'پیش‌نویس',
+    })),
+  ], [finalizedPayslips, attendanceRecords, liveEmployeeById]);
+
+  function rowActions(p: CalculatedPayrollResult) {
     const key = getPayslipKey(p);
-    setSelectedPayslipKey(key);
-    onSelectEmployee?.(p.employee.id);
-    onSelectMonth?.(p.attendance.month);
-  };
+    const warning = workWarning(p) || (!liveEmployeeById.has(p.employee.id) ? 'پرونده در فهرست جاری نیست' : '');
+    const period = p.employee.fullName + '، ' + getMonthName(p.attendance.month) + ' ' + toPersianDigits(p.attendance.year);
+    return <>
+      {onEditAttendance && <button type="button" disabled={!!warning} title={warning || 'ویرایش کارکرد ' + period}
+        className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-blue-50 text-blue-900 hover:bg-blue-100 disabled:opacity-50"
+        onClick={() => onEditAttendance(p.employee.id, p.attendance.year, p.attendance.month)}>ویرایش کارکرد</button>}
+      {onChangeDeleted && <button type="button"
+        className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-rose-50 text-rose-800 hover:bg-rose-100"
+        onClick={() => {
+          if (!window.confirm('حذف فیش «' + period + '»؟\nفیش از فهرست جاری خارج می‌شود و از «فیش‌های حذف‌شده» قابل بازگردانی است. کارکرد، سوابق مالی و پرداخت‌ها حفظ می‌شوند. برای ویرایش این دوره ابتدا فیش را بازگردانید.')) return;
+          onChangeDeleted(key, true);
+          if (selectedPayslipKey === key) setSelectedPayslipKey(null);
+        }}>حذف فیش</button>}
+    </>;
+  }
 
   const handleTogglePayslipRow = (p: CalculatedPayrollResult) => {
     const key = getPayslipKey(p);
@@ -650,9 +676,27 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
               />
             </div>
             <ArchiveTrigger/>
+            {onChangeDeleted && <button type="button" aria-expanded={showDeleted}
+              className="rounded-lg bg-rose-50 text-rose-800 text-xs font-bold px-3 py-2"
+              onClick={() => setShowDeleted(v => !v)}>
+              فیش‌های حذف‌شده ({toPersianDigits(deleted.length)})
+            </button>}
           </div>
         </div>
       </div>
+
+      {showDeleted && onChangeDeleted && <section className="p-3 space-y-2 rounded-xl border border-rose-200 text-xs">
+        <h3 className="font-bold">فیش‌های حذف‌شده همه دوره‌ها</h3>
+        {!deleted.length && <p>فیش حذف‌شده‌ای وجود ندارد.</p>}
+        {deleted.map(row => <div key={row.key} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2">
+          <span>{row.name} · {getMonthName(row.month)} {toPersianDigits(row.year)} · {row.type}</span>
+          <button type="button" className="rounded-lg bg-emerald-100 text-emerald-900 font-bold px-3 py-2"
+            onClick={() => {
+              if (window.confirm('بازگردانی فیش «' + row.name + '» در ' + getMonthName(row.month) + ' ' + toPersianDigits(row.year) + '؟'))
+                onChangeDeleted(row.key, false);
+            }}>بازگردانی فیش</button>
+        </div>)}
+      </section>}
 
       {filteredPayrolls.length > 0 ? (
         <div className="@container/list pt-1.5">
@@ -690,7 +734,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                   return (
                     <tr
                       key={rowKey}
-                      onClick={() => handleSelectPayslipRow(p)}
+                      onClick={() => handleTogglePayslipRow(p)}
                       className={`cursor-pointer transition-colors ${
                         isSelected
                           ? 'bg-blue-50/90 dark:bg-blue-950/40 font-bold'
@@ -793,17 +837,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                         onClick={(e) => e.stopPropagation()}
                       >
                         <div className="inline-flex flex-col items-stretch justify-center gap-1.5 min-w-[96px]">
-                          <button
-                            type="button"
-                            onClick={() => handleTogglePayslipRow(p)}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
-                              isSelected
-                                ? 'bg-[#163B6D] text-white hover:bg-[#102C54]'
-                                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200'
-                            }`}
-                          >
-                            {isSelected ? 'عدم نمایش' : 'مشاهده فیش'}
-                          </button>
+                          {rowActions(p)}
                           {p.isFinalized && isPaid && (
                             <button
                               type="button"
@@ -842,7 +876,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
               return (
                 <div
                   key={rowKey}
-                  onClick={() => handleSelectPayslipRow(p)}
+                  onClick={() => handleTogglePayslipRow(p)}
                   className={`p-3 rounded-xl border text-right space-y-2 cursor-pointer transition-colors ${
                     isSelected
                       ? 'border-[#163B6D] bg-blue-50/80 dark:bg-blue-950/40 ring-1 ring-[#163B6D]/30'
@@ -907,20 +941,10 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                   </div>
 
                   <div
-                    className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-700/80"
+                    className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80 dark:border-slate-700/80"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    <button
-                      type="button"
-                      onClick={() => handleTogglePayslipRow(p)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
-                        isSelected
-                          ? 'bg-[#163B6D] text-white'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                      }`}
-                    >
-                      {isSelected ? 'عدم نمایش' : 'مشاهده فیش'}
-                    </button>
+                    {rowActions(p)}
                     {p.isFinalized && !isPaid && onRegisterPayment && (
                       <button
                         type="button"
@@ -1748,7 +1772,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
             </h3>
             <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
               {filteredPayrolls.length > 0
-                ? 'لطفاً از فهرست بالا، روی ردیف یا دکمه «مشاهده فیش» کارمند موردنظر کلیک کنید تا فیش حقوقی مربوط به همان ماه در پایین صفحه نمایش داده شود.'
+                ? 'لطفاً از فهرست بالا، روی نام کارمند بزنید تا فیش پایین صفحه باز شود. با انتخاب دوباره، پیش‌نمایش بسته می‌شود.'
                 : 'در بازه انتخاب‌شده هیچ کارکرد ثبت‌شده‌ای وجود ندارد. ابتدا در منوی «کارکرد»، کارکرد ماهانه کارمند را به‌صورت ثبت موقت یا ثبت نهایی ذخیره نمایید.'}
             </p>
           </div>
@@ -1966,6 +1990,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
     }
   };
 
+  const period = contractPeriod(payroll);
   const unifiedNotes = payrollFooterNotes(payroll);
 
   const renderEmployerSignatureBlock = () => (
@@ -2546,7 +2571,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                 نرخ ساعت عادی مبنا: {formatToman(payroll.normalHourlyRate)} تومان
               </span>
             </div>
-            <div className="payslip-print-contract grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 text-xs">
+            <div className="payslip-print-contract grid grid-cols-2 md:grid-cols-6 gap-x-2 gap-y-3 text-xs">
               <div className="payslip-print-contract-span2 col-span-2 sm:col-span-2 lg:col-span-2">
                 <span className="text-slate-600 block text-[11px]">عنوان و کد قرارداد:</span>
                 <strong className="font-extrabold text-[#102C54]">
@@ -2575,14 +2600,26 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                 <span className="text-slate-600 block text-[11px]">ضریب پاره‌وقت / کارکرد ماهانه:</span>
                 <strong className="font-bold tabular-nums text-[#163B6D]">
                   {toPersianDigits((payroll.partTimeCoefficient * 100).toFixed(2))}٪ /{' '}
-                  {toPersianDigits((payroll.monthlyWorkCoefficient * 100).toFixed(2))}٪
+                  {toPersianDigits((payroll.monthlyWorkCoefficient * 100).toFixed(0))}٪
                 </strong>
               </div>
-              <div>
+              <div className="col-span-2 md:col-span-1">
                 <span className="text-slate-600 block text-[11px]">وضعیت نوبت‌کاری:</span>
                 <strong className="font-bold text-slate-900">
                   {getShiftRotationLabel(contract?.shiftRotationType || 'fixed')}
                 </strong>
+              </div>
+              <div>
+                <span className="text-slate-600 block text-[11px]">شروع قرارداد:</span>
+                <strong dir="ltr">{period.start}</strong>
+              </div>
+              <div>
+                <span className="text-slate-600 block text-[11px]">پایان قرارداد:</span>
+                <strong dir="ltr">{period.end}</strong>
+              </div>
+              <div className="payslip-print-days col-span-2 md:col-span-3">
+                <span className="text-slate-600 block text-[11px]">{insuranceDaysTitle}:</span>
+                <strong className="text-[#163B6D]">{insuranceDaysText(payroll)}</strong>
               </div>
             </div>
           </div>
@@ -2599,10 +2636,10 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                   <thead>
                     <tr className="bg-[#E6EEF8] text-slate-800 border-b border-slate-300">
                       <th className="py-2 px-1 text-center border-l border-slate-300 w-8">ردیف</th>
-                      <th className="py-2 px-2 text-right border-l border-slate-300 w-[31%]">
+                      <th className="py-2 px-2 text-right border-l border-slate-300 w-[22%]">
                         شرح آیتم حقوقی
                       </th>
-                      <th className="py-2 px-2 text-right border-l border-slate-300 w-[43%]">
+                      <th className="py-2 px-2 text-right border-l border-slate-300 w-[52%]">
                         مبلغ مبنا و نحوه محاسبه
                       </th>
                       <th className="py-2 px-2 text-center w-[20%]">مبلغ نهایی (تومان)</th>
@@ -2627,7 +2664,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                             مبلغ مبنا: <span className="font-extrabold">{formatToman(item.baseAmount)}</span>
                           </div>
                           <div className="text-[10px] font-semibold text-indigo-700 mt-0.5">
-                            ({item.coefficientLabel || 'ضریب کارکرد: ۱۰۰٪'})
+                            ({earningCoefficient(item.coefficientLabel)})
                           </div>
                         </td>
                         <td className="py-1.5 px-2 text-center tabular-nums font-extrabold text-slate-900 whitespace-nowrap">

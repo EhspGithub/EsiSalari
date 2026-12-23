@@ -1,3 +1,4 @@
+import { contractPeriod, earningCoefficient, insuranceDaysText, insuranceDaysTitle } from './payrollDisplay';
 import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import { CalculatedPayrollResult, PayslipStampAlignment } from '../types/payroll';
@@ -516,7 +517,7 @@ export const DESKTOP_PAYSLIP_CSS = `
   .box-title-row { display: flex; align-items: center; justify-content: space-between; }
   .f-lbl { display: block; font-size: 10px; color: #64748b; margin-bottom: 1px; }
   .grid-5 { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; direction: rtl; }
-  .grid-7 { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; direction: rtl; }
+  .contract-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; direction: rtl; }
   .span-2 { grid-column: span 2; }
   .span-3 { grid-column: span 3; }
 
@@ -739,8 +740,8 @@ export const DESKTOP_PAYSLIP_CSS = `
     grid-template-columns: repeat(4, 1fr);
     gap: 6px;
   }
-  .payslip-sheet.orientation-portrait .grid-7 {
-    grid-template-columns: repeat(4, 1fr);
+  .payslip-sheet.orientation-portrait .contract-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 6px;
   }
   .payslip-sheet.orientation-portrait .tables-row,
@@ -915,11 +916,12 @@ export function buildStandalonePayslipBodyHtml(
     ).toFixed(2)
   );
 
+  const period = contractPeriod(payroll);
   const unifiedNotes = payrollFooterNotes(payroll);
 
   const earningsRowsHtml = payroll.earnings
     .map((item, idx) => {
-      const coeffText = item.coefficientLabel || 'ضریب کارکرد: ۱۰۰٪';
+      const coeffText = earningCoefficient(item.coefficientLabel);
       return `
         <tr>
           <td class="c-center c-num">${escapeHtml(toPersianDigits(idx + 1))}</td>
@@ -1108,13 +1110,16 @@ export function buildStandalonePayslipBodyHtml(
             <span>اطلاعات قرارداد معتبر در دوره محاسبه</span>
             <span class="c-num c-navy" style="font-size:10.5px;">نرخ ساعت عادی مبنا: ${escapeHtml(formatToman(payroll.normalHourlyRate))} تومان</span>
           </div>
-          <div class="grid-7">
+          <div class="contract-grid">
             <div class="span-2"><span class="f-lbl">عنوان و کد قرارداد:</span><strong class="c-navy">${escapeHtml(contract ? `${contract.title} (${contract.code})` : 'قرارداد استاندارد قانون کار')}</strong></div>
             <div><span class="f-lbl">نوع و روش قرارداد:</span><strong>${escapeHtml(contractTypeLabel)} (${escapeHtml(contractMethodLabel)})</strong></div>
             <div><span class="f-lbl">ساعات هفتگی قرارداد:</span><strong class="c-num">${escapeHtml(toPersianDigits(payroll.weeklyWorkHours))} ساعت</strong></div>
             <div><span class="f-lbl">ساعات روزانه مبنا:</span><strong class="c-num">${escapeHtml(toPersianDigits(payroll.contractDailyWorkHours.toFixed(2)))} ساعت</strong></div>
-            <div><span class="f-lbl">ضریب پاره‌وقت / ماهانه:</span><strong class="c-num c-navy">${escapeHtml(toPersianDigits((payroll.partTimeCoefficient * 100).toFixed(2)))}٪ / ${escapeHtml(toPersianDigits((payroll.monthlyWorkCoefficient * 100).toFixed(2)))}٪</strong></div>
+            <div><span class="f-lbl">ضریب پاره‌وقت / ماهانه:</span><strong class="c-num c-navy">${escapeHtml(toPersianDigits((payroll.partTimeCoefficient * 100).toFixed(2)))}٪ / ${escapeHtml(toPersianDigits((payroll.monthlyWorkCoefficient * 100).toFixed(0)))}٪</strong></div>
             <div><span class="f-lbl">وضعیت نوبت‌کاری:</span><strong>${escapeHtml(getShiftRotationLabel(contract?.shiftRotationType || 'fixed'))}</strong></div>
+            <div><span class="f-lbl">شروع قرارداد:</span><strong dir="ltr">${escapeHtml(period.start)}</strong></div>
+            <div><span class="f-lbl">پایان قرارداد:</span><strong dir="ltr">${escapeHtml(period.end)}</strong></div>
+            <div style="grid-column:span 3"><span class="f-lbl">${insuranceDaysTitle}:</span><strong class="c-navy">${escapeHtml(insuranceDaysText(payroll))}</strong></div>
           </div>
         </div>
 
@@ -1126,8 +1131,8 @@ export function buildStandalonePayslipBodyHtml(
               <thead>
                 <tr>
                   <th style="width:32px;">ردیف</th>
-                  <th class="c-right" style="width:31%;">شرح آیتم حقوقی</th>
-                  <th class="c-right" style="width:43%;">مبلغ مبنا و نحوه محاسبه</th>
+                  <th class="c-right" style="width:22%;">شرح آیتم حقوقی</th>
+                  <th class="c-right" style="width:52%;">مبلغ مبنا و نحوه محاسبه</th>
                   <th style="width:20%;">مبلغ نهایی (تومان)</th>
                 </tr>
               </thead>

@@ -2134,11 +2134,11 @@ export function calculateMonthlyPayroll(params: {
 
     let coefficientLabel = 'ضریب نهایی: ۱۰۰٪ (بدون اعمال ضریب)';
     if (ptApplied && mwApplied) {
-      coefficientLabel = `ضریب پاره‌وقت ${toPersianDigits((ptFactor * 100).toFixed(2))}٪ × ضریب کارکرد ماهانه ${toPersianDigits((mwFactor * 100).toFixed(2))}٪ = ضریب نهایی ${toPersianDigits((effectiveCoeff * 100).toFixed(2))}٪`;
+      coefficientLabel = `ضریب پاره‌وقت ${toPersianDigits((ptFactor * 100).toFixed(2))}٪ × ضریب کارکرد ماهانه ${toPersianDigits((mwFactor * 100).toFixed(0))}٪ = ضریب نهایی ${toPersianDigits((effectiveCoeff * 100).toFixed(2))}٪`;
     } else if (ptApplied) {
       coefficientLabel = `ضریب پاره‌وقت ${toPersianDigits((ptFactor * 100).toFixed(2))}٪ (بدون ضریب کارکرد ماهانه)`;
     } else if (mwApplied) {
-      coefficientLabel = `ضریب کارکرد ماهانه ${toPersianDigits((mwFactor * 100).toFixed(2))}٪ (بدون اعمال ضریب پاره‌وقت)`;
+      coefficientLabel = `ضریب کارکرد ماهانه ${toPersianDigits((mwFactor * 100).toFixed(0))}٪ (بدون اعمال ضریب پاره‌وقت)`;
     }
 
     if (overrideFormulaPrefix) {
@@ -2151,11 +2151,11 @@ export function calculateMonthlyPayroll(params: {
     const baseText = overrideFormulaPrefix || `${formatToman(rawBaseAmount)}`;
     const coeffFormulaPart =
       ptApplied && mwApplied
-        ? ` × ${toPersianDigits((partTimeCoefficient * 100).toFixed(2))}٪ × ${toPersianDigits((monthlyWorkCoefficient * 100).toFixed(2))}٪`
+        ? ` × ${toPersianDigits((partTimeCoefficient * 100).toFixed(2))}٪ × ${toPersianDigits((monthlyWorkCoefficient * 100).toFixed(0))}٪`
         : ptApplied
         ? ` × ${toPersianDigits((partTimeCoefficient * 100).toFixed(2))}٪`
         : mwApplied
-        ? ` × ${toPersianDigits((monthlyWorkCoefficient * 100).toFixed(2))}٪`
+        ? ` × ${toPersianDigits((monthlyWorkCoefficient * 100).toFixed(0))}٪`
         : '';
 
     earnings.push({
@@ -2730,7 +2730,7 @@ export function calculateMonthlyPayroll(params: {
         key: 'monthly_attendance',
         category: 'attendance',
         title: 'کارکرد ماهانه',
-        text: `کارکرد ماه ${monthNameFa} ${toPersianDigits(attendance.year)}: ${toPersianDigits(effectiveDays)} روز از ${toPersianDigits(standardDays)} روز مبنا، با ${toPersianDigits(attendance.actualWorkHours)} ساعت حضور واقعی محاسبه و ضریب کارکرد ماهانه معادل ${toPersianDigits((monthlyWorkCoefficient * 100).toFixed(2))}٪ اعمال گردید.`,
+        text: `کارکرد ماه ${monthNameFa} ${toPersianDigits(attendance.year)}: ${toPersianDigits(effectiveDays)} روز از ${toPersianDigits(standardDays)} روز مبنا، با ${toPersianDigits(attendance.actualWorkHours)} ساعت حضور واقعی محاسبه و ضریب کارکرد ماهانه معادل ${toPersianDigits((monthlyWorkCoefficient * 100).toFixed(0))}٪ اعمال گردید.`,
         tone: 'info',
       },
       false
@@ -2976,7 +2976,7 @@ export function calculateMonthlyPayroll(params: {
       key: 'paid_leave',
       category: 'other',
       title: 'مرخصی استحقاقی با حقوق',
-      text: `${toPersianDigits(pHours)} ساعت مرخصی استحقاقی در کارکرد قابل قبول لحاظ شده و کسری از حقوق ایجاد نکرده است.`,
+      text: `${toPersianDigits(pHours)} ساعت در کارکرد قابل قبول لحاظ شده و کسری از حقوق ایجاد نکرده است.`,
       tone: 'default',
     });
   }
@@ -2990,7 +2990,7 @@ export function calculateMonthlyPayroll(params: {
       key: 'sick_leave',
       category: 'other',
       title: 'مرخصی استعلاجی',
-      text: `${toPersianDigits(sHours)} ساعت مرخصی استعلاجی در این دوره ثبت شده است.`,
+      text: `${toPersianDigits(sHours)} ساعت در این دوره ثبت شده است.`,
       tone: 'default',
     });
   }
@@ -3004,7 +3004,7 @@ export function calculateMonthlyPayroll(params: {
       key: 'unpaid_leave',
       category: 'other',
       title: 'مرخصی بدون حقوق',
-      text: `${toPersianDigits(uHours)} ساعت مرخصی بدون حقوق ثبت شده که در کاهش کارکرد مؤثر دوره اعمال گردیده است.`,
+      text: `${toPersianDigits(uHours)} ساعت ثبت شده که در کاهش کارکرد مؤثر دوره اعمال گردیده است.`,
       tone: 'warning',
     });
   }
