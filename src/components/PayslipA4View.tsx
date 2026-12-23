@@ -1,3 +1,4 @@
+import { usePeriodSort } from './PeriodSort';
 import { contractPeriod, earningCoefficient, insuranceDaysText, insuranceDaysTitle } from '../utils/payrollDisplay';
 import { ArchiveButton, ArchiveTrigger } from './ArchiveButton';
 import { periodId } from '../utils/archive';
@@ -72,6 +73,7 @@ import { PersianDatePicker } from './PersianDatePicker';
 interface PayslipA4ViewProps {
   payroll?: CalculatedPayrollResult;
   allPayrolls?: CalculatedPayrollResult[];
+  payrollsForYear?: (year: number) => CalculatedPayrollResult[];
   registeredYearPayrolls?: CalculatedPayrollResult[];
   employees?: Employee[];
   finalizedPayslips?: FinalizedPayslipRecord[];
@@ -118,7 +120,8 @@ interface PayslipA4ViewProps {
 export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   payroll: payrollProp,
   allPayrolls = [],
-  registeredYearPayrolls,
+  payrollsForYear,
+  registeredYearPayrolls: providedPayrolls,
   employees = [],
   finalizedPayslips = [],
   smsSettings,
@@ -146,6 +149,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   compactPreview = false,
 }) => {
   const [workshopFilter, setWorkshopFilter] = useState<string>('all');
+  const [allYears, setAllYears] = useState(false);
   const [monthFilter, setMonthFilter] = useState<'all' | number>('all');
   const [payslipSearchQuery, setPayslipSearchQuery] = useState<string>('');
   const [selectedPayslipKey, setSelectedPayslipKey] = useState<string | null>(null);
@@ -231,6 +235,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   useEffect(() => {
     if (compactPreview) return;
     if (resetSignal > 0) {
+      setAllYears(false);
       setWorkshopFilter('all');
       setMonthFilter('all');
       setPayslipSearchQuery('');
@@ -488,6 +493,12 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
   };
 
   // فهرست فیش‌های قابل نمایش: فقط ماه‌هایی که کارکرد ثبت موقت یا ثبت نهایی دارند
+  const registeredYearPayrolls = useMemo(() => {
+    if (!payrollsForYear || !selectedYear) return providedPayrolls;
+    if (!allYears) return payrollsForYear(selectedYear);
+    const years = new Set([selectedYear, ...(fiscalYears || []).filter(y => y.isActive).map(y => y.year)]);
+    return [...years].sort((a,b) => b-a).flatMap(payrollsForYear);
+  }, [payrollsForYear, selectedYear, providedPayrolls, allYears, fiscalYears]);
   const filteredPayrolls = useMemo(() => {
     const baseSource =
       registeredYearPayrolls !== undefined
@@ -581,7 +592,11 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
           },
         ];
 
-  const periodBadgeLabel =
+  const periodSort = usePeriodSort(filteredPayrolls);
+  const total = filteredPayrolls.reduce((sum, p) => sum + p.netPayable, 0);
+  const singlePerson = filteredPayrolls.length && filteredPayrolls.every(p => p.employee.id === filteredPayrolls[0].employee.id)
+    ? filteredPayrolls[0].employee.fullName : '';
+  const periodBadgeLabel = allYears ? (monthFilter === 'all' ? 'همه ماه‌ها و سال‌ها' : getMonthName(monthFilter) + ' همه سال‌ها') :
     monthFilter === 'all'
       ? `همه ماه‌های سال ${toPersianDigits(fallbackYear)}`
       : `${getMonthName(monthFilter)} ${toPersianDigits(fallbackYear)}`;
@@ -595,14 +610,16 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
             سال مالی
           </label>
           <select
-            value={fallbackYear}
+            value={allYears ? 'all' : fallbackYear}
             onChange={(e) => {
               setSelectedPayslipKey(null);
-              onSelectYear?.(Number(e.target.value));
+              setAllYears(e.target.value === 'all');
+              if (e.target.value !== 'all') onSelectYear?.(Number(e.target.value));
             }}
             disabled={!onSelectYear}
             className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
           >
+            {payrollsForYear && <option value="all">همه سال‌ها</option>}
             {activeFiscalYears.map((fy) => (
               <option key={fy.year} value={fy.year}>
                 سال {toPersianDigits(fy.year)}
@@ -698,17 +715,22 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
         </div>)}
       </section>}
 
+      <div className="flex flex-wrap gap-x-3 gap-y-1 items-center rounded-xl bg-emerald-50 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-100 px-3 py-2 text-xs">
+        <span className="font-bold">مجموع خالص قابل پرداخت{singlePerson && ' برای ' + singlePerson}</span>
+        <strong className="text-sm">{formatToman(total)} تومان</strong>
+        <span>{periodBadgeLabel} · {toPersianDigits(filteredPayrolls.length)} فیش</span>
+      </div>
       {filteredPayrolls.length > 0 ? (
         <div className="@container/list pt-1.5">
           <div className="hidden @min-[54rem]/list:block overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
             <table className="w-full text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
-                  <th className="py-2.5 px-3 text-right">نام و نام خانوادگی پرسنل</th>
+                  {periodSort.header('surname', 'نام و نام خانوادگی')}
                   <th className="py-2.5 px-3 text-right">کارگاه</th>
                   <th className="py-2.5 px-3 text-right">سمت شغلی</th>
-                  <th className="py-2.5 px-3 text-center">سال</th>
-                  <th className="py-2.5 px-3 text-center">ماه</th>
+                  {periodSort.header('year', 'سال')}
+                  {periodSort.header('month', 'ماه')}
                   <th className="py-2.5 px-3 text-center">وضعیت فیش دریافتی</th>
                   <th className="py-2.5 px-3 text-center">وضعیت پرداخت</th>
                   <th className="py-2.5 px-3 text-center">مبلغ قابل پرداخت نهایی</th>
@@ -716,7 +738,7 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                {filteredPayrolls.map((p) => {
+                {periodSort.sorted.map((p) => {
                   const rowKey = getPayslipKey(p);
                   const isSelected = selectedPayslipKey === rowKey;
                   const finRec = finalizedById.get(rowKey);
@@ -858,7 +880,8 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
           </div>
 
           <div className="@min-[54rem]/list:hidden grid grid-cols-1 gap-2">
-            {filteredPayrolls.map((p) => {
+            {periodSort.mobile}
+            {periodSort.sorted.map((p) => {
               const rowKey = getPayslipKey(p);
               const isSelected = selectedPayslipKey === rowKey;
               const finRec = finalizedById.get(rowKey);
