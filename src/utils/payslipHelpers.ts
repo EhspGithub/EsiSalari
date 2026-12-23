@@ -1,3 +1,4 @@
+import { displayCalculationNote } from './payrollDisplay';
 import { archivedPeriods, periodId } from './archive';
 import {
   AnnualLaw,
@@ -148,6 +149,20 @@ export function syncAutoCalculationNotes(
  * اگر کاربر متن را در فرم کارکرد ویرایش یا تکمیل کرده باشد، نسخه ویرایش‌شده بدون تکرار نمایش داده می‌شود.
  */
 export function payrollFooterNotes(payroll: CalculatedPayrollResult) {
+  const notes = collectFooterNotes(payroll);
+  // Compare rendered lines so old and new forms of the same automatic note appear once.
+  const seen = new Set<string>();
+  function unique(lines: string[]) {
+    return lines.map(displayCalculationNote).filter(line => {
+      if (seen.has(line)) return false;
+      seen.add(line);
+      return true;
+    });
+  }
+  return { autoAndSyncedLines: unique(notes.autoAndSyncedLines), manualExtraLines: unique(notes.manualExtraLines) };
+}
+
+function collectFooterNotes(payroll: CalculatedPayrollResult) {
   const { attendance, dynamicExplanations } = payroll;
   const previous = attendance.syncedAutoNotes;
   if (!payroll.isFinalized && previous?.length && dynamicExplanations &&

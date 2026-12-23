@@ -599,6 +599,7 @@ export interface InsuranceCompletion {
 }
 
 export interface AttendanceRecord {
+  payslipDeletedAt?: string;
   insuranceCompletion?: InsuranceCompletionInput;
   insuranceCompletionSnapshot?: InsuranceCompletion;
   archivedAt?: string;
@@ -965,6 +966,7 @@ export interface PayslipPaymentRecord {
 }
 
 export interface FinalizedPayslipRecord {
+  payslipDeletedAt?: string;
   archivedAt?: string;
   id: string; // `${employeeId}-${year}-${month}`
   employeeId: string;

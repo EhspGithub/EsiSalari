@@ -1,9 +1,12 @@
+import { getTodayJalaliDateString } from '../utils/jalaliCalendar';
+import { displayCalculationNote, displayMonthlyPercent } from '../utils/payrollDisplay';
 import { InsuranceDaysPanel } from './InsuranceDaysPanel';
 import { ArchiveButton, ArchiveTrigger } from './ArchiveButton';
 import { periodId } from '../utils/archive';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Clock,
+  Plus,
   AlertTriangle,
   CheckCircle2,
   Save,
@@ -257,16 +260,18 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   onBatchRefreshCalculations,
   deletionAuditLogs = [],
 }) => {
-  const [viewStep, setViewStep] = useState<'list' | 'form'>(() =>
-    openFormSignal > 0 && !highlightedTarget ? 'form' : 'list'
+  const [viewStep, setViewStep] = useState<'list' | 'form' | 'new'>(() =>
+    openFormSignal > 0 ? 'form' : 'list'
   );
   const [listYearFilter, setListYearFilter] = useState<'all' | number>(
     highlightedTarget ? highlightedTarget.year : selectedYear
   );
   const [listWorkshopId, setListWorkshopId] = useState<string>('all');
   const [listMonthFilter, setListMonthFilter] = useState<'all' | number>(
-    highlightedTarget ? highlightedTarget.month : selectedMonth
+    highlightedTarget ? highlightedTarget.month : 'all'
   );
+  const [newPeriod, setNewPeriod] = useState({ year: selectedYear, month: selectedMonth, workshop: 'all' });
+  const [listStatus, setListStatus] = useState('all');
   const [listSearchQuery, setListSearchQuery] = useState<string>('');
   const [listNotice, setListNotice] = useState<string | null>(null);
   const [showDeletionAuditHistory, setShowDeletionAuditHistory] = useState<boolean>(false);
@@ -310,6 +315,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
       setListYearFilter(highlightedTarget.year);
       setListMonthFilter(highlightedTarget.month);
       setListWorkshopId('all');
+      setListStatus('all');
       setListSearchQuery('');
     }
   }, [highlightedTarget?.signal]);
@@ -327,11 +333,12 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
       if (!highlightedTarget) {
         setListYearFilter(selectedYear);
         setListWorkshopId('all');
-        setListMonthFilter(selectedMonth);
+        setListMonthFilter('all');
+        setListStatus('all');
         setListSearchQuery('');
       }
     }
-  }, [resetListSignal, highlightedTarget, selectedYear, selectedMonth]);
+  }, [resetListSignal]);
 
   useEffect(() => {
     if (viewStep === 'list' && highlightedTarget) {
@@ -407,7 +414,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   }, [useFrozenSnapshotContext, finalizedRecord, selectedEmployee, workshops]);
 
   const sourceRecord = savedAttendance?.archivedAt ? undefined : savedAttendance || fallbackAttendance;
-  const periodKey = `${selectedEmployee?.id || ''}-${selectedYear}-${selectedMonth}-${savedAttendance?.archivedAt || ''}-${savedAttendance?.submittedAt || savedAttendance?.status || savedAttendance?.id || 'draft'}-${effectiveContractForPeriod?.id || 'none'}-${effectiveContractForPeriod?.weeklyWorkHours || 0}-${effectiveContractForPeriod?.dailyWorkHours || 0}-${effectiveContractForPeriod?.workingDaysPerWeek || 0}-${(effectiveContractForPeriod?.workingDaysList || []).join(',')}-${effectiveContractForPeriod?.shiftRotationType || 'fixed'}-${effectiveAssignmentForPeriod?.startDate || effectiveContractForPeriod?.validFrom || ''}-${effectiveAssignmentForPeriod?.endDate || effectiveContractForPeriod?.validTo || ''}-${effectiveContractForPeriod?.updatedAt || ''}`;
+  const periodKey = `${viewStep === "new"}-${selectedEmployee?.id || ''}-${selectedYear}-${selectedMonth}-${savedAttendance?.archivedAt || ''}-${savedAttendance?.submittedAt || savedAttendance?.status || savedAttendance?.id || 'draft'}-${effectiveContractForPeriod?.id || 'none'}-${effectiveContractForPeriod?.weeklyWorkHours || 0}-${effectiveContractForPeriod?.dailyWorkHours || 0}-${effectiveContractForPeriod?.workingDaysPerWeek || 0}-${(effectiveContractForPeriod?.workingDaysList || []).join(',')}-${effectiveContractForPeriod?.shiftRotationType || 'fixed'}-${effectiveAssignmentForPeriod?.startDate || effectiveContractForPeriod?.validFrom || ''}-${effectiveAssignmentForPeriod?.endDate || effectiveContractForPeriod?.validTo || ''}-${effectiveContractForPeriod?.updatedAt || ''}`;
 
   const [attDraft, setAttDraft] = useState<AttendanceRecord | undefined>(() =>
     sourceRecord
@@ -423,7 +430,13 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   const [showRevisionHistory, setShowRevisionHistory] = useState<boolean>(false);
 
   // همگام‌سازی پیش‌نویس فقط هنگام تغییر کارمند، سال، ماه یا نسخه ذخیره‌شده
+  const lastAutoSave = React.useRef<AttendanceRecord | null>(null);
   useEffect(() => {
+    // Keep manual duty-hour settings and the preview open on our own save.
+    const ownSave = lastAutoSave.current;
+    lastAutoSave.current = null;
+    if (ownSave && savedAttendance?.status === 'draft' && !savedAttendance.archivedAt &&
+        periodId(ownSave) === periodId(savedAttendance) && ownSave.submittedAt === savedAttendance.submittedAt) return;
     if (sourceRecord) {
       const initialized = buildInitialDraft(
         sourceRecord,
@@ -444,6 +457,14 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [periodKey]);
+
+  useEffect(() => {
+    if (openFormSignal && highlightedTarget && highlightedTarget.employeeId === selectedEmployeeId &&
+        highlightedTarget.year === selectedYear && highlightedTarget.month === selectedMonth) {
+      if (finalizedRecord && savedAttendance) setEditingFinalizedUnlocked(true);
+      onClearHighlight?.();
+    }
+  }, [openFormSignal, highlightedTarget?.signal]);
 
   const contractDailyHours = useMemo(
     () => getContractDailyWorkHours(effectiveContractForPeriod, effectiveLawForPeriod, effectiveEmployeeForPeriod),
@@ -1162,6 +1183,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
       setValidationError('مبلغ تکمیل سابقه پس از محاسبه نهایی تغییر کرد. روزهای بیمه و تأیید کسر را دوباره بررسی کنید.');
       return;
     }
+    if (mode === 'draft') lastAutoSave.current = normalizedRecord;
     onSaveAttendance(normalizedRecord, {
       mode,
       payrollSnapshot: freshPayrollSnapshot,
@@ -1173,10 +1195,9 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     setEditingFinalizedUnlocked(false);
     setUseRefreshedReferenceContext(false);
     setValidationError(null);
+    if (mode === 'draft') return;
     setSavedNotice(
-      mode === 'draft'
-        ? `کارکرد ماه ${getMonthName(selectedMonth)} ${toPersianDigits(selectedYear)} برای «${selectedEmployee.fullName}» به‌صورت موقت ذخیره شد و هر زمان قابل تکمیل و ویرایش است.`
-        : useRefreshedReferenceContext
+      useRefreshedReferenceContext
         ? `کارکرد و فیش نهایی ماه ${getMonthName(selectedMonth)} ${toPersianDigits(selectedYear)} برای «${selectedEmployee.fullName}» با آخرین مقادیر مرجع جدید بروزرسانی و ثبت نهایی شد.`
         : editingFinalizedUnlocked
         ? `ویرایش کنترل‌شده کارکرد و فیش نهایی ماه ${getMonthName(selectedMonth)} ${toPersianDigits(selectedYear)} برای «${selectedEmployee.fullName}» با ثبت در تاریخچه جایگزین شد.`
@@ -1184,6 +1205,15 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     );
     setTimeout(() => setSavedNotice(null), 6000);
   };
+
+  // Save only deliberate edits to an open draft, never a generated row or a finalized revision.
+  useEffect(() => {
+    if (viewStep !== 'form' || !hasUnsavedChanges || isSavedFinal || !attDraft ||
+        savedAttendance?.archivedAt || savedAttendance?.payslipDeletedAt ||
+        attDraft.employeeId !== selectedEmployee?.id || attDraft.year !== selectedYear ||
+        attDraft.month !== selectedMonth) return;
+    handleSaveRecord('draft');
+  }, [attDraft, hasUnsavedChanges]);
 
   const allSelectableFiscalYears = useMemo(() => {
     const yearMap = new Map<number, FiscalYearRecord>();
@@ -1313,9 +1343,11 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
         }
       }
     }
-    return rows.filter(r => !r.attRec?.archivedAt && (!r.finRec || r.attRec));
+    return rows.filter(r => !r.attRec?.archivedAt && (!r.finRec || r.attRec) &&
+      (listStatus === 'all' || listStatus === (r.isFinalized ? 'final' : r.isDraft ? 'draft' : 'empty')));
   }, [
     displayedListEmployees,
+    listStatus,
     workshops,
     listYearFilter,
     listMonthFilter,
@@ -1859,9 +1891,9 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
           </div>
         )}
 
-        {/* ۴ فیلتر استاندارد: سال مالی، کارگاه، ماه، جستجو (در دسکتاپ ۴ ستون، در موبایل ۲ ستون و ۲ ردیف) */}
+
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 sm:p-4">
-          <div className="grid grid-cols-2 lg:grid-cols-[1fr_1.2fr_1fr_2fr] gap-2.5">
+          <div className="grid grid-cols-2 lg:grid-cols-4 xl:grid-cols-[1fr_1.3fr_1fr_1fr_minmax(420px,3fr)] gap-2.5">
             <div className="min-w-0">
               <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1 truncate">
                 سال مالی
@@ -1934,12 +1966,22 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               </select>
             </div>
 
-            <div className="col-span-2 lg:col-span-1 min-w-0">
+            <label className="min-w-0">
+              <span className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1">وضعیت ثبت</span>
+              <select value={listStatus} onChange={e => setListStatus(e.target.value)}
+                className="w-full px-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold">
+                <option value="all">همه وضعیت‌ها</option>
+                <option value="empty">ثبت‌نشده</option>
+                <option value="draft">ثبت موقت</option>
+                <option value="final">ثبت نهایی</option>
+              </select>
+            </label>
+            <div className="col-span-2 lg:col-span-4 xl:col-span-1 min-w-0">
               <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-300 mb-1 truncate">
                 جستجو
               </label>
-              <div className="flex items-center gap-2 min-w-0 ">
-                <div className="relative flex-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <div className="relative flex-1 min-w-[140px]">
                   <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
@@ -1949,7 +1991,21 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                     className="w-full pr-8 pl-2.5 h-9 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs focus:outline-none focus:ring-2 focus:ring-blue-600"
                   />
                 </div>
-                <ArchiveTrigger/>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={() => {
+                    const [year, month] = getTodayJalaliDateString().split('/').map(Number);
+                    const fiscalYear = fiscalYears.find(fy => fy.year === year)
+                      ?? fiscalYears.find(fy => fy.isDefault)
+                      ?? fiscalYears.find(fy => fy.isActive);
+                    setNewPeriod({ year: fiscalYear?.year ?? selectedYear, month, workshop: listWorkshopId });
+                    setShowPayslipPreview(false);
+                    setSavedNotice(null);
+                    setViewStep('new');
+                  }} className="inline-flex items-center justify-center gap-1 rounded-xl bg-[#163B6D] hover:bg-[#102C54] text-white font-bold text-xs px-3 h-9 cursor-pointer whitespace-nowrap">
+                    <Plus className="w-4 h-4" /> ثبت کارکرد جدید
+                  </button>
+                  <ArchiveTrigger/>
+                </div>
               </div>
             </div>
           </div>
@@ -2002,9 +2058,9 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                         }`}
                       >
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-bold text-slate-900 dark:text-white">
+                          <button type="button" aria-label={'ورود به کارکرد ' + emp.fullName + ' ' + getMonthName(month)} className="font-bold cursor-pointer hover:underline text-slate-900 dark:text-white">
                             {emp.fullName}
-                          </span>
+                          </button>
                           {isHighlighted && (
                             <span className="px-2 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-extrabold shadow-xs">
                               فیش انتخاب‌شده
@@ -2065,23 +2121,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                       </td>
                       <td className="py-2.5 px-3 text-center">
                         <div className="flex flex-wrap items-center justify-center gap-1.5 min-w-[170px] max-w-[215px]">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onSelectEmployee(emp.id);
-                              onSelectYear(year);
-                              onSelectMonth(month);
-                              setViewStep('form');
-                            }}
-                            className={`px-3 py-1.5 rounded-lg text-white font-bold text-[11px] cursor-pointer whitespace-nowrap ${
-                              isHighlighted
-                                ? 'bg-rose-600 hover:bg-rose-700'
-                                : 'bg-[#163B6D] hover:bg-[#102C54]'
-                            }`}
-                          >
-                            ورود به کارکرد
-                          </button>
+
                           {attRec && <ArchiveButton collection="attendanceRecords" id={periodId(attRec)} label={[emp.fullName, year, month].join(" / ")}/>}
                           {attRec && canDelete?.(attRec) && onDeleteAttendance && (
                             <button
@@ -2149,9 +2189,9 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="font-extrabold text-slate-900 dark:text-white truncate">
+                        <button type="button" aria-label={'ورود به کارکرد ' + emp.fullName + ' ' + getMonthName(month)} className="font-extrabold cursor-pointer hover:underline text-slate-900 dark:text-white truncate">
                           {emp.fullName}
-                        </span>
+                        </button>
                         {isHighlighted && (
                           <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-extrabold">
                             فیش انتخاب‌شده
@@ -2207,10 +2247,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                           <span>حذف</span>
                         </button>
                       )}
-                      <button type="button" aria-label={'ورود به کارکرد ' + emp.fullName}
-                        className="min-h-9 rounded-lg px-2 font-bold text-[#163B6D] dark:text-sky-300">
-                        ورود به کارکرد ←
-                      </button>
+
                     </div>
                   </div>
                 </div>
@@ -2281,7 +2318,106 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     );
   }
 
+  const isNew = viewStep === 'new';
+  const formEmployees = isNew && newPeriod.workshop !== 'all'
+    ? employees.filter(emp => emp.workshopId === newPeriod.workshop)
+    : employees;
+  const formHeader = (
+      <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setViewStep('list')}
+            className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-extrabold shadow-xs transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+          >
+            <ArrowRight className="w-4 h-4 text-white" />
+            <span>بازگشت به فهرست پرسنل</span>
+          </button>
+          <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
+            <Clock className="w-4 h-4" />
+          </div>
+          <h2 className="text-xs sm:text-sm font-extrabold text-white truncate">
+            {isNew ? 'ثبت کارکرد جدید' : 'ثبت کارکرد و مأموریت: ' + selectedEmployee.fullName}
+          </h2>
+        </div>
+
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 text-xs w-full sm:w-auto min-w-0 text-slate-900 dark:text-white">
+          {isNew && (
+            <select aria-label="انتخاب کارگاه" value={newPeriod.workshop}
+              onChange={e => setNewPeriod({ ...newPeriod, workshop: e.target.value })}
+              className="col-span-2 min-w-0 sm:max-w-48 px-3 h-9 rounded-xl bg-white dark:bg-slate-900 font-bold">
+              <option value="all">همه کارگاه‌ها</option>
+              {workshops.map(ws => <option key={ws.id} value={ws.id}>{ws.name}</option>)}
+            </select>
+          )}
+          <select
+            value={isNew ? '' : selectedEmployee.id}
+            onChange={e => {
+              if (isNew) {
+                onSelectYear(newPeriod.year);
+                onSelectMonth(newPeriod.month);
+                setViewStep('form');
+              }
+              onSelectEmployee(e.target.value);
+            }}
+            aria-label="انتخاب پرسنل"
+            className="col-span-2 px-3 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold min-w-0 sm:max-w-64"
+          >
+            {isNew && <option value="" disabled>انتخاب پرسنل</option>}
+            {formEmployees.map((emp) => (
+              <option key={emp.id} value={emp.id}>
+                {emp.fullName} (کد: {toPersianDigits(emp.personnelCode)})
+                {!emp.isActive ? ' [غیرفعال]' : ''}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={isNew ? newPeriod.year : selectedYear}
+            onChange={e => isNew ? setNewPeriod({ ...newPeriod, year: Number(e.target.value) }) : onSelectYear(Number(e.target.value))}
+            aria-label="انتخاب سال مالی"
+            className="px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold"
+          >
+            {allSelectableFiscalYears.map((fy) => (
+              <option key={fy.year} value={fy.year}>
+                سال {toPersianDigits(fy.year)}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={isNew ? newPeriod.month : selectedMonth}
+            onChange={e => isNew ? setNewPeriod({ ...newPeriod, month: Number(e.target.value) }) : onSelectMonth(Number(e.target.value))}
+            aria-label="انتخاب ماه"
+            className="px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold"
+          >
+            {PERSIAN_MONTHS.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+  );
+
+  if (isNew) {
+    return (
+      <div className="space-y-4">
+        {formHeader}
+        <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 py-12 px-4 text-center text-sm text-slate-600 dark:text-slate-300">
+          {formEmployees.length ? 'برای نمایش اطلاعات کارکرد، شخص را انتخاب کنید.' : 'در این کارگاه پرسنلی وجود ندارد.'}
+        </div>
+      </div>
+    );
+  }
+
   // نمای کامل پیش‌نمایش فیش حقوقی در صفحه اصلی (بدون هرگونه کانتینر اسکرول داخلی)
+  if (savedAttendance?.payslipDeletedAt || finalizedRecord?.payslipDeletedAt) {
+    return <button className="p-4 text-sm" onClick={() => setViewStep('list')}>
+      برای ویرایش، ابتدا از «فیش حقوقی ← فیش‌های حذف‌شده» فیش را بازگردانید. بازگشت به فهرست کارکردها
+    </button>;
+  }
   if (savedAttendance?.archivedAt || finalizedRecord?.archivedAt || (finalizedRecord && !savedAttendance) || !attDraft || !livePayroll || !deficitBreakdown) {
     return <button className="p-4 text-sm" onClick={() => setViewStep('list')}>این دوره در دسترس نیست. بازگشت به فهرست کارکردها</button>;
   }
@@ -2296,11 +2432,11 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
             </div>
             <div>
               <h3 className="text-sm font-extrabold text-white">
-                پیش‌نمایش کامل فیش حقوقی — {selectedEmployee.fullName} ({getMonthName(selectedMonth)} {toPersianDigits(selectedYear)})
+                نمایش فیش حقوقی — {selectedEmployee.fullName} ({getMonthName(selectedMonth)} {toPersianDigits(selectedYear)})
               </h3>
               <p className="text-[11px] text-sky-100/90 mt-0.5">
                 {hasUnsavedChanges
-                  ? 'محاسبه‌شده بر اساس تغییرات ذخیره‌نشده فرم کارکرد (برای ذخیره از دکمه‌های زیر استفاده کنید).'
+                  ? 'تغییرات هنوز ذخیره نشده‌اند.'
                   : isSavedDraft
                   ? 'وضعیت فعلی: ثبت موقت (پیش‌نویس قابل ویرایش).'
                   : isSavedFinal
@@ -2329,16 +2465,6 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               <span>بروزرسانی محاسبات</span>
             </button>
 
-            {!isLocked && !hasFinalizedRecord && (
-              <button
-                type="button"
-                onClick={() => handleSaveRecord('draft')}
-                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-bold cursor-pointer"
-              >
-                <FileEdit className="w-3.5 h-3.5" />
-                <span>ثبت موقت</span>
-              </button>
-            )}
 
             {!isLocked && (
               <button
@@ -2381,67 +2507,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
     <div className="space-y-4">
       {renderModals()}
 
-      {/* نوار انتخاب کارمند، سال مالی و ماه محاسبه + دکمه نارنجی بازگشت به فهرست پرسنل (هماهنگ با کارت عنوان صفحه اصلی) */}
-      <div className="bg-gradient-to-l from-[#12335D] to-[#1D4E89] dark:from-[#0F294A] dark:to-[#183C6E] text-white rounded-2xl border border-[#1E4F8A]/40 shadow-sm px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-          <button
-            type="button"
-            onClick={() => setViewStep('list')}
-            className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs font-extrabold shadow-xs transition-colors cursor-pointer shrink-0 whitespace-nowrap"
-          >
-            <ArrowRight className="w-4 h-4 text-white" />
-            <span>بازگشت به فهرست پرسنل</span>
-          </button>
-          <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 text-sky-200 flex items-center justify-center shrink-0">
-            <Clock className="w-4 h-4" />
-          </div>
-          <h2 className="text-xs sm:text-sm font-extrabold text-white truncate">
-            ثبت کارکرد و مأموریت: {selectedEmployee.fullName}
-          </h2>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 text-xs w-full sm:w-auto text-slate-900 dark:text-white">
-          <select
-            value={selectedEmployee.id}
-            onChange={(e) => onSelectEmployee(e.target.value)}
-            aria-label="انتخاب پرسنل"
-            className="flex-1 sm:flex-none px-3 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold min-w-[160px]"
-          >
-            {employees.map((emp) => (
-              <option key={emp.id} value={emp.id}>
-                {emp.fullName} (کد: {toPersianDigits(emp.personnelCode)})
-                {!emp.isActive ? ' [غیرفعال]' : ''}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={selectedYear}
-            onChange={(e) => onSelectYear(Number(e.target.value))}
-            aria-label="انتخاب سال مالی"
-            className="px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold"
-          >
-            {allSelectableFiscalYears.map((fy) => (
-              <option key={fy.year} value={fy.year}>
-                سال {toPersianDigits(fy.year)}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={selectedMonth}
-            onChange={(e) => onSelectMonth(Number(e.target.value))}
-            aria-label="انتخاب ماه"
-            className="px-2.5 h-9 rounded-xl border border-white/25 bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-bold"
-          >
-            {PERSIAN_MONTHS.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
+      {formHeader}
 
       {/* اعلان‌های وضعیت */}
       {savedNotice && (
@@ -2485,25 +2551,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               <span>ویرایش کارکرد نهایی‌شده</span>
             </button>
             {savedAttendance && <ArchiveButton collection="attendanceRecords" id={periodId(savedAttendance)} label={selectedEmployee.fullName} after={() => setViewStep('list')}/>}
-            {savedAttendance && canDelete?.(savedAttendance) && onDeleteAttendance && (
-              <button
-                type="button"
-                onClick={() =>
-                  handleRequestDeleteAttendance({
-                    employee: selectedEmployee,
-                    workshop: employeeWorkshop,
-                    year: selectedYear,
-                    month: selectedMonth,
-                    attRec: savedAttendance,
-                    finRec: finalizedRecord,
-                  })
-                }
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 text-xs font-bold cursor-pointer shrink-0"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>حذف کارکرد</span>
-              </button>
-            )}
+
           </div>
         </div>
       )}
@@ -2558,11 +2606,11 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
         </button>
       </div>
 
-      {/* چیدمان دو ستونه: فرم ۵ بخشی یکپارچه در راست + پنل محاسبه زنده در چپ */}
+      {/* چیدمان دو ستونه: فرم ۶ بخشی یکپارچه در راست + پنل محاسبه زنده در چپ */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         <form
           onSubmit={(e) => handleSaveRecord('final', e)}
-          className="xl:col-span-7 space-y-4 min-w-0"
+          className="xl:col-span-7 space-y-4 min-w-0 xl:max-h-[calc(100dvh-8rem)] xl:overflow-y-auto xl:pe-1"
         >
           {/* خلاصه محاسباتی پویا بالای فرم ثبت کارکرد (تفکیک تقویم، موظفی، برنامه کارفرما و کارکرد واقعی) */}
           {calendarDutyBreakdown && (
@@ -2571,7 +2619,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 <div className="flex items-center gap-2 min-w-0">
                   <CalendarDays className="w-4 h-4 text-sky-200 shrink-0" />
                   <h3 className="text-xs sm:text-sm font-extrabold text-white">
-                    خلاصه محاسباتی تقویم و کارکرد — {getMonthName(selectedMonth)}{' '}
+                    الف) خلاصه محاسباتی تقویم و کارکرد — {getMonthName(selectedMonth)}{' '}
                     {toPersianDigits(selectedYear)}
                   </h3>
                 </div>
@@ -2701,13 +2749,13 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
             </section>
           )}
 
-          {/* بخش الف: اطلاعات قرارداد فعال (فقط خواندنی) */}
+          {/* بخش ب: اطلاعات قرارداد فعال (فقط خواندنی) */}
           <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden">
             <div className="bg-gradient-to-b from-[#0E284D] via-[#153D73] to-[#235898] dark:from-[#0B1E38] dark:via-[#12325D] dark:to-[#1B467C] text-white px-4 py-2.5 sm:px-5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <FileSignature className="w-4 h-4 text-sky-200 shrink-0" />
                 <h3 className="text-xs sm:text-sm font-extrabold text-white leading-snug">
-                  الف) اطلاعات قرارداد فعال
+                  ب) اطلاعات قرارداد فعال
                   <span className="text-[11px] font-normal text-sky-200/70 mr-1.5">
                     (فقط خواندنی)
                   </span>
@@ -2726,64 +2774,56 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
             <div className="p-3.5 sm:p-4">
               {resolvedContract ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
-                  <div className="sm:col-span-2 px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5 flex-wrap">
-                    <span className="text-slate-500">عنوان قرارداد معتبر دوره:</span>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs sm:text-[11px] 2xl:text-xs">
+                  <div className="sm:col-span-2 px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1 flex-wrap">
+                    <span className="text-slate-500">عنوان قرارداد:</span>
                     <strong className="font-extrabold text-slate-900 dark:text-white">
                       {resolvedContract.title}
                     </strong>
                   </div>
-
-                  <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5 flex-wrap">
-                    <span className="text-slate-500">مبنای پرداخت و وضعیت:</span>
+                  <div className="px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1 flex-wrap sm:flex-nowrap">
+                    <span className="text-slate-500">مبنای پرداخت:</span>
                     <strong className="font-bold text-[#163B6D] dark:text-sky-300">
-                      {payBasisLabel} · {CONTRACT_TYPE_LABELS[resolvedContract.contractType] || resolvedContract.contractType}
+                      {payBasisLabel} {CONTRACT_TYPE_LABELS[resolvedContract.contractType] || resolvedContract.contractType}
                     </strong>
                   </div>
-
-                  <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5 tabular-nums">
+                  <div className="px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1 tabular-nums">
                     <span className="text-slate-500">ساعات هفتگی:</span>
                     <strong className="font-extrabold text-slate-900 dark:text-white">
                       {toPersianDigits(resolvedContract.weeklyWorkHours)} ساعت
                     </strong>
                   </div>
-
-                  <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5 tabular-nums">
-                    <span className="text-slate-500">ساعات روزانه:</span>
+                  <div className="px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1 tabular-nums">
+                    <span className="text-slate-500">روزانه:</span>
                     <strong className="font-extrabold text-slate-900 dark:text-white">
-                      {toPersianDigits(Number(contractDailyHours.toFixed(2)))} س ({toPersianDigits(contractWorkingDaysPerWeek)} روز)
+                      {toPersianDigits(Number(contractDailyHours.toFixed(2)))} س ({toPersianDigits(contractWorkingDaysPerWeek)} روز در هفته)
                     </strong>
                   </div>
-
-                  <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5 sm:col-span-2 lg:col-span-2">
-                    <span className="text-slate-500 shrink-0">روزهای کاری قرارداد:</span>
-                    <strong className="font-bold text-slate-800 dark:text-slate-200 truncate">
-                      {contractWorkingDaysList.join('، ')}
-                    </strong>
-                  </div>
-
-                  <div className="px-3 py-1.5 rounded-lg bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 flex items-center gap-1.5 tabular-nums">
+                  <div className="px-2 py-1.5 rounded-lg bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 flex items-center gap-1 tabular-nums">
                     <span className="text-slate-600 dark:text-slate-400">ضریب پاره‌وقت:</span>
                     <strong className="font-extrabold text-[#163B6D] dark:text-sky-300">
                       {toPersianDigits(formatPartTimeCoefficientPercent(resolvedContract.weeklyWorkHours))}٪
                     </strong>
                   </div>
-
-                  <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5">
+                  <div className="px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1 sm:col-span-2 lg:col-span-2">
+                    <span className="text-slate-500 shrink-0">روزهای کاری:</span>
+                    <strong className="font-bold text-slate-800 dark:text-slate-200 break-words">
+                      {contractWorkingDaysList.join('، ')}
+                    </strong>
+                  </div>
+                  <div className="px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1">
                     <span className="text-slate-500">الگوی شیفت:</span>
                     <strong className="font-bold text-slate-800 dark:text-slate-200 truncate">
                       {getShiftPatternLabel(resolvedContract.shiftPattern)}
                     </strong>
                   </div>
-
-                  <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5">
+                  <div className="px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1">
                     <span className="text-slate-500">نوبت‌کاری:</span>
                     <strong className="font-bold text-slate-800 dark:text-slate-200 truncate">
                       {getShiftRotationLabel(resolvedContract.shiftRotationType)}
                     </strong>
                   </div>
-
-                  <div className="px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1.5 tabular-nums">
+                  <div className="sm:col-span-2 flex-wrap px-2 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center gap-1 tabular-nums">
                     <span className="text-slate-500">بازه قرارداد / نرخ ساعت:</span>
                     <strong className="font-bold text-slate-800 dark:text-slate-200">
                       {toPersianDigits(resolvedContract.validFrom)} تا {toPersianDigits(resolvedContract.validTo)} · {formatToman(livePayroll.normalHourlyRate)} ت
@@ -2798,17 +2838,17 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
             </div>
           </section>
 
-          {/* بخش ب: اطلاعات دوره حسابداری */}
+          {/* بخش ج: اطلاعات دوره حسابداری */}
           <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden">
             <div className="bg-gradient-to-b from-[#0E284D] via-[#153D73] to-[#235898] dark:from-[#0B1E38] dark:via-[#12325D] dark:to-[#1B467C] text-white px-4 py-2.5 sm:px-5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <CalendarDays className="w-4 h-4 text-sky-200 shrink-0" />
                 <h3 className="text-xs sm:text-sm font-extrabold text-white">
-                  ب) اطلاعات دوره حسابداری — {getMonthName(selectedMonth)} {toPersianDigits(selectedYear)}
+                  ج) اطلاعات دوره حسابداری — {getMonthName(selectedMonth)} {toPersianDigits(selectedYear)}
                 </h3>
               </div>
               <span className="text-[11px] font-bold text-emerald-100 bg-white/15 border border-white/20 px-2.5 py-0.5 rounded-md tabular-nums shrink-0">
-                ضریب کارکرد ماهانه: {toPersianDigits((livePayroll.monthlyWorkCoefficient * 100).toFixed(2))}٪
+                ضریب کارکرد ماهانه: {toPersianDigits((livePayroll.monthlyWorkCoefficient * 100).toFixed(0))}٪
               </span>
             </div>
 
@@ -2985,13 +3025,13 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
             </div>
           </section>
 
-          {/* بخش ج: ثبت کارکرد واقعی، فوق‌العاده و مرخصی */}
+          {/* بخش د: ثبت کارکرد واقعی، فوق‌العاده و مرخصی */}
           <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden">
             <div className="bg-gradient-to-b from-[#0E284D] via-[#153D73] to-[#235898] dark:from-[#0B1E38] dark:via-[#12325D] dark:to-[#1B467C] text-white px-4 py-2.5 sm:px-5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <Calculator className="w-4 h-4 text-sky-200 shrink-0" />
                 <h3 className="text-xs sm:text-sm font-extrabold text-white">
-                  ج) ثبت کارکرد واقعی، فوق‌العاده و مرخصی
+                  د) ثبت کارکرد واقعی، فوق‌العاده و مرخصی
                 </h3>
               </div>
             </div>
@@ -3508,13 +3548,13 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
             </div>
           </section>
 
-          {/* بخش د: اقساط و مساعده‌های قابل کسر (متصل به ماژول مساعده‌ها و وام‌ها با تأیید کارفرما) */}
+          {/* بخش ه: اقساط و مساعده‌های قابل کسر (متصل به ماژول مساعده‌ها و وام‌ها با تأیید کارفرما) */}
           <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden">
             <div className="bg-gradient-to-b from-[#0E284D] via-[#153D73] to-[#235898] dark:from-[#0B1E38] dark:via-[#12325D] dark:to-[#1B467C] text-white px-4 py-2.5 sm:px-5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <Wallet className="w-4 h-4 text-sky-200 shrink-0" />
                 <h3 className="text-xs sm:text-sm font-extrabold text-white">
-                  د) اقساط و مساعده‌های قابل کسر
+                  ه) اقساط و مساعده‌های قابل کسر
                 </h3>
               </div>
 
@@ -3714,13 +3754,13 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
             </div>
           </section>
 
-          {/* بخش ه: تفکیک علل کسرکاری و کنترل عدم کسر اضافه */}
+          {/* بخش و: تفکیک علل کسرکاری و کنترل عدم کسر اضافه */}
           <section className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden">
             <div className="bg-gradient-to-b from-[#0E284D] via-[#153D73] to-[#235898] dark:from-[#0B1E38] dark:via-[#12325D] dark:to-[#1B467C] text-white px-4 py-2.5 sm:px-5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <ShieldCheck className="w-4 h-4 text-sky-200 shrink-0" />
                 <h3 className="text-xs sm:text-sm font-extrabold text-white">
-                  ه) تفکیک علل کسرکاری و کنترل عدم کسر اضافه
+                  و) تفکیک علل کسرکاری و کنترل عدم کسر اضافه
                 </h3>
               </div>
               <span className="text-[11px] font-bold text-sky-100 bg-white/15 border border-white/20 px-2.5 py-0.5 rounded-md tabular-nums shrink-0">
@@ -3853,40 +3893,22 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-3 sm:p-3.5 space-y-2">
                 <div className="flex items-center gap-1.5 pb-1.5 border-b border-slate-200/80 dark:border-slate-700/80 text-[11px] sm:text-xs font-extrabold text-[#163B6D] dark:text-sky-300">
                   <Info className="w-3.5 h-3.5 shrink-0" />
-                  <span>توضیحات محاسباتی دوره</span>
+                  <span>توضیحات اتوماتیک محاسباتی دوره</span>
                 </div>
-                <div className="space-y-1.5">
-                  {livePayroll.structuredExplanations.map((exp) => {
-                    const isWarning = exp.tone === 'warning';
+                <ul className="list-disc ps-4 space-y-1.5 text-[11px] sm:text-xs leading-6 tabular-nums">
+                  {livePayroll.structuredExplanations.map(exp => {
+                    const inlineTitle = ['attendance', 'part_time'].includes(exp.category) && exp.text.includes(':');
+                    const line = displayCalculationNote(inlineTitle ? exp.text : exp.title + ': ' + exp.text);
+                    const split = line.indexOf(':');
                     return (
-                      <div
-                        key={exp.key}
-                        className={`rounded-lg px-3 py-2 text-[11px] sm:text-xs leading-relaxed break-words ${
-                          isWarning
-                            ? 'bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 text-amber-950 dark:text-amber-200'
-                            : 'bg-white dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-700/70 text-slate-700 dark:text-slate-200'
-                        }`}
-                      >
-                        {exp.category === 'attendance' || exp.category === 'part_time' ? (
-                          <p className="tabular-nums">{exp.text}</p>
-                        ) : (
-                          <p className="tabular-nums">
-                            <span
-                              className={
-                                isWarning
-                                  ? 'text-amber-900 dark:text-amber-300 font-bold'
-                                  : 'text-slate-900 dark:text-slate-100 font-bold'
-                              }
-                            >
-                              {exp.title}:
-                            </span>{' '}
-                            <span>{exp.text}</span>
-                          </p>
-                        )}
-                      </div>
+                      <li key={exp.key} className={exp.tone === 'warning'
+                        ? 'text-amber-800 dark:text-amber-300' : 'text-slate-700 dark:text-slate-200'}>
+                        <strong className="font-extrabold">{line.slice(0, split)}:</strong>{' '}
+                        {line.slice(split + 1).trim()}
+                      </li>
                     );
                   })}
-                </div>
+                </ul>
               </div>
             )}
 
@@ -4013,10 +4035,10 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
           )}
         </form>
 
-        {/* ستون چپ: پنل زنده محاسبه حقوق (هماهنگ با طراحی جدید فرم و چسبنده در دسکتاپ) */}
+        {/* ستون چپ: پنل زنده محاسبه حقوق (هماهنگ با طراحی جدید فرم و دارای پیمایش مستقل در دسکتاپ) */}
         <aside
           id="live-payroll-panel"
-          className="xl:col-span-5 xl:sticky xl:top-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden min-w-0"
+          className="xl:col-span-5 xl:max-h-[calc(100dvh-8rem)] xl:overflow-y-auto bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/90 dark:border-slate-800 shadow-xs overflow-hidden min-w-0"
         >
           <div className="bg-gradient-to-b from-[#0E284D] via-[#153D73] to-[#235898] dark:from-[#0B1E38] dark:via-[#12325D] dark:to-[#1B467C] text-white px-4 py-2.5 sm:px-5 sm:py-3 flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-xs sm:text-sm font-extrabold text-white flex items-center gap-2">
@@ -4037,7 +4059,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
               </span>
             ) : isSavedDraft ? (
               <span className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-100 bg-white/15 border border-white/20 px-2.5 py-0.5 rounded-md">
-                <FileEdit className="w-3 h-3" /> ثبت موقت
+                <FileEdit className="w-3 h-3" /> پیش‌نویس ذخیره‌شده
               </span>
             ) : isSavedFinal ? (
               <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-100 bg-emerald-500/30 border border-emerald-300/40 px-2.5 py-0.5 rounded-md">
@@ -4063,7 +4085,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
             <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between gap-1 tabular-nums">
               <span className="text-slate-500">ضریب ماهانه:</span>
               <strong className="font-extrabold text-emerald-700 dark:text-emerald-300">
-                {toPersianDigits((livePayroll.monthlyWorkCoefficient * 100).toFixed(2))}٪
+                {toPersianDigits((livePayroll.monthlyWorkCoefficient * 100).toFixed(0))}٪
               </strong>
             </div>
             <div className="px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 flex items-center justify-between gap-1 tabular-nums">
@@ -4076,29 +4098,6 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
 
           <InsuranceDaysPanel payroll={livePayroll} locked={isLocked}
             onChange={insuranceCompletion => updateDraft(prev => ({ ...prev, insuranceCompletion }))} />
-
-          <div className="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/80 text-[11px] grid grid-cols-2 gap-y-1 gap-x-3 tabular-nums">
-            <div className="flex justify-between">
-              <span className="text-slate-500">موظفی ماه:</span>
-              <span className="font-bold">{toPersianDigits(livePayroll.monthlyDutyHours)} س</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">برنامه کارفرما:</span>
-              <span className="font-bold">{toPersianDigits(livePayroll.scheduledWorkHours)} س</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">کسری کارفرما:</span>
-              <span className="font-bold text-emerald-700 dark:text-emerald-400">
-                {toPersianDigits(livePayroll.employerCausedDeficitHours)} س
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">کسری قابل کسر:</span>
-              <span className="font-bold text-rose-600 dark:text-rose-400">
-                {toPersianDigits(livePayroll.deductibleDeficitHours)} س
-              </span>
-            </div>
-          </div>
 
           {/* خلاصه حقوق و مزایا — نمایش کامل بدون اسکرول داخلی */}
           <div className="space-y-1 text-xs">
@@ -4119,7 +4118,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                   </div>
                 )}
                 <div className="flex items-center justify-between gap-2 text-[10px] text-slate-500">
-                  <span className="truncate">{e.coefficientLabel}</span>
+                  <span className="break-words">{displayMonthlyPercent(e.coefficientLabel || '')}</span>
                   {e.baseAmount > 0 && e.baseAmount !== e.amount && (
                     <span className="tabular-nums shrink-0">
                       مبنا: {formatToman(e.baseAmount)}
@@ -4216,31 +4215,19 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
             </div>
           </div>
 
-          {/* دکمه‌های اقدام: ثبت موقت، ثبت نهایی، بروزرسانی محاسبات، حذف کارکرد و پیش‌نمایش کامل فیش */}
           <div className="space-y-2 pt-1">
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                disabled={isLocked || hasFinalizedRecord}
-                onClick={() => handleSaveRecord('draft')}
-                className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl border border-sky-500 text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-950/40 disabled:opacity-45 text-xs font-extrabold cursor-pointer"
-              >
-                <FileEdit className="w-3.5 h-3.5" />
-                <span>ثبت موقت</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={isLocked}
-                onClick={() => handleSaveRecord('final')}
-                className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl bg-[#163B6D] hover:bg-[#102C54] disabled:opacity-45 text-white text-xs font-extrabold shadow-xs cursor-pointer"
-              >
-                <Save className="w-3.5 h-3.5" />
-                <span>{editingFinalizedUnlocked || useRefreshedReferenceContext ? 'ثبت نهایی اصلاحات' : 'ثبت نهایی'}</span>
-              </button>
-            </div>
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="grid sm:col-span-2">
+                <button
+                  type="button"
+                  disabled={isLocked}
+                  onClick={() => handleSaveRecord('final')}
+                  className="inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl bg-[#163B6D] hover:bg-[#102C54] disabled:opacity-45 text-white text-xs font-extrabold shadow-xs cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{editingFinalizedUnlocked || useRefreshedReferenceContext ? 'ثبت نهایی اصلاحات' : 'ثبت نهایی'}</span>
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={handleOpenSingleRefreshModal}
@@ -4249,48 +4236,15 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>بروزرسانی محاسبات</span>
               </button>
-
-              {savedAttendance && canDelete?.(savedAttendance) && onDeleteAttendance ? (
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleRequestDeleteAttendance({
-                      employee: selectedEmployee,
-                      workshop: employeeWorkshop,
-                      year: selectedYear,
-                      month: selectedMonth,
-                      attRec: savedAttendance,
-                      finRec: finalizedRecord,
-                    })
-                  }
-                  className="w-full inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 text-xs font-extrabold cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>حذف کارکرد</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setShowPayslipPreview(true)}
-                  className="w-full inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl border border-[#163B6D] dark:border-sky-500 text-[#163B6D] dark:text-sky-300 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-xs font-extrabold cursor-pointer"
-                >
-                  <Eye className="w-3.5 h-3.5" />
-                  <span>پیش‌نمایش فیش حقوقی</span>
-                </button>
-              )}
-            </div>
-
-            {savedAttendance && canDelete?.(savedAttendance) && onDeleteAttendance && (
               <button
                 type="button"
                 onClick={() => setShowPayslipPreview(true)}
                 className="w-full inline-flex items-center justify-center gap-1.5 h-9 px-3 rounded-xl border border-[#163B6D] dark:border-sky-500 text-[#163B6D] dark:text-sky-300 hover:bg-blue-50 dark:hover:bg-blue-950/40 text-xs font-extrabold cursor-pointer"
               >
                 <Eye className="w-3.5 h-3.5" />
-                <span>پیش‌نمایش کامل فیش حقوقی (بدون اسکرول داخلی)</span>
+                <span>نمایش فیش حقوقی</span>
               </button>
-            )}
-
+            </div>
             {hasUnsavedChanges && !isLocked && (
               <button
                 type="button"

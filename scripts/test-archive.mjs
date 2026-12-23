@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { getDefaultSnapshot, migrateDatabaseSnapshot, cleanupDemoDataSnapshot } from '../src/utils/db.ts';
 import { computePeriodReportRows } from '../src/utils/payslipHelpers.ts';
 import { runAllTwentyTestScenarios } from '../src/utils/payrollEngine.ts';
-import { employeeDependencies, protectedPeriod, lockedPeriod, periodId, setArchived } from '../src/utils/archive.ts';
+import { employeeDependencies, protectedPeriod, lockedPeriod, periodId, setArchived, setPayslipDeleted } from '../src/utils/archive.ts';
 
 const db = migrateDatabaseSnapshot(getDefaultSnapshot());
 const a = db.attendanceRecords[0];
@@ -82,4 +82,27 @@ test('existing payroll scenarios', () => {
   const results = runAllTwentyTestScenarios(db.annualLaws[1405],db.workshops[0],db.salaryItemConfigs,employee,db.contracts);
   console.log('Payroll scenarios:',results.length);
   assert.deepEqual(results.filter(r=>!r.passed).map(r=>r.id),[]);
+});
+
+test('soft deletion preserves the paid slip, report and work across backup and restore',()=>{
+  const deleted = setPayslipDeleted(issued,id,stamp);
+  assert.equal(deleted.finalizedPayslips[0].payslipDeletedAt,stamp);
+  assert.equal(deleted.attendanceRecords,issued.attendanceRecords);
+  assert.ok(lockedPeriod(deleted,a));
+  assert.equal(report(deleted)[0].monthlyDetails[0].netPayable,snapshot.netPayable);
+  const reloaded=migrateDatabaseSnapshot(JSON.parse(JSON.stringify(deleted)));
+  assert.equal(reloaded.finalizedPayslips[0].payslipDeletedAt,stamp);
+  const restored=setPayslipDeleted(reloaded,id);
+  assert.equal(restored.finalizedPayslips[0].payslipDeletedAt,undefined);
+  assert.deepEqual(restored.finalizedPayslips[0].payment,fp.payment);
+  assert.equal(restored.finalizedPayslips[0].snapshot.netPayable, snapshot.netPayable);
+});
+
+test('a removed draft keeps its source and is protected until restored',()=>{
+  const deleted=setPayslipDeleted(db,id,stamp);
+  assert.ok(protectedPeriod(deleted,a));
+  assert.ok(lockedPeriod(deleted,a));
+  assert.equal(deleted.attendanceRecords[0].payslipDeletedAt,stamp);
+  const restored=setPayslipDeleted(deleted,id);
+  assert.deepEqual(JSON.parse(JSON.stringify(restored)),JSON.parse(JSON.stringify(db)));
 });

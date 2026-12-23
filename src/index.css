@@ -108,9 +108,10 @@
   #printable-payslip-area .payslip-print-personal-span2 {
     grid-column: span 2 / span 2 !important;
   }
+  #printable-payslip-area .payslip-print-days { grid-column: span 3 !important; }
   #printable-payslip-area .payslip-print-contract {
     display: grid !important;
-    grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+    grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
   }
   #printable-payslip-area .payslip-print-contract-span2 {
     grid-column: span 2 / span 2 !important;

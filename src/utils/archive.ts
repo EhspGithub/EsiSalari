@@ -33,7 +33,7 @@ export function employeeDependencies(db: DB, employee: Employee) {
 export function protectedPeriod(db: DB, p: Period) {
   const key = periodId(p);
   const records = db.attendanceRecords.filter(a => periodId(a) === key);
-  return records.length !== 1 || records.some(a => a.archivedAt || a.isSubmitted ||
+  return records.length !== 1 || records.some(a => a.archivedAt || a.payslipDeletedAt || a.isSubmitted ||
     a.status === 'final' || a.payslipDraftStatus || a.revisionHistory?.length || a.loanInstallmentDeductions?.length) ||
     db.finalizedPayslips.some(fp => periodId(fp) === key || fp.id === key) ||
     db.loans.some(l => l.employeeId === p.employeeId && l.installments?.some(i =>
@@ -44,12 +44,27 @@ export function protectedPeriod(db: DB, p: Period) {
 export function lockedPeriod(db: DB, p: Period) {
   const key = periodId(p);
   const records = db.attendanceRecords.filter(a => periodId(a) === key);
-  return records.length > 1 || !!records[0]?.archivedAt ||
+  return records.length > 1 || !!records[0]?.archivedAt || !!records[0]?.payslipDeletedAt ||
     !db.employees.some(e => e.id === p.employeeId && !e.archivedAt) ||
     db.finalizedPayslips.some(fp => (periodId(fp) === key || fp.id === key) &&
-      (!records.length || fp.archivedAt || fp.id !== key || periodId(fp) !== key));
+      (!records.length || fp.payslipDeletedAt || fp.archivedAt || fp.id !== key || periodId(fp) !== key));
 }
 
 export function archivedPeriods(db: DB) {
   return new Set(db.attendanceRecords.filter(a => a.archivedAt).map(periodId));
+}
+
+// A draft is derived from attendance. A finalized slip owns a frozen snapshot and payment.
+// Mark only its source; never delete work, undo a payment or recalculate a historical slip.
+export function setPayslipDeleted(db: DB, key: string, deletedAt?: string): DB {
+  const matches = db.finalizedPayslips.filter(fp => periodId(fp) === key);
+  if (matches.length > 1) return db;
+  if (matches.length) {
+    return { ...db, finalizedPayslips: db.finalizedPayslips.map(fp =>
+      fp === matches[0] ? { ...fp, payslipDeletedAt: deletedAt } : fp) };
+  }
+  const records = db.attendanceRecords.filter(a => periodId(a) === key);
+  if (records.length !== 1) return db;
+  return { ...db, attendanceRecords: db.attendanceRecords.map(a =>
+    a === records[0] ? { ...a, payslipDeletedAt: deletedAt } : a) };
 }

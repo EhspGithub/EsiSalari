@@ -759,8 +759,8 @@ export const GuideAndEducationView: React.FC<GuideAndEducationViewProps> = ({
                 },
                 {
                   n: '۷',
-                  t: 'تفاوت «ثبت موقت» و «ثبت نهایی»',
-                  d: '«ثبت موقت» پیش‌نویس قابل تکمیل است. «ثبت نهایی» کارکرد و فیش را قفل و در آرشیو دائمی ذخیره می‌کند تا با تغییرات بعدی دستخوش تغییر نشود.',
+                  t: 'ذخیرهٔ خودکار و ثبت نهایی کارکرد',
+                  d: 'با انتخاب نام شخص، کارکرد همان ماه باز می‌شود. تغییرات پیش از ثبت نهایی به‌صورت خودکار در پیش‌نویس ذخیره می‌شوند. «ثبت نهایی» کارکرد و فیش را قفل می‌کند. برای اصلاح دورهٔ قطعی باید علت ویرایش را وارد کنید و «ثبت نهایی اصلاحات» را بزنید.',
                 },
                 {
                   n: '۸',
@@ -1027,7 +1027,7 @@ export const GuideAndEducationView: React.FC<GuideAndEducationViewProps> = ({
                   <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900">
                     <div className="text-[11px] text-emerald-700 dark:text-emerald-300">ضریب کارکرد ماهانه</div>
                     <div className="text-lg font-extrabold text-emerald-900 dark:text-white tabular-nums">
-                      {toPersianDigits((simulatedPayroll.monthlyWorkCoefficient * 100).toFixed(2))}٪
+                      {toPersianDigits((simulatedPayroll.monthlyWorkCoefficient * 100).toFixed(0))}٪
                     </div>
                     <div className="text-[10px] text-slate-500 tabular-nums">
                       {toPersianDigits(calendarEmploymentDays)} ÷ {toPersianDigits(simMonthDays)}
