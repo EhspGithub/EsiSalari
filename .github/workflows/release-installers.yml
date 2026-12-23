@@ -41,11 +41,20 @@ jobs:
       - name: Build Standalone Single-File HTML
         run: npm run build:standalone
 
+      - name: Verify versioned html file
+        id: deliverable
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          NAME="NasimPayroll-Web-HTML-v${VERSION}"
+          test -s "release-builds/$NAME.html"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
       - name: Upload Standalone HTML Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: release-standalone-html
-          path: release-builds/NasimPayroll-Web-HTML-v*.html
+          name: ${{ steps.deliverable.outputs.name }}
+          path: release-builds/${{ steps.deliverable.outputs.name }}.html
+          if-no-files-found: error
 
   build-windows-exe:
     name: Build Windows Electron Installer (.exe)
@@ -80,11 +89,20 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
 
+      - name: Verify versioned exe file
+        id: deliverable
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          NAME="NasimPayroll-Windows-Electron-v${VERSION}"
+          test -s "release-builds/$NAME.exe"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
       - name: Upload Windows EXE Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: release-windows-exe
-          path: release-builds/NasimPayroll-Windows-Electron-v*.exe
+          name: ${{ steps.deliverable.outputs.name }}
+          path: release-builds/${{ steps.deliverable.outputs.name }}.exe
+          if-no-files-found: error
 
   build-android-apk:
     name: Build Android Installer (.apk)
@@ -170,11 +188,20 @@ jobs:
           echo "$CERT_INFO" | grep -i "4A:2A:13:56:0E:28:13:2D:21:F4:2A:77:23:B8:1E:CA:2F:36:80:E8:B2:CB:F3:52:BB:EE:61:54:7B:C1:E5:26"
           echo "APK_PERMANENT_SIGNATURE_VERIFIED=OK"
 
+      - name: Verify versioned apk file
+        id: deliverable
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          NAME="NasimPayroll-Android-v${VERSION}"
+          test -s "release-builds/$NAME.apk"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
       - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: release-android-apk
-          path: release-builds/NasimPayroll-Android-v*.apk
+          name: ${{ steps.deliverable.outputs.name }}
+          path: release-builds/${{ steps.deliverable.outputs.name }}.apk
+          if-no-files-found: error
 
   build-ios-bundle:
     name: Build iOS App Bundle (iPhone & iPad)
@@ -226,11 +253,20 @@ jobs:
           zip -r "release-builds/NasimPayroll-iPhone-iOS-v${VERSION}.zip" ios dist capacitor.config.json
           test -s "release-builds/NasimPayroll-iPhone-iOS-v${VERSION}.zip"
 
+      - name: Verify versioned zip file
+        id: deliverable
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          NAME="NasimPayroll-iPhone-iOS-v${VERSION}"
+          test -s "release-builds/$NAME.zip"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
       - name: Upload iOS Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: release-ios-package
-          path: release-builds/NasimPayroll-iPhone-iOS-v*.zip
+          name: ${{ steps.deliverable.outputs.name }}
+          path: release-builds/${{ steps.deliverable.outputs.name }}.zip
+          if-no-files-found: error
 
   publish-github-release:
     name: Publish GitHub Release with All Installers
@@ -265,6 +301,7 @@ jobs:
       - name: Create or Update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          target_commitish: ${{ github.sha }}
           tag_name: ${{ steps.meta.outputs.tag }}
           name: "حقوق و دستمزد نسیم — نسخه ${{ steps.meta.outputs.tag }}"
           draft: false
