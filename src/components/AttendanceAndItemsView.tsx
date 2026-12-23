@@ -604,18 +604,20 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
   );
 
   useEffect(() => {
-    if (isLocked || !livePayroll) return;
+    // A period switch renders once with the previous draft, before initialization runs.
+    if (isLocked || !livePayroll || !attDraft || attDraft.employeeId !== selectedEmployee?.id ||
+        attDraft.year !== selectedYear || attDraft.month !== selectedMonth) return;
     const nextAuto = livePayroll.dynamicExplanations || [];
     if (nextAuto.length === 0) return;
     setAttDraft((prev) => {
       if (!prev) return prev;
       const prevSynced = prev.syncedAutoNotes || [];
       const synced = syncAutoCalculationNotes(prev.description || '', prevSynced, nextAuto);
-      const sameDesc = synced.description === (prev.description || '');
+      // Autosave changes submittedAt on each keystroke. Only rewrite notes when the calculation changes.
       const sameAuto =
         synced.syncedAutoNotes.length === prevSynced.length &&
         synced.syncedAutoNotes.every((line, idx) => line === prevSynced[idx]);
-      if (sameDesc && sameAuto) return prev;
+      if (sameAuto) return prev;
       return {
         ...prev,
         description: synced.description,
@@ -623,7 +625,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
       };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveAutoExplanationsKey, isLocked, periodKey]);
+  }, [liveAutoExplanationsKey, isLocked, periodKey, attDraft?.employeeId, attDraft?.year, attDraft?.month]);
 
   const updateDraft = (updater: (prev: AttendanceRecord) => AttendanceRecord) => {
     if (isLocked) return;
@@ -2025,7 +2027,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                   {periodSort.header('year', 'سال مالی')}
                   {periodSort.header('month', 'ماه')}
                   <th className="py-2.5 px-3 text-center">وضعیت کارکرد</th>
-                  <th className="py-2.5 px-3 text-center">وضعیت ثبت یا نهایی‌شدن محاسبه</th>
+                  <th className="py-2.5 px-3 text-center">وضعیت ثبت</th>
                   <th className="py-2.5 px-3 text-center">عملیات</th>
                 </tr>
               </thead>
@@ -2122,9 +2124,9 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                         )}
                       </td>
                       <td className="py-2.5 px-3 text-center">
-                        <div className="flex flex-wrap items-center justify-center gap-1.5 min-w-[170px] max-w-[215px]">
+                        <div className="flex flex-wrap items-center justify-center gap-1.5 min-w-[88px]">
 
-                          {attRec && <ArchiveButton collection="attendanceRecords" id={periodId(attRec)} label={[emp.fullName, year, month].join(" / ")}/>}
+                          {attRec && <ArchiveButton iconOnly collection="attendanceRecords" id={periodId(attRec)} label={[emp.fullName, year, month].join(" / ")}/>}
                           {attRec && canDelete?.(attRec) && onDeleteAttendance && (
                             <button
                               type="button"
@@ -2140,10 +2142,10 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                                 });
                               }}
                               title="حذف کارکرد ثبت موقت"
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 font-bold text-[11px] cursor-pointer whitespace-nowrap"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              <span>حذف</span>
+                              aria-label={['حذف کارکرد', emp.fullName, getMonthName(month), year].join(' ')}
+                              className="inline-flex items-center justify-center size-11 lg:size-10 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 cursor-pointer"
+                              >
+                                <Trash2 size={17} />
                             </button>
                           )}
                         </div>
@@ -2229,7 +2231,7 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                       </span>
                     </span>
                     <div className="flex flex-wrap justify-end items-center gap-2">
-                      {attRec && <ArchiveButton collection="attendanceRecords" id={periodId(attRec)} label={[emp.fullName, year, month].join(" / ")}/>}
+                      {attRec && <ArchiveButton iconOnly collection="attendanceRecords" id={periodId(attRec)} label={[emp.fullName, year, month].join(" / ")}/>}
                       {attRec && canDelete?.(attRec) && onDeleteAttendance && (
                         <button
                           type="button"
@@ -2244,10 +2246,11 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                               finRec,
                             });
                           }}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-bold text-[11px] cursor-pointer"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          <span>حذف</span>
+                          title="حذف کارکرد ثبت موقت"
+                          aria-label={['حذف کارکرد', emp.fullName, getMonthName(month), year].join(' ')}
+                          className="inline-flex items-center justify-center size-11 lg:size-10 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 cursor-pointer"
+                          >
+                            <Trash2 size={17} />
                         </button>
                       )}
 

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Trash2,
   Wallet,
   Plus,
   Edit3,
@@ -56,6 +57,8 @@ interface LoansAndAdvancesViewProps {
   selectedYear: number;
   selectedMonth: number;
   onAddLoan: (loan: EmployeeLoan) => void;
+  deletedLoans: EmployeeLoan[];
+  onChangeDeleted: (id: string, deleted: boolean) => void;
   onUpdateLoan: (loan: EmployeeLoan) => void;
   onJumpToAttendance?: (employeeId: string, year: number, month: number) => void;
 }
@@ -122,6 +125,8 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
   selectedMonth,
   onAddLoan,
   onUpdateLoan,
+  deletedLoans,
+  onChangeDeleted,
   onJumpToAttendance,
 }) => {
   const [viewMode, setViewMode] = useState<MainViewMode>('manage');
@@ -1558,6 +1563,21 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
       {/* حالت ۱: فهرست و مدیریت مساعده‌ها و وام‌ها */}
       {viewMode === 'manage' && (
         <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-4">
+          {deletedLoans.length > 0 && (
+            <details className="text-xs">
+              <summary className="cursor-pointer font-bold py-2">تسهیلات حذف‌شده ({toPersianDigits(deletedLoans.length)})</summary>
+              {deletedLoans.map(loan => (
+                <div key={loan.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2">
+                  <span>{resolveEmployeeDisplay(loan).fullName} · {loan.title} · {formatToman(loan.totalAmount)} تومان</span>
+                  <button type="button" className="p-3 rounded-lg bg-emerald-100 text-emerald-900 font-bold cursor-pointer"
+                    onClick={() => {
+                      if (window.confirm('بازگردانی «' + loan.title + '» و فعال شدن مجدد برنامهٔ اقساط آن؟'))
+                        onChangeDeleted(loan.id, false);
+                    }}>بازگردانی</button>
+                </div>
+              ))}
+            </details>
+          )}
           {filteredLoans.length === 0 ? (
             <div className="py-12 text-center space-y-3 text-xs text-slate-500">
               <div className="font-extrabold text-slate-800 dark:text-slate-200 text-sm">
@@ -1656,6 +1676,7 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
                           )}
                         </td>
                         <td className="py-3 px-3 text-center">
+                          <div className="flex items-center justify-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => setSelectedLoanId(loan.id)}
@@ -1664,6 +1685,14 @@ export const LoansAndAdvancesView: React.FC<LoansAndAdvancesViewProps> = ({
                             <Eye className="w-3.5 h-3.5" />
                             <span>جزئیات و اقساط</span>
                           </button>
+                          <button type="button" title="حذف تسهیلات"
+                            aria-label={'حذف ' + loan.title + ' ' + empDisp.fullName}
+                            className="inline-flex shrink-0 items-center justify-center size-11 lg:size-10 rounded-lg text-rose-700 bg-rose-50 hover:bg-rose-100 dark:text-rose-300 dark:bg-rose-950 cursor-pointer"
+                            onClick={() => {
+                              if (window.confirm('حذف «' + loan.title + '» برای ' + empDisp.fullName + ' به مبلغ ' + formatToman(loan.totalAmount) + ' تومان؟\nاقساط از محاسبات خارج می‌شوند. از بخش «تسهیلات حذف‌شده» می‌توانید آن را بازگردانید.'))
+                                onChangeDeleted(loan.id, true);
+                            }}><Trash2 size={17} /></button>
+                          </div>
                         </td>
                       </tr>
                     );

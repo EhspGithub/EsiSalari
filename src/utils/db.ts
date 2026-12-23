@@ -54,6 +54,7 @@ export interface PayrollDatabaseSnapshot {
   attendanceDeletionAuditLogs?: AttendanceDeletionAuditLog[];
   attendanceRecords: AttendanceRecord[];
   loans: EmployeeLoan[];
+  deletedLoans?: EmployeeLoan[];
   settlements: EndOfServiceSettlement[];
   finalizedPayslips: FinalizedPayslipRecord[];
   /** تنظیمات غیرمحرمانه سامانه پیامکی (کلید API هرگز در این شیء یا پشتیبان JSON ذخیره نمی‌شود) */
@@ -2728,6 +2729,7 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
       : [],
     attendanceRecords,
     loans,
+    deletedLoans: Array.isArray(raw.deletedLoans) ? raw.deletedLoans : [],
     settlements,
     finalizedPayslips: Array.isArray(raw.finalizedPayslips)
       ? raw.finalizedPayslips

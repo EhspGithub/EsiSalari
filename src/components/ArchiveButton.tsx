@@ -11,8 +11,8 @@ type Change = (collection: Collection, key: string, restore: boolean) => void;
 export const ArchiveContext = createContext<Change | null>(null);
 export const archiveButtonStyle = 'inline-flex items-center justify-center gap-1 px-2 py-2 rounded-lg text-[11px] font-bold bg-sky-50 text-sky-800 hover:bg-sky-100 dark:bg-sky-950 dark:text-sky-200 cursor-pointer whitespace-nowrap';
 
-export function ArchiveButton({ collection, id, label, after }: {
-  collection: Collection; id: string; label: string; after?: () => void;
+export function ArchiveButton({ collection, id, label, after, iconOnly }: {
+  collection: Collection; id: string; label: string; after?: () => void; iconOnly?: boolean;
 }) {
   const change = useContext(ArchiveContext);
   if (!change) return null;
@@ -23,10 +23,11 @@ export function ArchiveButton({ collection, id, label, after }: {
     attendanceRecords: 'این دوره از محاسبات و گزارش جاری خارج می‌شود. فیش، پرداخت و اقساط حفظ می‌شوند.',
     finalizedPayslips: 'فیش فقط از فهرست جاری فیش‌ها خارج می‌شود. پرداخت و گزارش مالی تغییر نمی‌کند.',
   }[collection];
-  return <button type="button" className={archiveButtonStyle} onClick={event => {
+  return <button type="button" title="انتقال به آرشیو" aria-label={iconOnly ? 'انتقال به آرشیو ' + label : undefined}
+    className={archiveButtonStyle + (iconOnly ? ' size-11 lg:size-10' : '')} onClick={event => {
     event.stopPropagation();
     if (!window.confirm('انتقال به آرشیو «' + label + '»؟\n' + note)) return;
     change(collection, id, false);
     after?.();
-  }}><Archive size={14}/>انتقال به آرشیو</button>;
+  }}><Archive size={iconOnly ? 17 : 14}/>{!iconOnly && 'انتقال به آرشیو'}</button>;
 }
