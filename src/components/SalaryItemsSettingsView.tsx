@@ -10,6 +10,7 @@ import {
   Download,
   Edit3,
   FileText,
+  History,
   Layers,
   Plus,
   RotateCcw,
@@ -27,6 +28,7 @@ import {
 import {
   AnnualLaw,
   Employee,
+  EmployeeSalaryChangeHistoryEntry,
   EmployeeSalaryItemOverride,
   EmployeeWorkHoursConfig,
   EmploymentContractTemplate,
@@ -40,12 +42,19 @@ import {
 } from '../types/payroll';
 import { formatToman, toPersianDigits } from '../utils/numberToPersianWords';
 import {
+  buildCompactNumericChangeDescriptions,
+  buildNumericOverrideChangeLines,
+  createEmployeeSalaryChangeHistoryEntries,
   inheritCopiedFlags,
   resolveEffectiveEmployeeItemOverride,
+  resolveSalaryItemConfigsForYear,
   salaryFlags,
+  SHARED_WORK_HOURS_ITEM_CODES,
   calculateMonthlyDutyHours,
   computeEmployeeWorkHourRates,
+  syncPersonOverridesFromWorkHoursConfig,
   syncSalaryItemConfigsFromAnnualLaw,
+  syncWorkHoursConfigFromPersonOverride,
 } from '../utils/payrollEngine';
 import { NumericInput } from './NumericInput';
 
@@ -58,6 +67,7 @@ interface SalaryItemsSettingsViewProps {
   annualLaws?: Record<number, AnnualLaw>;
   activeYear: number;
   overrides: EmployeeSalaryItemOverride[];
+  changeHistory?: EmployeeSalaryChangeHistoryEntry[];
   auditLogs: SalarySettingsAuditLog[];
   onUpdateConfig: (updated: SalaryItemConfig) => void;
   onAddConfig: (newConfig: SalaryItemConfig) => void;
@@ -65,12 +75,21 @@ interface SalaryItemsSettingsViewProps {
   onSaveBulkOverrides: (
     newOverrides: EmployeeSalaryItemOverride[],
     updatedGlobalConfigs: SalaryItemConfig[] | null,
-    logEntry: SalarySettingsAuditLog
+    logEntry: SalarySettingsAuditLog,
+    historyEntries?: EmployeeSalaryChangeHistoryEntry[]
   ) => void;
   onResetOverrides: (year: number, ids: Set<string>, log: SalarySettingsAuditLog, code?: string) => void;
   onDeleteOverride: (overrideId: string) => void;
   onSyncYearConfigsFromLaw?: (year: number, syncedConfigs: SalaryItemConfig[]) => void;
-  onSaveEmployeeWorkHours?: (employeeId: string, workHoursConfig: EmployeeWorkHoursConfig) => void;
+  onSaveEmployeeWorkHours?: (
+    employeeId: string,
+    workHoursConfig: EmployeeWorkHoursConfig,
+    overrideSync?: {
+      upsertedOverrides: EmployeeSalaryItemOverride[];
+      removedOverrideIds: string[];
+      historyEntries?: EmployeeSalaryChangeHistoryEntry[];
+    }
+  ) => void;
 }
 
 type ActiveTabId = 'tab1_global_items' | 'tab2_work_hours' | 'tab3_person_items';
@@ -114,6 +133,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
   annualLaws = {},
   activeYear,
   overrides,
+  changeHistory = [],
   onUpdateConfig,
   onAddConfig,
   onDeleteConfig,
@@ -150,15 +170,21 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
     return Array.from(set).sort((a, b) => b - a);
   }, [annualLaws, activeYear]);
 
-  // کانفیگ‌های سال انتخاب‌شده در تب ۱
+  const currentYearLaw = annualLaws[selectedYear];
+
+  // کانفیگ‌های سال انتخاب‌شده در تب ۱ (متصل به مرجع قوانین در صورت نبودن ویرایش دستی عمومی)
   const savedYearConfigs = useMemo(() => {
-    const yearList = salaryItemConfigsByYear?.[selectedYear];
-    const baseList = Array.isArray(yearList) && yearList.length > 0 ? yearList : configs;
-    return baseList.map((c) => ({
+    const resolved = resolveSalaryItemConfigsForYear(
+      selectedYear,
+      salaryItemConfigsByYear,
+      configs,
+      currentYearLaw
+    );
+    return resolved.map((c) => ({
       ...c,
       showInPayslip: c.showInPayslip !== undefined ? c.showInPayslip : c.isActive,
     }));
-  }, [salaryItemConfigsByYear, selectedYear, configs]);
+  }, [salaryItemConfigsByYear, selectedYear, configs, currentYearLaw]);
 
   const [draftFlags, setDraftFlags] = useState<Record<string, Partial<SalaryItemConfig>>>({});
   const draftKey = (id: string) => selectedYear + ':' + id;
@@ -179,8 +205,6 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
     clearDraft(currentYearConfigs);
     showToast('success', 'تغییرات عمومی ذخیره شد. تنظیمات اختصاصی اشخاص حفظ شد.');
   };
-
-  const currentYearLaw = annualLaws[selectedYear];
 
   // ============================================================================
   // تب ۱: «حقوق و مزایا» — دکمه «برگزاری» از منوی شماره ۸، ویرایش آیتم و تعریف آیتم جدید
@@ -273,6 +297,11 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
       showToast('warning', 'لطفاً عنوان آیتم حقوقی را وارد کنید.');
       return;
     }
+    const prevSaved = savedYearConfigs.find((c) => c.id === editingGlobalItem.id);
+    const amountOrRateChanged =
+      prevSaved != null &&
+      (Math.round(prevSaved.defaultAmount ?? 0) !== Math.round(editingGlobalItem.defaultAmount ?? 0) ||
+        Number(prevSaved.ratePercent ?? 0) !== Number(editingGlobalItem.ratePercent ?? 0));
     const showVal =
       editingGlobalItem.showInPayslip !== undefined
         ? editingGlobalItem.showInPayslip
@@ -281,6 +310,9 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
       ...editingGlobalItem,
       isActive: showVal,
       showInPayslip: showVal,
+      syncedLawYear: selectedYear,
+      useCustomAmountOverride:
+        editingGlobalItem.useCustomAmountOverride || amountOrRateChanged ? true : false,
     };
 
     clearDraft([normalized]);
@@ -292,7 +324,10 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
       onSyncYearConfigsFromLaw(selectedYear, nextList);
     }
     setEditingGlobalItem(null);
-    showToast('success', `تغییرات آیتم «${normalized.title}» با موفقیت ذخیره شد.`);
+    showToast(
+      'success',
+      `تغییرات عمومی آیتم «${normalized.title}» ذخیره شد (تنظیمات اختصاصی قبلی پرسنل حفظ گردید).`
+    );
   };
 
   const handleCreateCustomItem = () => {
@@ -386,36 +421,38 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
       employee: emp,
       contract,
       law: referenceLawForTab2,
+      itemConfigs: savedYearConfigs,
+      salaryItemOverrides: overrides,
+      year: selectedYear,
+      month: 0,
     });
     const existing = emp.workHoursConfig;
 
     setConfirmSwitchToLaborLaw(false);
     setEditingWorkHoursEmp(emp);
     setWorkHoursDraft({
-      mode: existing?.mode || 'labor_law',
-      referenceYear: referenceLawForTab2.year,
-      normalHourlyRate: existing?.normalHourlyRate ?? computed.normalHourlyRate,
-      overtimeRatePercent: existing?.overtimeRatePercent ?? computed.overtimeRatePercent,
-      overtimeMultiplier: existing?.overtimeMultiplier ?? computed.overtimeMultiplier,
-      overtimeRateEntryMode: existing?.overtimeRateEntryMode ?? computed.overtimeRateEntryMode,
-      overtimeHourlyRate: existing?.overtimeHourlyRate ?? computed.overtimeHourlyRate,
-      undertimeHourlyRate: existing?.undertimeHourlyRate ?? computed.undertimeHourlyRate,
-      missionCalculationBasis:
-        existing?.missionCalculationBasis ?? computed.missionCalculationBasis,
-      missionRate: existing?.missionRate ?? computed.missionRate,
-      fridayWorkMultiplier: existing?.fridayWorkMultiplier ?? computed.fridayWorkMultiplier,
-      fridayWorkHourlyRate: existing?.fridayWorkHourlyRate ?? computed.fridayWorkHourlyRate,
-      officialHolidayMultiplier:
-        existing?.officialHolidayMultiplier ?? computed.officialHolidayMultiplier,
-      officialHolidayHourlyRate:
-        existing?.officialHolidayHourlyRate ?? computed.officialHolidayHourlyRate,
-      annualLeaveHours: existing?.annualLeaveHours ?? computed.annualLeaveHours,
-      dailyWorkHours: existing?.dailyWorkHours ?? computed.dailyWorkHours,
-      weeklyWorkHours: existing?.weeklyWorkHours ?? computed.weeklyWorkHours,
-      workingDaysPerWeek: existing?.workingDaysPerWeek ?? computed.workingDaysPerWeek,
-      workingDaysList: existing?.workingDaysList ?? computed.workingDaysList,
-      contractualRestDays: existing?.contractualRestDays ?? computed.contractualRestDays,
-      weeklyRestDay: existing?.weeklyRestDay ?? computed.weeklyRestDay,
+      mode: computed.mode,
+      referenceYear: selectedYear,
+      normalHourlyRate: computed.normalHourlyRate,
+      overtimeRatePercent: computed.overtimeRatePercent,
+      overtimeMultiplier: computed.overtimeMultiplier,
+      overtimeRateEntryMode: computed.overtimeRateEntryMode,
+      overtimeHourlyRate: computed.overtimeHourlyRate,
+      undertimeHourlyRate: computed.undertimeHourlyRate,
+      missionCalculationBasis: computed.missionCalculationBasis,
+      missionRate: computed.missionRate,
+      fridayWorkRatePercent: computed.fridayWorkRatePercent,
+      fridayWorkMultiplier: computed.fridayWorkMultiplier,
+      fridayWorkHourlyRate: computed.fridayWorkHourlyRate,
+      officialHolidayMultiplier: computed.officialHolidayMultiplier,
+      officialHolidayHourlyRate: computed.officialHolidayHourlyRate,
+      annualLeaveHours: computed.annualLeaveHours,
+      dailyWorkHours: computed.dailyWorkHours,
+      weeklyWorkHours: computed.weeklyWorkHours,
+      workingDaysPerWeek: computed.workingDaysPerWeek,
+      workingDaysList: computed.workingDaysList,
+      contractualRestDays: computed.contractualRestDays,
+      weeklyRestDay: computed.weeklyRestDay,
       note: existing?.note || '',
     });
   };
@@ -427,6 +464,10 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
       employee: { ...editingWorkHoursEmp, workHoursConfig: { mode: 'labor_law' } },
       contract,
       law: referenceLawForTab2,
+      itemConfigs: savedYearConfigs,
+      salaryItemOverrides: [],
+      year: selectedYear,
+      month: 0,
     });
     setConfirmSwitchToLaborLaw(false);
     setWorkHoursDraft({
@@ -440,6 +481,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
       undertimeHourlyRate: lawDerived.undertimeHourlyRate,
       missionCalculationBasis: lawDerived.missionCalculationBasis,
       missionRate: lawDerived.missionRate,
+      fridayWorkRatePercent: lawDerived.fridayWorkRatePercent,
       fridayWorkMultiplier: lawDerived.fridayWorkMultiplier,
       fridayWorkHourlyRate: lawDerived.fridayWorkHourlyRate,
       officialHolidayMultiplier: lawDerived.officialHolidayMultiplier,
@@ -489,19 +531,41 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
         ? Math.max(0, Math.round(workHoursDraft.overtimeHourlyRate ?? 0))
         : Math.round(baseNormalRate * safeMultiplier);
 
+    const safeFridayPct =
+      workHoursDraft.fridayWorkRatePercent != null
+        ? Math.max(0, Number(workHoursDraft.fridayWorkRatePercent))
+        : workHoursDraft.fridayWorkMultiplier != null && workHoursDraft.fridayWorkMultiplier > 0
+        ? Number(((workHoursDraft.fridayWorkMultiplier - 1) * 100).toFixed(2))
+        : referenceLawForTab2.fridayWorkRatePercent ?? 40;
+    const safeFridayMult = Number((1 + safeFridayPct / 100).toFixed(4));
+
     const payload: EmployeeWorkHoursConfig = {
       ...workHoursDraft,
       overtimeRatePercent: safePercent,
       overtimeMultiplier: safeMultiplier,
       overtimeRateEntryMode: entryMode,
       overtimeHourlyRate: computedOvertimeHourly,
-      referenceYear: referenceLawForTab2.year,
+      fridayWorkRatePercent: safeFridayPct,
+      fridayWorkMultiplier: safeFridayMult,
+      referenceYear: selectedYear,
       updatedAt: nowDate,
       updatedBy: 'مدیر سیستم',
     };
 
+    const contract = contracts.find((c) => c.id === editingWorkHoursEmp.currentContractId);
+    const overrideSync = syncPersonOverridesFromWorkHoursConfig({
+      employee: editingWorkHoursEmp,
+      contract,
+      law: referenceLawForTab2,
+      itemConfigs: savedYearConfigs,
+      existingOverrides: overrides,
+      nextWorkHoursConfig: payload,
+      year: selectedYear,
+      nowDate,
+    });
+
     if (onSaveEmployeeWorkHours) {
-      onSaveEmployeeWorkHours(editingWorkHoursEmp.id, payload);
+      onSaveEmployeeWorkHours(editingWorkHoursEmp.id, payload, overrideSync);
     }
     setConfirmSwitchToLaborLaw(false);
     setEditingWorkHoursEmp(null);
@@ -510,11 +574,11 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
       'success',
       `تنظیمات ساعت کار و نرخ‌های ساعتی «${editingWorkHoursEmp.fullName}» (${
         payload.mode === 'labor_law'
-          ? 'طبق قانون کار'
+          ? 'مطابق تنظیمات عمومی و قانون کار'
           : entryMode === 'direct_rate'
           ? 'تنظیم دستی — نرخ مستقیم اضافه‌کاری'
           : `تنظیم دستی — اضافه‌کاری ${toPersianDigits(safePercent)}٪`
-      }) با موفقیت ذخیره شد.`
+      }) ذخیره و با تب حقوق و مزایای اشخاص همگام‌سازی شد.`
     );
   };
 
@@ -526,6 +590,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
   const [tab3WorkshopFilter, setTab3WorkshopFilter] = useState<string>('ALL');
   const [tab3EmployeeSearch, setTab3EmployeeSearch] = useState<string>('');
   const [selectedPersonId, setSelectedPersonId] = useState<string>('');
+  const [showPersonHistoryModal, setShowPersonHistoryModal] = useState<boolean>(false);
   const [tab3ComboOpen, setTab3ComboOpen] = useState<boolean>(false);
   const tab3ComboRef = useRef<HTMLDivElement | null>(null);
   const tab3ComboInputRef = useRef<HTMLInputElement | null>(null);
@@ -539,6 +604,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
     effectiveTaxable: boolean;
     effectiveShowInPayslip: boolean;
     note: string;
+    directRateEdited?: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -555,22 +621,32 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
     calcType: SalaryItemConfig['calcType'],
     amount: number,
     ratePercent?: number | null,
-    unit?: string
+    unit?: string,
+    itemCode?: string,
+    isDirectOvertimeRate?: boolean
   ) => {
     const shortUnit = unit ? unit.replace(/تومان/g, 'ت').trim() : '';
     if (calcType === 'percentage' || calcType === 'percent_of_item') {
       return `${toPersianDigits(ratePercent ?? 0)}٪ (${shortUnit || 'درصد'})`;
     }
+    const showRateSuffix =
+      (itemCode === 'overtime' || itemCode === 'friday_work' || itemCode === 'night_work') &&
+      ratePercent != null &&
+      !isDirectOvertimeRate;
     if (amount > 0) {
+      let baseFormatted = '';
       if (!shortUnit || shortUnit === 'ت') {
-        return `${formatToman(amount)} ت`;
+        baseFormatted = `${formatToman(amount)} ت`;
+      } else if (shortUnit.includes('ت')) {
+        baseFormatted = `${formatToman(amount)} ${shortUnit}`;
+      } else {
+        baseFormatted = `${formatToman(amount)} ت / ${shortUnit}`;
       }
-      if (shortUnit.includes('ت')) {
-        return `${formatToman(amount)} ${shortUnit}`;
-      }
-      return `${formatToman(amount)} ت / ${shortUnit}`;
+      return showRateSuffix
+        ? `${baseFormatted} (${toPersianDigits(ratePercent!)}٪)`
+        : baseFormatted;
     }
-    if (ratePercent) {
+    if (ratePercent != null && (ratePercent > 0 || showRateSuffix)) {
       return `نرخ ${toPersianDigits(ratePercent)}٪ (${shortUnit || 'ساعت'})`;
     }
     return shortUnit && shortUnit !== 'ت' ? `بر اساس کارکرد (${shortUnit})` : 'بر اساس کارکرد';
@@ -642,59 +718,297 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
     return resolveSeniorityBase(selectedPerson, currentYearLaw, selectedPersonContract, rule?.customAmount).monthlyToman;
   };
 
+  const selectedPersonWorkRates = useMemo(() => {
+    if (!selectedPerson || !referenceLawForTab2) return null;
+    return computeEmployeeWorkHourRates({
+      employee: selectedPerson,
+      contract: selectedPersonContract,
+      law: referenceLawForTab2,
+      itemConfigs: currentYearConfigs,
+      salaryItemOverrides: overrides,
+      year: selectedYear,
+      month: 0,
+    });
+  }, [
+    selectedPerson,
+    selectedPersonContract,
+    referenceLawForTab2,
+    currentYearConfigs,
+    overrides,
+    selectedYear,
+  ]);
+
   // یافتن override اختصاصی یک کارمند برای یک آیتم مشخص
   const getPersonOverrideForItem = (empId: string, itemCode: string) => {
     return resolveEffectiveEmployeeItemOverride(overrides, empId, itemCode, selectedYear, 0);
   };
 
-  const resetPeople = (ids: Set<string>, code?: string) => {
+  // تشخیص مقادیر نهایی یکپارچه هر آیتم برای کارمند انتخاب‌شده (هماهنگ با تب ۲ و موتور محاسبه)
+  const getPersonUnifiedDisplayValues = (
+    baseItem: SalaryItemConfig,
+    personOv: EmployeeSalaryItemOverride | undefined
+  ) => {
+    const wr = selectedPersonWorkRates;
+    let effectiveAmount =
+      !usesTable(baseItem) && personOv?.customAmount !== undefined && personOv.customAmount !== null
+        ? personOv.customAmount
+        : personBaseAmount(baseItem);
+    let effectiveRate =
+      personOv?.ratePercent !== undefined && personOv.ratePercent !== null
+        ? personOv.ratePercent
+        : baseItem.ratePercent ?? 0;
+    let isSharedPersonalCustomized = false;
+    let isDirectOvertimeRate = false;
+
+    if (wr) {
+      if (baseItem.code === 'overtime') {
+        effectiveRate = wr.overtimeRatePercent;
+        effectiveAmount = wr.overtimeHourlyRate;
+        isSharedPersonalCustomized = wr.overtimeSource === 'personal';
+        isDirectOvertimeRate = wr.overtimeRateEntryMode === 'direct_rate';
+      } else if (baseItem.code === 'friday_work') {
+        effectiveRate = wr.fridayWorkRatePercent;
+        effectiveAmount = wr.fridayWorkHourlyRate;
+        isSharedPersonalCustomized = wr.fridayWorkSource === 'personal';
+      } else if (baseItem.code === 'night_work') {
+        effectiveRate = wr.nightWorkRatePercent;
+        effectiveAmount = wr.nightWorkHourlyRate;
+        isSharedPersonalCustomized = wr.nightWorkSource === 'personal';
+      } else if (baseItem.code === 'shift_work') {
+        effectiveRate = wr.shiftWorkRatePercent;
+        isSharedPersonalCustomized = wr.shiftWorkSource === 'personal';
+      } else if (baseItem.code === 'mission') {
+        effectiveAmount = wr.missionRate;
+        isSharedPersonalCustomized = wr.missionSource === 'personal';
+      }
+    }
+
+    const isCustomized = Boolean(personOv) || isSharedPersonalCustomized;
+    const lastUpdatedAt =
+      personOv?.updatedAt ||
+      (isSharedPersonalCustomized ? selectedPerson?.workHoursConfig?.updatedAt : undefined);
+
+    return {
+      effectiveAmount,
+      effectiveRate,
+      isCustomized,
+      isDirectOvertimeRate,
+      lastUpdatedAt,
+    };
+  };
+
+  const resetPeople = (ids: Set<string>, code?: string, singlePersonName?: string) => {
     const yearLabel = 'سال مالی ' + toPersianDigits(selectedYear);
-    if (!code && !window.confirm('تنظیمات اختصاصی حقوق و مزایا، از جمله مبلغ و نرخ، برای همه اشخاص در تمام کارگاه‌ها در ' +
-      yearLabel + ' به تنظیمات ذخیره‌شده تب «حقوق و مزایا» برمی‌گردد. پس از آن می‌توانید هر شخص را دوباره شخصی‌سازی کنید. ادامه می‌دهید؟')) return;
-    onResetOverrides(selectedYear, ids, {
-      id: 'log-' + Date.now(), actor: 'مدیر سیستم', timestamp: new Date().toLocaleDateString('fa-IR'),
-      affectedEmployeeCount: ids.size, timeScopeLabel: yearLabel,
-      targetScopeLabel: code ? selectedPerson?.fullName ?? code : 'همه اشخاص',
-      summary: 'بازگشت به تنظیمات عمومی حقوق و مزایا' + (code ? ' (' + code + ')' : ''),
-    }, code);
+    if (
+      !code &&
+      !window.confirm(
+        singlePersonName
+          ? `تنظیمات اختصاصی حقوق و مزایا و نرخ‌های ساعتی مشترک برای «${singlePersonName}» در ${yearLabel} به آخرین مقادیر تب «تنظیمات عمومی حقوق و مزایا» برمی‌گردد. ادامه می‌دهید؟`
+          : `تنظیمات اختصاصی حقوق و مزایا و نرخ‌های ساعتی مشترک، برای همه اشخاص در تمام کارگاه‌ها در ${yearLabel} به تنظیمات ذخیره‌شده تب «تنظیمات عمومی حقوق و مزایا» برمی‌گردد. پس از آن می‌توانید هر شخص را دوباره شخصی‌سازی کنید. ادامه می‌دهید؟`
+      )
+    )
+      return;
+    onResetOverrides(
+      selectedYear,
+      ids,
+      {
+        id: 'log-' + Date.now(),
+        actor: 'مدیر سیستم',
+        timestamp: new Date().toLocaleDateString('fa-IR'),
+        affectedEmployeeCount: ids.size,
+        timeScopeLabel: yearLabel,
+        targetScopeLabel: code
+          ? selectedPerson?.fullName ?? code
+          : singlePersonName ?? 'همه اشخاص',
+        summary: 'بازگشت به تنظیمات عمومی حقوق و مزایا' + (code ? ' (' + code + ')' : ''),
+      },
+      code
+    );
     setEditingPersonItem(null);
-    showToast('success', 'تنظیمات عمومی حقوق و مزایا اعمال شد.');
+    showToast(
+      'success',
+      singlePersonName
+        ? `تنظیمات «${singlePersonName}» در هر دو تب مطابق آخرین تنظیمات عمومی حقوق و مزایا بازنشانی شد.`
+        : 'تنظیمات عمومی حقوق و مزایا اعمال شد و هر دو تب هماهنگ شدند.'
+    );
   };
 
   const upsertPersonOverride = (
     emp: Employee,
     baseCfg: SalaryItemConfig,
-    patch: Partial<EmployeeSalaryItemOverride>
+    patch: Partial<EmployeeSalaryItemOverride>,
+    options?: { isDirectRate?: boolean; numericEdit?: boolean }
   ) => {
     const existing = getPersonOverrideForItem(emp.id, baseCfg.code);
+    const contract = contracts.find((c) => c.id === emp.currentContractId);
+    const prevRates = referenceLawForTab2
+      ? computeEmployeeWorkHourRates({
+          employee: emp,
+          contract,
+          law: referenceLawForTab2,
+          itemConfigs: savedYearConfigs,
+          salaryItemOverrides: overrides,
+          year: selectedYear,
+          month: 0,
+        })
+      : null;
+
     const nowDate = new Intl.DateTimeFormat('fa-IR-u-nu-latn', {
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
     }).format(new Date());
 
-    const annual = overrides.find(ov => ov.employeeId === emp.id && ov.itemCode === baseCfg.code &&
-      ov.year === selectedYear && ov.scopeType === 'year');
-    const inherited = overrides.find(ov => ov.employeeId === emp.id && ov.itemCode === baseCfg.code &&
-      ov.scopeType === 'permanent' && !ov.excludedYears?.includes(selectedYear));
+    const annual = overrides.find(
+      (ov) =>
+        ov.employeeId === emp.id &&
+        ov.itemCode === baseCfg.code &&
+        ov.year === selectedYear &&
+        ov.scopeType === 'year'
+    );
+    const inherited = overrides.find(
+      (ov) =>
+        ov.employeeId === emp.id &&
+        ov.itemCode === baseCfg.code &&
+        ov.scopeType === 'permanent' &&
+        !ov.excludedYears?.includes(selectedYear)
+    );
     const record: EmployeeSalaryItemOverride = {
       ...(annual && inheritCopiedFlags([annual], selectedYear, [baseCfg])[0]),
-      id: annual?.id ?? ('ov-' + emp.id + '-' + baseCfg.code + '-' + selectedYear),
-      employeeId: emp.id, itemCode: baseCfg.code, scopeType: 'year', year: selectedYear,
-      updatedAt: nowDate, updatedBy: 'مدیر سیستم',
+      id: annual?.id ?? 'ov-' + emp.id + '-' + baseCfg.code + '-' + selectedYear,
+      employeeId: emp.id,
+      itemCode: baseCfg.code,
+      scopeType: 'year',
+      year: selectedYear,
+      updatedAt: nowDate,
+      updatedBy: 'مدیر سیستم',
     };
     for (const key of salaryFlags) {
-      if (patch[key] === undefined || (key === 'isTaxable' && emp.taxExemptionStatus === 'employer_discretion')) continue;
+      if (
+        patch[key] === undefined ||
+        (key === 'isTaxable' && emp.taxExemptionStatus === 'employer_discretion')
+      )
+        continue;
       if (patch[key] === (inherited?.[key] ?? baseCfg[key])) delete record[key];
       else record[key] = patch[key];
     }
-    if (!usesTable(baseCfg) && patch.customAmount !== undefined && patch.customAmount !== (existing?.customAmount ?? personBaseAmount(baseCfg)))
-      record.customAmount = patch.customAmount;
-    if (patch.ratePercent !== undefined && patch.ratePercent !== (existing?.ratePercent ?? baseCfg.ratePercent ?? 0))
-      record.ratePercent = patch.ratePercent;
+
+    const prevEffectiveAmount =
+      baseCfg.code === 'overtime' && prevRates
+        ? prevRates.overtimeHourlyRate
+        : baseCfg.code === 'friday_work' && prevRates
+        ? prevRates.fridayWorkHourlyRate
+        : baseCfg.code === 'night_work' && prevRates
+        ? prevRates.nightWorkHourlyRate
+        : baseCfg.code === 'mission' && prevRates
+        ? prevRates.missionRate
+        : existing?.customAmount ?? personBaseAmount(baseCfg);
+
+    const prevEffectiveRate =
+      baseCfg.code === 'overtime' && prevRates
+        ? prevRates.overtimeRatePercent
+        : baseCfg.code === 'friday_work' && prevRates
+        ? prevRates.fridayWorkRatePercent
+        : baseCfg.code === 'night_work' && prevRates
+        ? prevRates.nightWorkRatePercent
+        : baseCfg.code === 'shift_work' && prevRates
+        ? prevRates.shiftWorkRatePercent
+        : existing?.ratePercent ?? baseCfg.ratePercent ?? 0;
+
+    const isHourlyPercentItem =
+      baseCfg.code === 'overtime' ||
+      baseCfg.code === 'friday_work' ||
+      baseCfg.code === 'night_work';
+
+    const rateChangedInEdit =
+      patch.ratePercent !== undefined &&
+      patch.ratePercent !== null &&
+      Math.abs(Number(patch.ratePercent) - Number(prevEffectiveRate)) > 0.001;
+    const amountChangedInEdit =
+      !usesTable(baseCfg) &&
+      patch.customAmount !== undefined &&
+      patch.customAmount !== null &&
+      Math.round(Number(patch.customAmount)) !== Math.round(Number(prevEffectiveAmount));
+
+    let numericValueUpdated = false;
+    let newHistoryEntries: EmployeeSalaryChangeHistoryEntry[] = [];
+
+    if (options?.numericEdit) {
+      if (isHourlyPercentItem && !options.isDirectRate) {
+        if (rateChangedInEdit) {
+          delete record.customAmount;
+          record.ratePercent = patch.ratePercent;
+          numericValueUpdated = true;
+        }
+      } else {
+        if (amountChangedInEdit) {
+          record.customAmount = patch.customAmount;
+          numericValueUpdated = true;
+        }
+        if (rateChangedInEdit && baseCfg.code !== 'mission') {
+          record.ratePercent = patch.ratePercent;
+          numericValueUpdated = true;
+        }
+      }
+
+      const changeParams = {
+        itemCode: baseCfg.code,
+        itemTitle: baseCfg.title,
+        prevRatePercent: baseCfg.code === 'mission' ? undefined : prevEffectiveRate,
+        nextRatePercent:
+          baseCfg.code === 'mission'
+            ? undefined
+            : patch.ratePercent !== undefined
+            ? patch.ratePercent
+            : prevEffectiveRate,
+        prevAmount: usesTable(baseCfg) || baseCfg.code === 'shift_work' ? undefined : prevEffectiveAmount,
+        nextAmount:
+          usesTable(baseCfg) || baseCfg.code === 'shift_work'
+            ? undefined
+            : patch.customAmount !== undefined
+            ? patch.customAmount
+            : prevEffectiveAmount,
+        isDirectRate: Boolean(options.isDirectRate),
+      };
+
+      const newNumericLines = buildNumericOverrideChangeLines(changeParams);
+      if (newNumericLines.length > 0) {
+        const prevSummary = annual?.numericChangeSummary || [];
+        record.numericChangeSummary = [
+          ...newNumericLines,
+          ...prevSummary.filter((l) => !newNumericLines.includes(l)),
+        ].slice(0, 3);
+      }
+
+      const compactDescriptions = buildCompactNumericChangeDescriptions(changeParams);
+      if (compactDescriptions.length > 0) {
+        newHistoryEntries = createEmployeeSalaryChangeHistoryEntries({
+          employeeId: emp.id,
+          year: selectedYear,
+          itemCode: baseCfg.code,
+          itemTitle: baseCfg.title,
+          changeDate: nowDate,
+          sourceTab: 'person_items',
+          descriptions: compactDescriptions,
+        });
+      }
+    } else {
+      // تغییر تیک‌های چک‌باکس نباید در تاریخچه تغییرات عددی/درصدی ثبت شود
+      if (amountChangedInEdit) {
+        record.customAmount = patch.customAmount;
+      }
+      if (rateChangedInEdit) {
+        record.ratePercent = patch.ratePercent;
+      }
+    }
+
     if (patch.note !== undefined) record.note = patch.note;
-    if (!salaryFlags.some(key => record[key] !== undefined) && record.customAmount == null &&
-        record.ratePercent == null && !record.note) {
+    if (
+      !salaryFlags.some((key) => record[key] !== undefined) &&
+      record.customAmount == null &&
+      record.ratePercent == null &&
+      !record.note
+    ) {
       if (annual) onDeleteOverride(annual.id);
       return;
     }
@@ -709,22 +1023,66 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
       summary: `تخصیص تنظیم اختصاصی آیتم «${baseCfg.title}» برای ${emp.fullName}`,
     };
 
-    onSaveBulkOverrides([record], null, logEntry);
+    onSaveBulkOverrides([record], null, logEntry, newHistoryEntries);
+
+    // همگام‌سازی خودکار با تب «ساعت کار اشخاص» برای فیلدهای مشترک (اضافه‌کاری، جمعه‌کاری، مأموریت)
+    if (
+      numericValueUpdated &&
+      SHARED_WORK_HOURS_ITEM_CODES.has(baseCfg.code) &&
+      onSaveEmployeeWorkHours &&
+      referenceLawForTab2
+    ) {
+      const syncedWorkHours = syncWorkHoursConfigFromPersonOverride({
+        employee: emp,
+        contract,
+        law: referenceLawForTab2,
+        itemConfigs: savedYearConfigs,
+        salaryItemOverrides: overrides,
+        year: selectedYear,
+        itemCode: baseCfg.code,
+        ratePercent: record.ratePercent,
+        customAmount: record.customAmount,
+        isDirectRate: options?.isDirectRate,
+        nowDate,
+      });
+      if (syncedWorkHours) {
+        onSaveEmployeeWorkHours(emp.id, syncedWorkHours);
+      }
+    }
   };
 
   const handleRevertPersonOverride = (emp: Employee, baseCfg: SalaryItemConfig) => {
     const existing = getPersonOverrideForItem(emp.id, baseCfg.code);
-    if (!existing) return;
+    const hasSharedCustom =
+      selectedPersonWorkRates &&
+      ((baseCfg.code === 'overtime' && selectedPersonWorkRates.overtimeSource === 'personal') ||
+        (baseCfg.code === 'friday_work' && selectedPersonWorkRates.fridayWorkSource === 'personal') ||
+        (baseCfg.code === 'mission' && selectedPersonWorkRates.missionSource === 'personal'));
+    if (!existing && !hasSharedCustom) return;
     resetPeople(new Set([emp.id]), baseCfg.code);
   };
 
   // شمارنده آیتم‌های اختصاصی کارمند انتخاب‌شده در تب ۳
   const selectedPersonCustomCount = useMemo(() => {
     if (!selectedPerson) return 0;
-    return currentYearConfigs.filter((c) =>
-      Boolean(getPersonOverrideForItem(selectedPerson.id, c.code))
-    ).length;
-  }, [selectedPerson, currentYearConfigs, overrides, selectedYear]);
+    return currentYearConfigs.filter((c) => {
+      const ov = getPersonOverrideForItem(selectedPerson.id, c.code);
+      return getPersonUnifiedDisplayValues(c, ov).isCustomized;
+    }).length;
+  }, [selectedPerson, currentYearConfigs, overrides, selectedYear, selectedPersonWorkRates]);
+
+  // تاریخچه مستقل تغییرات عددی و درصدی پرسنل انتخاب‌شده (مرتب از جدیدترین به قدیمی‌ترین)
+  const selectedPersonChangeHistory = useMemo(() => {
+    if (!selectedPerson) return [];
+    return changeHistory
+      .filter((entry) => entry.employeeId === selectedPerson.id)
+      .slice()
+      .sort((a, b) => {
+        const cmp = (b.createdAtIso || '').localeCompare(a.createdAtIso || '');
+        if (cmp !== 0) return cmp;
+        return (b.changeDate || '').localeCompare(a.changeDate || '');
+      });
+  }, [changeHistory, selectedPerson]);
 
   return (
     <div className="space-y-4">
@@ -783,7 +1141,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
               }`}
             >
               <Layers className="w-4 h-4 shrink-0" />
-              <span>حقوق و مزایا</span>
+              <span>تنظیمات عمومی حقوق و مزایا</span>
             </button>
 
             <button
@@ -951,7 +1309,8 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                         item.calcType,
                         item.defaultAmount,
                         item.ratePercent,
-                        item.unit
+                        item.unit,
+                        item.code
                       )}
                     </div>
                     {showTab1Descriptions && (
@@ -1086,7 +1445,8 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                                 item.calcType,
                                 item.defaultAmount,
                                 item.ratePercent,
-                                item.unit
+                                item.unit,
+                                item.code
                               )}
                             </div>
                             {showTab1Descriptions && (
@@ -1268,6 +1628,10 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                 employee: emp,
                 contract,
                 law: referenceLawForTab2,
+                itemConfigs: savedYearConfigs,
+                salaryItemOverrides: overrides,
+                year: selectedYear,
+                month: 0,
               });
               const isManual = rates.mode === 'manual';
               return (
@@ -1375,6 +1739,10 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                       employee: emp,
                       contract,
                       law: referenceLawForTab2,
+                      itemConfigs: savedYearConfigs,
+                      salaryItemOverrides: overrides,
+                      year: selectedYear,
+                      month: 0,
                     });
                     const isManual = rates.mode === 'manual';
 
@@ -1494,14 +1862,69 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
       {activeTab === 'tab3_person_items' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-3 text-xs font-bold">
-            <button type="button" disabled={hasChanges || !employees.length}
-              onClick={() => resetPeople(new Set(employees.map(emp => emp.id)))}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 text-white disabled:opacity-50">
-              <RotateCcw className="w-4 h-4 shrink-0" />
-              برگشت به تنظیمات کلی (تنظیمات تب حقوق و مزایا)
-            </button>
-            <span>سال مالی {toPersianDigits(selectedYear)}</span>
-            {hasChanges && <span>ابتدا تغییرات تب «حقوق و مزایا» را ذخیره کنید.</span>}
+            {selectedPerson ? (
+              <>
+                <button
+                  type="button"
+                  disabled={hasChanges}
+                  onClick={() =>
+                    resetPeople(new Set([selectedPerson.id]), undefined, selectedPerson.fullName)
+                  }
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50 cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4 shrink-0" />
+                  <span>بازگشت به تنظیمات کلی ({selectedPerson.fullName})</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={hasChanges || !employees.length}
+                  onClick={() => resetPeople(new Set(employees.map((emp) => emp.id)))}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 disabled:opacity-50 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                  <span>بازگشت همه پرسنل به تنظیمات کلی</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPersonHistoryModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 shadow-2xs cursor-pointer"
+                >
+                  <History className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span>تاریخچه تغییرات</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={hasChanges || !employees.length}
+                  onClick={() => resetPeople(new Set(employees.map((emp) => emp.id)))}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50 cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4 shrink-0" />
+                  <span>بازگشت به تنظیمات کلی</span>
+                </button>
+                <button
+                  type="button"
+                  disabled
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-800 opacity-60 cursor-not-allowed"
+                >
+                  <History className="w-3.5 h-3.5 shrink-0" />
+                  <span>تاریخچه تغییرات</span>
+                </button>
+              </>
+            )}
+            <span className="text-slate-700 dark:text-slate-200">
+              سال مالی {toPersianDigits(selectedYear)}
+            </span>
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              می‌توانید علاوه بر تنظیمات کلی حقوق و مزایا، برای هر یک از پرسنل تنظیمات اختصاصی تعریف کنید.
+            </span>
+            {hasChanges && (
+              <span className="text-amber-700 dark:text-amber-300">
+                ابتدا تغییرات تب «تنظیمات عمومی حقوق و مزایا» را ذخیره کنید.
+              </span>
+            )}
           </div>
           {/* نوار فیلتر بالای تب سوم: ۱. فیلتر انتخاب کارگاه + ۲. فیلتر انتخاب پرسنل */}
           <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
@@ -1739,15 +2162,13 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
             <div className="md:hidden space-y-3">
               {currentYearConfigs.map((baseItem) => {
                 const personOv = getPersonOverrideForItem(selectedPerson.id, baseItem.code);
-                const isCustomized = Boolean(personOv);
-                const effectiveAmount =
-                  !usesTable(baseItem) && personOv?.customAmount !== undefined && personOv.customAmount !== null
-                    ? personOv.customAmount
-                    : personBaseAmount(baseItem);
-                const effectiveRate =
-                  personOv?.ratePercent !== undefined && personOv.ratePercent !== null
-                    ? personOv.ratePercent
-                    : baseItem.ratePercent ?? 0;
+                const {
+                  effectiveAmount,
+                  effectiveRate,
+                  isCustomized,
+                  isDirectOvertimeRate,
+                  lastUpdatedAt,
+                } = getPersonUnifiedDisplayValues(baseItem, personOv);
                 const effectivePartTime =
                   personOv?.applyPartTimeCoefficient !== undefined
                     ? personOv.applyPartTimeCoefficient
@@ -1786,7 +2207,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex-1 min-w-0">
-                        {/* خط اول: عنوان اصلی (راست‌چین) و در مقابل آن تاریخ آخرین ویرایش اختصاصی (چپ‌چین) */}
+                        {/* خط اول: عنوان اصلی (راست‌چین) و در مقابل آن صرفاً تاریخ آخرین ویرایش اختصاصی */}
                         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                           <span className="font-black text-slate-900 dark:text-white text-sm text-right">
                             {baseItem.title}
@@ -1794,9 +2215,9 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                               {toPersianDigits(personalBase!.years)} سال سابقه · ۳۰ روز {formatToman(effectiveAmount)} تومان
                             </small>}
                           </span>
-                          {isCustomized && personOv?.updatedAt && (
-                            <span className="text-[10px] font-bold text-amber-800/90 dark:text-amber-300 text-left mr-auto whitespace-nowrap">
-                              آخرین ویرایش اختصاصی: {toPersianDigits(personOv.updatedAt)}
+                          {isCustomized && lastUpdatedAt && (
+                            <span className="text-[10px] font-bold text-amber-800/90 dark:text-amber-300 whitespace-nowrap mr-auto">
+                              آخرین ویرایش اختصاصی: {toPersianDigits(lastUpdatedAt)}
                             </span>
                           )}
                         </div>
@@ -1809,7 +2230,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                                 : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
                             }`}
                           >
-                            {isCustomized ? 'تنظیم اختصاصی این کارمند' : 'عمومی (ارث‌بری از تب اول)'}
+                            {isCustomized ? 'تنظیم اختصاصی این کارمند' : 'عمومی (ارث‌بری از تنظیمات عمومی)'}
                           </span>
                         </div>
                         {/* خط سوم: توضیحات کوتاه و ریز منبع یا مبنای آیتم */}
@@ -1834,6 +2255,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                               effectiveTaxable,
                               effectiveShowInPayslip,
                               note: personOv?.note || '',
+                              directRateEdited: isDirectOvertimeRate,
                             })
                           }
                           className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-amber-50 text-amber-900 border border-amber-200"
@@ -1866,7 +2288,9 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                           baseItem.calcType,
                           effectiveAmount,
                           effectiveRate,
-                          baseItem.unit
+                          baseItem.unit,
+                          baseItem.code,
+                          isDirectOvertimeRate
                         )}
                       </div>
                     </div>
@@ -1968,16 +2392,13 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                         selectedPerson.id,
                         baseItem.code
                       );
-                      const isCustomized = Boolean(personOv);
-
-                      const effectiveAmount =
-                        !usesTable(baseItem) && personOv?.customAmount !== undefined && personOv.customAmount !== null
-                          ? personOv.customAmount
-                          : personBaseAmount(baseItem);
-                      const effectiveRate =
-                        personOv?.ratePercent !== undefined && personOv.ratePercent !== null
-                          ? personOv.ratePercent
-                          : baseItem.ratePercent ?? 0;
+                      const {
+                        effectiveAmount,
+                        effectiveRate,
+                        isCustomized,
+                        isDirectOvertimeRate,
+                        lastUpdatedAt,
+                      } = getPersonUnifiedDisplayValues(baseItem, personOv);
                       const effectivePartTime =
                         personOv?.applyPartTimeCoefficient !== undefined
                           ? personOv.applyPartTimeCoefficient
@@ -2014,7 +2435,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                               : 'hover:bg-slate-50/80 dark:hover:bg-slate-800/40'
                           }`}
                         >
-                          {/* ستون ۱: عنوان (خط اول + تاریخ آخرین ویرایش اختصاصی در مقابل عنوان)، برچسب دسته‌بندی (خط دوم)، توضیحات منبع (خط سوم) */}
+                          {/* ستون ۱: عنوان (خط اول + صرفاً تاریخ آخرین ویرایش اختصاصی)، برچسب دسته‌بندی، توضیحات منبع */}
                           <td className="py-3 px-4 align-top">
                             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                               <span className="font-black text-slate-900 dark:text-white text-xs sm:text-sm text-right">
@@ -2023,9 +2444,9 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                                   {toPersianDigits(personalBase!.years)} سال سابقه · ۳۰ روز {formatToman(effectiveAmount)} تومان
                                 </small>}
                               </span>
-                              {isCustomized && personOv?.updatedAt && (
-                                <span className="text-[10px] sm:text-[11px] font-bold text-amber-800/90 dark:text-amber-300 text-left mr-auto whitespace-nowrap">
-                                  آخرین ویرایش اختصاصی: {toPersianDigits(personOv.updatedAt)}
+                              {isCustomized && lastUpdatedAt && (
+                                <span className="text-[10px] sm:text-[11px] font-bold text-amber-800/90 dark:text-amber-300 whitespace-nowrap mr-auto">
+                                  آخرین ویرایش اختصاصی: {toPersianDigits(lastUpdatedAt)}
                                 </span>
                               )}
                             </div>
@@ -2037,7 +2458,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                                 </span>
                               ) : (
                                 <span className="inline-block px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
-                                  عمومی (ارث‌بری از تب اول)
+                                  عمومی (ارث‌بری از تنظیمات عمومی)
                                 </span>
                               )}
                             </div>
@@ -2050,7 +2471,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                             )}
                           </td>
 
-                          {/* ستون ۲: مبلغ ثابت ماهانه / مبنا (با واحد کوتاه «ت» و بدون توضیح تکراری زیر مبلغ) */}
+                          {/* ستون ۲: مبلغ ثابت ماهانه / مبنا (با واحد کوتاه «ت» و نمایش درصد مؤثر) */}
                           <td className="py-3 px-3">
                             <div
                               className={`w-44 flex flex-col justify-center px-3 py-2 rounded-xl border text-center tabular-nums ${
@@ -2064,7 +2485,9 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                                   baseItem.calcType,
                                   effectiveAmount,
                                   effectiveRate,
-                                  baseItem.unit
+                                  baseItem.unit,
+                                  baseItem.code,
+                                  isDirectOvertimeRate
                                 )}
                               </div>
                             </div>
@@ -2157,6 +2580,7 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                                     effectiveTaxable,
                                     effectiveShowInPayslip,
                                     note: personOv?.note || '',
+                                    directRateEdited: isDirectOvertimeRate,
                                   })
                                 }
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200 border border-amber-200 dark:border-amber-800 cursor-pointer"
@@ -2328,9 +2752,30 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                     </label>
                     <NumericInput
                       value={editingGlobalItem.ratePercent ?? 0}
-                      onChange={(val) =>
-                        setEditingGlobalItem({ ...editingGlobalItem, ratePercent: val })
-                      }
+                      onChange={(val) => {
+                        const safePct = Math.max(0, val);
+                        let nextDefault = editingGlobalItem.defaultAmount;
+                        if (currentYearLaw?.hourlyWage) {
+                          if (
+                            editingGlobalItem.code === 'overtime' ||
+                            editingGlobalItem.code === 'friday_work'
+                          ) {
+                            nextDefault = Math.round(
+                              currentYearLaw.hourlyWage * (1 + safePct / 100)
+                            );
+                          } else if (editingGlobalItem.code === 'night_work') {
+                            nextDefault = Math.round(
+                              currentYearLaw.hourlyWage * (safePct / 100)
+                            );
+                          }
+                        }
+                        setEditingGlobalItem({
+                          ...editingGlobalItem,
+                          ratePercent: safePct,
+                          defaultAmount: nextDefault,
+                          useCustomAmountOverride: true,
+                        });
+                      }}
                       className="w-full px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-black"
                     />
                   </div>
@@ -3014,13 +3459,25 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                     <NumericInput
                       value={workHoursDraft.fridayWorkHourlyRate ?? 0}
                       disabled={workHoursDraft.mode === 'labor_law'}
-                      onChange={(val) =>
+                      onChange={(val) => {
+                        const baseNormal = Math.max(0, workHoursDraft.normalHourlyRate ?? 0);
+                        const derivedMult =
+                          baseNormal > 0 && val > 0
+                            ? Number((val / baseNormal).toFixed(4))
+                            : workHoursDraft.fridayWorkMultiplier ?? 1.4;
+                        const derivedPct =
+                          baseNormal > 0 && val > 0
+                            ? Math.max(0, Number(((derivedMult - 1) * 100).toFixed(2)))
+                            : workHoursDraft.fridayWorkRatePercent ?? 40;
                         setWorkHoursDraft({
                           ...workHoursDraft,
                           fridayWorkHourlyRate: val,
+                          fridayWorkMultiplier: derivedMult,
+                          fridayWorkRatePercent: derivedPct,
                           officialHolidayHourlyRate: val,
-                        })
-                      }
+                          officialHolidayMultiplier: derivedMult,
+                        });
+                      }}
                       className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-black disabled:opacity-70"
                     />
                   </div>
@@ -3238,12 +3695,16 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                     disabled={usesTable(editingPersonItem.baseConfig)}
                     value={editingPersonItem.effectiveAmount}
                     onChange={(val) =>
-                      setEditingPersonItem({ ...editingPersonItem, effectiveAmount: val })
+                      setEditingPersonItem({
+                        ...editingPersonItem,
+                        effectiveAmount: val,
+                        directRateEdited: true,
+                      })
                     }
                     className="w-full px-3 py-2 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50/50 dark:bg-amber-950/30 font-black"
                   />
                   <div className="text-[10px] text-slate-400 mt-1">
-                    {usesTable(editingPersonItem.baseConfig) ? 'مبلغ از جدول پایه سنوات و سابقه فرد محاسبه می‌شود.' : <>مبلغ عمومی تب اول: {formatToman(editingPersonItem.baseConfig.defaultAmount)} ت</>}
+                    {usesTable(editingPersonItem.baseConfig) ? 'مبلغ از جدول پایه سنوات و سابقه فرد محاسبه می‌شود.' : <>مبلغ عمومی: {formatToman(editingPersonItem.baseConfig.defaultAmount)} ت</>}
                   </div>
                 </div>
 
@@ -3253,12 +3714,30 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
                   </label>
                   <NumericInput
                     value={editingPersonItem.effectiveRatePercent}
-                    onChange={(val) =>
+                    onChange={(val) => {
+                      const safePct = Math.max(0, val);
+                      const baseHourly =
+                        selectedPersonWorkRates?.normalHourlyRate ??
+                        currentYearLaw?.hourlyWage ??
+                        0;
+                      let nextAmount = editingPersonItem.effectiveAmount;
+                      if (baseHourly > 0) {
+                        if (
+                          editingPersonItem.baseConfig.code === 'overtime' ||
+                          editingPersonItem.baseConfig.code === 'friday_work'
+                        ) {
+                          nextAmount = Math.round(baseHourly * (1 + safePct / 100));
+                        } else if (editingPersonItem.baseConfig.code === 'night_work') {
+                          nextAmount = Math.round(baseHourly * (safePct / 100));
+                        }
+                      }
                       setEditingPersonItem({
                         ...editingPersonItem,
-                        effectiveRatePercent: val,
-                      })
-                    }
+                        effectiveRatePercent: safePct,
+                        effectiveAmount: nextAmount,
+                        directRateEdited: false,
+                      });
+                    }}
                     className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 font-black"
                   />
                 </div>
@@ -3368,27 +3847,117 @@ export const SalaryItemsSettingsView: React.FC<SalaryItemsSettingsViewProps> = (
               <button
                 type="button"
                 onClick={() => {
-                  upsertPersonOverride(selectedPerson, editingPersonItem.baseConfig, {
-                    customAmount: editingPersonItem.effectiveAmount,
-                    ratePercent: editingPersonItem.effectiveRatePercent,
-                    applyPartTimeCoefficient: editingPersonItem.effectivePartTime,
-                    applyMonthlyWorkCoefficient: editingPersonItem.effectiveMonthlyWork,
-                    isInsurable: editingPersonItem.effectiveInsurable,
-                    isTaxable: editingPersonItem.effectiveTaxable,
-                    isActive: editingPersonItem.effectiveShowInPayslip,
-                    showInPayslip: editingPersonItem.effectiveShowInPayslip,
-                    note: editingPersonItem.note,
-                  });
+                  upsertPersonOverride(
+                    selectedPerson,
+                    editingPersonItem.baseConfig,
+                    {
+                      customAmount: editingPersonItem.effectiveAmount,
+                      ratePercent: editingPersonItem.effectiveRatePercent,
+                      applyPartTimeCoefficient: editingPersonItem.effectivePartTime,
+                      applyMonthlyWorkCoefficient: editingPersonItem.effectiveMonthlyWork,
+                      isInsurable: editingPersonItem.effectiveInsurable,
+                      isTaxable: editingPersonItem.effectiveTaxable,
+                      isActive: editingPersonItem.effectiveShowInPayslip,
+                      showInPayslip: editingPersonItem.effectiveShowInPayslip,
+                      note: editingPersonItem.note,
+                    },
+                    {
+                      numericEdit: true,
+                      isDirectRate: Boolean(editingPersonItem.directRateEdited),
+                    }
+                  );
                   setEditingPersonItem(null);
                   showToast(
                     'success',
-                    `تنظیم اختصاصی آیتم «${editingPersonItem.baseConfig.title}» برای «${selectedPerson.fullName}» ذخیره شد.`
+                    `تنظیم اختصاصی آیتم «${editingPersonItem.baseConfig.title}» برای «${selectedPerson.fullName}» ذخیره و با تب ساعت کار همگام‌سازی شد.`
                   );
                 }}
                 className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-black bg-amber-600 hover:bg-amber-700 text-white cursor-pointer"
               >
                 <Check className="w-4 h-4" />
                 <span>ذخیره تنظیم اختصاصی</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* پنجره Pop-up تاریخچه تغییرات اختصاصی پرسنل */}
+      {showPersonHistoryModal && selectedPerson && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowPersonHistoryModal(false)}
+        >
+          <div
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl max-w-2xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[82vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 bg-slate-50 dark:bg-slate-800/90 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-8 h-8 rounded-xl bg-indigo-100 dark:bg-indigo-950/70 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                  <History className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-black text-slate-900 dark:text-white truncate">
+                    تاریخچه تغییرات — {selectedPerson.fullName}
+                  </h3>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPersonHistoryModal(false)}
+                aria-label="بستن"
+                className="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 overflow-y-auto flex-1">
+              {selectedPersonChangeHistory.length === 0 ? (
+                <div className="py-10 text-center text-xs sm:text-sm font-bold text-slate-500 dark:text-slate-400">
+                  تاریخچه‌ای برای این پرسنل ثبت نشده است
+                </div>
+              ) : (
+                <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                  <table className="w-full text-right border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
+                        <th className="py-2.5 px-3 font-black text-center w-14">ردیف</th>
+                        <th className="py-2.5 px-3 font-black whitespace-nowrap w-28">تاریخ تغییر</th>
+                        <th className="py-2.5 px-3 font-black">نوع تغییر و مقدار آن</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                      {selectedPersonChangeHistory.map((entry, idx) => (
+                        <tr
+                          key={entry.id}
+                          className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                        >
+                          <td className="py-2.5 px-3 text-center font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+                            {toPersianDigits(idx + 1)}
+                          </td>
+                          <td className="py-2.5 px-3 font-bold text-slate-700 dark:text-slate-300 whitespace-nowrap tabular-nums">
+                            {toPersianDigits(entry.changeDate)}
+                          </td>
+                          <td className="py-2.5 px-3 font-semibold text-slate-900 dark:text-slate-100">
+                            {entry.changeDescription}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="px-5 py-3 bg-slate-50 dark:bg-slate-800/80 border-t border-slate-200 dark:border-slate-700 flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => setShowPersonHistoryModal(false)}
+                className="px-4 py-1.5 rounded-xl text-xs font-bold bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer"
+              >
+                بستن
               </button>
             </div>
           </div>

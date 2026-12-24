@@ -297,6 +297,7 @@ export interface EmployeeWorkHoursConfig {
   undertimeHourlyRate?: number | null; // نرخ یک ساعت کسر کار (تومان)
   missionCalculationBasis?: MissionRateCalculationBasis; // مبنای محاسبه مأموریت
   missionRate?: number | null; // نرخ مأموریت (تومان)
+  fridayWorkRatePercent?: number | null; // درصد فوق‌العاده جمعه‌کاری (پیش‌فرض ۴۰٪)
   fridayWorkMultiplier?: number | null; // ضریب جمعه‌کاری (پیش‌فرض ۱.۴)
   fridayWorkHourlyRate?: number | null; // نرخ یک ساعت کار در روز جمعه (تومان)
   officialHolidayMultiplier?: number | null; // ضریب کار در تعطیلات رسمی (پیش‌فرض ۱.۴ یا ۲.۴)
@@ -484,6 +485,8 @@ export interface EmployeeSalaryItemOverride {
   applyPartTimeCoefficient?: boolean;
   applyMonthlyWorkCoefficient?: boolean;
   note?: string;
+  /** خلاصه تغییرات عددی و درصدی اختصاصی (بدون درج تغییرات تیک فعال/غیرفعال) */
+  numericChangeSummary?: string[];
   updatedAt: string;
   updatedBy: string;
 }
@@ -496,6 +499,19 @@ export interface SalarySettingsAuditLog {
   affectedEmployeeCount: number;
   timeScopeLabel: string;
   summary: string;
+}
+
+export interface EmployeeSalaryChangeHistoryEntry {
+  id: string;
+  employeeId: string;
+  year: number;
+  itemCode: string;
+  itemTitle: string;
+  changeDate: string;
+  createdAtIso: string;
+  sourceTab: 'person_items' | 'work_hours';
+  /** عنوان پارامتر و مقدار قبلی و جدید (بدون عبارات اضافه؛ فقط تغییرات عددی و درصدی) */
+  changeDescription: string;
 }
 
 export interface DemoCleanupOptions {

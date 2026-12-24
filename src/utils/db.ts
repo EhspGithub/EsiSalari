@@ -11,6 +11,7 @@ import {
   EmployeeContractAssignment,
   EmployeeGroup,
   EmployeeLoan,
+  EmployeeSalaryChangeHistoryEntry,
   EmployeeSalaryItemOverride,
   EmploymentContractTemplate,
   EndOfServiceSettlement,
@@ -50,6 +51,8 @@ export interface PayrollDatabaseSnapshot {
   salaryItemConfigs: SalaryItemConfig[];
   salaryItemConfigsByYear?: Record<number, SalaryItemConfig[]>;
   salaryItemOverrides: EmployeeSalaryItemOverride[];
+  /** تاریخچه دائمی تغییرات عددی و درصدی اختصاصی هر پرسنل (از هر دو تب حقوق و مزایا و ساعت کار) */
+  employeeSalaryChangeHistory?: EmployeeSalaryChangeHistoryEntry[];
   salarySettingsAuditLogs: SalarySettingsAuditLog[];
   attendanceDeletionAuditLogs?: AttendanceDeletionAuditLog[];
   attendanceRecords: AttendanceRecord[];
@@ -2015,6 +2018,7 @@ export function getDefaultSnapshot(): PayrollDatabaseSnapshot {
     annualLaws: JSON.parse(JSON.stringify(INITIAL_LAWS)),
     salaryItemConfigs: INITIAL_SALARY_ITEM_CONFIGS.map((c) => ({ ...c })),
     salaryItemOverrides: [],
+    employeeSalaryChangeHistory: [],
     salarySettingsAuditLogs: [],
     attendanceRecords: INITIAL_ATTENDANCE.map((a) => ({ ...a })),
     loans: INITIAL_LOANS.map((l) => normalizeLegacyLoanRecord({ ...l }, defaultEmployees)),
@@ -2195,9 +2199,12 @@ export function cleanupDemoDataSnapshot(
     return true;
   });
 
-  // ۷. پاک‌سازی تنظیمات اختصاصی آیتم حقوقی برای پرسنل نمونه حذف‌شده
+  // ۷. پاک‌سازی تنظیمات اختصاصی و تاریخچه تغییرات آیتم حقوقی برای پرسنل نمونه حذف‌شده
   const nextOverrides = (snapshot.salaryItemOverrides || []).filter(
     (ov) => !removedDemoEmployeeIds.has(ov.employeeId)
+  );
+  const nextChangeHistory = (snapshot.employeeSalaryChangeHistory || []).filter(
+    (entry) => !removedDemoEmployeeIds.has(entry.employeeId)
   );
 
   const report: DemoCleanupReport = {
@@ -2223,6 +2230,7 @@ export function cleanupDemoDataSnapshot(
       settlements: nextSettlements,
       finalizedPayslips: nextPayslips,
       salaryItemOverrides: nextOverrides,
+      employeeSalaryChangeHistory: nextChangeHistory,
     },
     report,
   };
@@ -2721,6 +2729,19 @@ export function migrateDatabaseSnapshot(raw: Partial<PayrollDatabaseSnapshot>): 
     salaryItemConfigs: migratedConfigs,
     salaryItemConfigsByYear,
     salaryItemOverrides: Array.isArray(raw.salaryItemOverrides) ? raw.salaryItemOverrides : [],
+    employeeSalaryChangeHistory: Array.isArray(raw.employeeSalaryChangeHistory)
+      ? raw.employeeSalaryChangeHistory.filter(
+          (entry): entry is EmployeeSalaryChangeHistoryEntry =>
+            Boolean(
+              entry &&
+                typeof entry === 'object' &&
+                typeof entry.id === 'string' &&
+                typeof entry.employeeId === 'string' &&
+                typeof entry.changeDescription === 'string' &&
+                entry.changeDescription.trim().length > 0
+            )
+        )
+      : [],
     salarySettingsAuditLogs: Array.isArray(raw.salarySettingsAuditLogs)
       ? raw.salarySettingsAuditLogs
       : [],
