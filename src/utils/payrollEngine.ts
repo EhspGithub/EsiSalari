@@ -10,7 +10,9 @@ import {
   Employee,
   EmployeeContractAssignment,
   EmployeeLoan,
+  EmployeeSalaryChangeHistoryEntry,
   EmployeeSalaryItemOverride,
+  EmployeeWorkHoursConfig,
   EmploymentContractTemplate,
   EndOfServiceSettlement,
   FinalizedPayslipRecord,
@@ -420,6 +422,8 @@ export function syncSalaryItemConfigsFromAnnualLaw(
   return synced;
 }
 
+export type SalaryRateSource = 'personal' | 'general' | 'law';
+
 export interface ComputedEmployeeWorkHoursSummary {
   mode: 'labor_law' | 'manual';
   modeLabel: string;
@@ -429,13 +433,22 @@ export interface ComputedEmployeeWorkHoursSummary {
   overtimeRatePercent: number;
   overtimeRateEntryMode: 'percent' | 'direct_rate';
   overtimeHourlyRate: number;
+  overtimeSource: SalaryRateSource;
   undertimeHourlyRate: number;
   missionCalculationBasis: 'daily_law_min' | 'daily_salary' | 'hourly_custom';
   missionBasisLabel: string;
   missionRate: number;
   missionHourlyRate: number;
+  missionSource: SalaryRateSource;
+  fridayWorkRatePercent: number;
   fridayWorkMultiplier: number;
   fridayWorkHourlyRate: number;
+  fridayWorkSource: SalaryRateSource;
+  nightWorkRatePercent: number;
+  nightWorkHourlyRate: number;
+  nightWorkSource: SalaryRateSource;
+  shiftWorkRatePercent: number;
+  shiftWorkSource: SalaryRateSource;
   officialHolidayMultiplier: number;
   officialHolidayHourlyRate: number;
   annualLeaveHours: number;
@@ -580,10 +593,33 @@ export function computeEmployeeWorkHourRates(params: {
   contract?: EmploymentContractTemplate;
   law: AnnualLaw;
   applyPartTimeToBase?: boolean;
+  itemConfigs?: SalaryItemConfig[];
+  salaryItemOverrides?: EmployeeSalaryItemOverride[];
+  year?: number;
+  month?: number;
 }): ComputedEmployeeWorkHoursSummary {
-  const { employee, contract, law, applyPartTimeToBase = true } = params;
+  const {
+    employee,
+    contract,
+    law,
+    applyPartTimeToBase = true,
+    itemConfigs,
+    salaryItemOverrides,
+  } = params;
+  const effectiveYear = params.year ?? law.year;
+  const effectiveMonth = params.month ?? 0;
   const cfg = employee.workHoursConfig;
   const isManual = cfg?.mode === 'manual';
+
+  const getGeneralCfg = (code: string) => itemConfigs?.find((c) => c.code === code);
+  const getPersonalOv = (code: string) =>
+    resolveEffectiveEmployeeItemOverride(
+      salaryItemOverrides,
+      employee.id,
+      code,
+      effectiveYear,
+      effectiveMonth
+    );
 
   const workingDaysPerWeek =
     isManual && cfg?.workingDaysPerWeek && cfg.workingDaysPerWeek > 0
@@ -637,65 +673,145 @@ export function computeEmployeeWorkHourRates(params: {
       ? Math.round(cfg.normalHourlyRate)
       : lawDerivedNormalHourly;
 
+  // ============================================================================
+  // ۱. اضافه‌کاری (اولویت یکپارچه: تنظیم اختصاصی پرسنل ← تنظیمات عمومی حقوق و مزایا ← مرجع قوانین)
+  // ============================================================================
   const lawOvertimePercent = law.overtimeRatePercent ?? 40;
   const lawOvertimeMultiplier =
     law.overtimeCoefficient && law.overtimeCoefficient > 0
       ? law.overtimeCoefficient
       : Number((1 + lawOvertimePercent / 100).toFixed(4));
 
-  const overtimeRatePercent =
-    isManual && cfg?.overtimeRatePercent != null && cfg.overtimeRatePercent >= 0
-      ? Number(cfg.overtimeRatePercent)
-      : isManual && cfg?.overtimeMultiplier != null && cfg.overtimeMultiplier > 0
-      ? Number(((cfg.overtimeMultiplier - 1) * 100).toFixed(2))
-      : lawOvertimePercent;
+  const genOvertimeCfg = getGeneralCfg('overtime');
+  const hasGeneralOvertime =
+    genOvertimeCfg?.ratePercent != null &&
+    genOvertimeCfg.ratePercent >= 0 &&
+    (Boolean(genOvertimeCfg.useCustomAmountOverride) ||
+      Number(genOvertimeCfg.ratePercent) !== lawOvertimePercent);
+  const generalOvertimePercent = hasGeneralOvertime
+    ? Number(genOvertimeCfg!.ratePercent!)
+    : lawOvertimePercent;
+  const generalOvertimeMultiplier = hasGeneralOvertime
+    ? Number((1 + generalOvertimePercent / 100).toFixed(4))
+    : lawOvertimeMultiplier;
 
-  const overtimeMultiplier =
-    isManual && cfg?.overtimeRatePercent != null && cfg.overtimeRatePercent >= 0
-      ? Number((1 + overtimeRatePercent / 100).toFixed(4))
-      : isManual && cfg?.overtimeMultiplier != null && cfg.overtimeMultiplier > 0
-      ? cfg.overtimeMultiplier
-      : lawOvertimeMultiplier;
+  const ovOvertime = getPersonalOv('overtime');
+  const ovOtHasPct = ovOvertime?.ratePercent != null && ovOvertime.ratePercent >= 0;
+  const ovOtHasAmt = ovOvertime?.customAmount != null && ovOvertime.customAmount > 0;
+  const whOtHasPct = isManual && cfg?.overtimeRatePercent != null && cfg.overtimeRatePercent >= 0;
+  const whOtHasMult = isManual && cfg?.overtimeMultiplier != null && cfg.overtimeMultiplier > 0;
 
-  const overtimeRateEntryMode: 'percent' | 'direct_rate' = !isManual
-    ? 'percent'
-    : cfg?.overtimeRateEntryMode === 'direct_rate'
-    ? 'direct_rate'
-    : cfg?.overtimeRateEntryMode === 'percent'
-    ? 'percent'
-    : cfg?.overtimeHourlyRate != null &&
-      cfg.overtimeHourlyRate > 0 &&
-      Math.abs(Math.round(cfg.overtimeHourlyRate) - Math.round(normalHourlyRate * overtimeMultiplier)) > 2
-    ? 'direct_rate'
-    : 'percent';
+  let overtimeSource: SalaryRateSource = hasGeneralOvertime ? 'general' : 'law';
+  let overtimeRatePercent = generalOvertimePercent;
+  let overtimeMultiplier = generalOvertimeMultiplier;
 
-  const overtimeHourlyRate =
+  if (ovOtHasPct) {
+    overtimeRatePercent = Number(ovOvertime!.ratePercent!);
+    overtimeMultiplier = Number((1 + overtimeRatePercent / 100).toFixed(4));
+    overtimeSource = 'personal';
+  } else if (whOtHasPct) {
+    overtimeRatePercent = Number(cfg!.overtimeRatePercent!);
+    overtimeMultiplier = Number((1 + overtimeRatePercent / 100).toFixed(4));
+    overtimeSource = 'personal';
+  } else if (whOtHasMult) {
+    overtimeMultiplier = cfg!.overtimeMultiplier!;
+    overtimeRatePercent = Number(((overtimeMultiplier - 1) * 100).toFixed(2));
+    overtimeSource = 'personal';
+  }
+
+  const expectedOvertimeHourly = Math.round(normalHourlyRate * overtimeMultiplier);
+  const ovOtIsDirect =
+    ovOtHasAmt &&
+    (!ovOtHasPct || Math.abs(Math.round(ovOvertime!.customAmount!) - expectedOvertimeHourly) > 2);
+  const whOtIsDirect =
     isManual &&
-    overtimeRateEntryMode === 'direct_rate' &&
+    !ovOtHasPct &&
     cfg?.overtimeHourlyRate != null &&
-    cfg.overtimeHourlyRate > 0
-      ? Math.round(cfg.overtimeHourlyRate)
-      : Math.round(normalHourlyRate * overtimeMultiplier);
+    cfg.overtimeHourlyRate > 0 &&
+    (cfg.overtimeRateEntryMode === 'direct_rate' ||
+      (!cfg.overtimeRateEntryMode &&
+        Math.abs(Math.round(cfg.overtimeHourlyRate) - expectedOvertimeHourly) > 2));
+
+  const overtimeRateEntryMode: 'percent' | 'direct_rate' =
+    ovOtIsDirect || whOtIsDirect ? 'direct_rate' : 'percent';
+
+  let overtimeHourlyRate = expectedOvertimeHourly;
+  if (ovOtIsDirect) {
+    overtimeHourlyRate = Math.round(ovOvertime!.customAmount!);
+    overtimeSource = 'personal';
+  } else if (whOtIsDirect) {
+    overtimeHourlyRate = Math.round(cfg!.overtimeHourlyRate!);
+    overtimeSource = 'personal';
+  }
 
   const undertimeHourlyRate =
     isManual && cfg?.undertimeHourlyRate != null && cfg.undertimeHourlyRate > 0
       ? Math.round(cfg.undertimeHourlyRate)
       : normalHourlyRate;
 
+  // ============================================================================
+  // ۲. جمعه‌کاری و کار در روز تعطیل (اولویت یکپارچه)
+  // ============================================================================
+  const lawFridayPercent = law.fridayWorkRatePercent ?? 40;
   const lawFridayMultiplier =
     law.fridayWorkCoefficient && law.fridayWorkCoefficient > 0
       ? law.fridayWorkCoefficient
-      : Number((1 + (law.fridayWorkRatePercent ?? 40) / 100).toFixed(2));
+      : Number((1 + lawFridayPercent / 100).toFixed(4));
 
-  const fridayWorkMultiplier =
-    isManual && cfg?.fridayWorkMultiplier != null && cfg.fridayWorkMultiplier > 0
-      ? cfg.fridayWorkMultiplier
-      : lawFridayMultiplier;
+  const genFridayCfg = getGeneralCfg('friday_work');
+  const hasGeneralFriday =
+    genFridayCfg?.ratePercent != null &&
+    genFridayCfg.ratePercent >= 0 &&
+    (Boolean(genFridayCfg.useCustomAmountOverride) ||
+      Number(genFridayCfg.ratePercent) !== lawFridayPercent);
+  const generalFridayPercent = hasGeneralFriday
+    ? Number(genFridayCfg!.ratePercent!)
+    : lawFridayPercent;
+  const generalFridayMultiplier = hasGeneralFriday
+    ? Number((1 + generalFridayPercent / 100).toFixed(4))
+    : lawFridayMultiplier;
 
-  const fridayWorkHourlyRate =
-    isManual && cfg?.fridayWorkHourlyRate != null && cfg.fridayWorkHourlyRate > 0
-      ? Math.round(cfg.fridayWorkHourlyRate)
-      : Math.round(normalHourlyRate * fridayWorkMultiplier);
+  const ovFriday = getPersonalOv('friday_work');
+  const ovFriHasPct = ovFriday?.ratePercent != null && ovFriday.ratePercent >= 0;
+  const ovFriHasAmt = ovFriday?.customAmount != null && ovFriday.customAmount > 0;
+  const whFriHasPct = isManual && cfg?.fridayWorkRatePercent != null && cfg.fridayWorkRatePercent >= 0;
+  const whFriHasMult = isManual && cfg?.fridayWorkMultiplier != null && cfg.fridayWorkMultiplier > 0;
+
+  let fridayWorkSource: SalaryRateSource = hasGeneralFriday ? 'general' : 'law';
+  let fridayWorkRatePercent = generalFridayPercent;
+  let fridayWorkMultiplier = generalFridayMultiplier;
+
+  if (ovFriHasPct) {
+    fridayWorkRatePercent = Number(ovFriday!.ratePercent!);
+    fridayWorkMultiplier = Number((1 + fridayWorkRatePercent / 100).toFixed(4));
+    fridayWorkSource = 'personal';
+  } else if (whFriHasPct) {
+    fridayWorkRatePercent = Number(cfg!.fridayWorkRatePercent!);
+    fridayWorkMultiplier = Number((1 + fridayWorkRatePercent / 100).toFixed(4));
+    fridayWorkSource = 'personal';
+  } else if (whFriHasMult) {
+    fridayWorkMultiplier = cfg!.fridayWorkMultiplier!;
+    fridayWorkRatePercent = Number(((fridayWorkMultiplier - 1) * 100).toFixed(2));
+    fridayWorkSource = 'personal';
+  }
+
+  const expectedFridayHourly = Math.round(normalHourlyRate * fridayWorkMultiplier);
+  let fridayWorkHourlyRate = expectedFridayHourly;
+  if (
+    ovFriHasAmt &&
+    (!ovFriHasPct || Math.abs(Math.round(ovFriday!.customAmount!) - expectedFridayHourly) > 2)
+  ) {
+    fridayWorkHourlyRate = Math.round(ovFriday!.customAmount!);
+    fridayWorkSource = 'personal';
+  } else if (
+    isManual &&
+    !ovFriHasPct &&
+    cfg?.fridayWorkHourlyRate != null &&
+    cfg.fridayWorkHourlyRate > 0
+  ) {
+    fridayWorkHourlyRate = Math.round(cfg.fridayWorkHourlyRate);
+    fridayWorkSource = 'personal';
+  }
 
   const lawOfficialHolidayMultiplier =
     law.officialHolidayWorkCoefficient && law.officialHolidayWorkCoefficient > 0
@@ -705,30 +821,106 @@ export function computeEmployeeWorkHourRates(params: {
   const officialHolidayMultiplier =
     isManual && cfg?.officialHolidayMultiplier != null && cfg.officialHolidayMultiplier > 0
       ? cfg.officialHolidayMultiplier
+      : fridayWorkSource !== 'law'
+      ? fridayWorkMultiplier
       : lawOfficialHolidayMultiplier;
 
   const officialHolidayHourlyRate =
-    isManual && cfg?.officialHolidayHourlyRate != null && cfg.officialHolidayHourlyRate > 0
+    isManual && !ovFriHasPct && cfg?.officialHolidayHourlyRate != null && cfg.officialHolidayHourlyRate > 0
       ? Math.round(cfg.officialHolidayHourlyRate)
+      : fridayWorkSource !== 'law'
+      ? fridayWorkHourlyRate
       : Math.round(normalHourlyRate * officialHolidayMultiplier);
 
-  // مأموریت طبق ماده ۴۶ قانون کار: حداقل معادل یک روز مزد ثابت و مزایای مستمر کارگر (و نه کمتر از حداقل مأموریت بخشنامه)
+  // ============================================================================
+  // ۳. شب‌کاری و نوبت‌کاری (اولویت یکپارچه: اختصاصی ← عمومی ← مرجع قوانین)
+  // ============================================================================
+  const lawNightPercent = law.nightShiftRatePercent ?? 35;
+  const genNightCfg = getGeneralCfg('night_work');
+  const hasGeneralNight =
+    genNightCfg?.ratePercent != null &&
+    genNightCfg.ratePercent >= 0 &&
+    (Boolean(genNightCfg.useCustomAmountOverride) ||
+      Number(genNightCfg.ratePercent) !== lawNightPercent);
+  const generalNightPercent = hasGeneralNight
+    ? Number(genNightCfg!.ratePercent!)
+    : lawNightPercent;
+  const ovNight = getPersonalOv('night_work');
+  const ovNightHasPct = ovNight?.ratePercent != null && ovNight.ratePercent >= 0;
+  const nightWorkSource: SalaryRateSource = ovNightHasPct
+    ? 'personal'
+    : hasGeneralNight
+    ? 'general'
+    : 'law';
+  const nightWorkRatePercent = ovNightHasPct
+    ? Number(ovNight!.ratePercent!)
+    : generalNightPercent;
+  const expectedNightHourly = Math.round(normalHourlyRate * (nightWorkRatePercent / 100));
+  const nightWorkHourlyRate =
+    ovNight?.customAmount != null &&
+    ovNight.customAmount > 0 &&
+    (!ovNightHasPct || Math.abs(Math.round(ovNight.customAmount) - expectedNightHourly) > 2)
+      ? Math.round(ovNight.customAmount)
+      : expectedNightHourly;
+
+  const lawShiftPercent = law.shiftWorkRatePercent ?? 10;
+  const genShiftCfg = getGeneralCfg('shift_work');
+  const hasGeneralShift =
+    genShiftCfg?.ratePercent != null &&
+    genShiftCfg.ratePercent >= 0 &&
+    (Boolean(genShiftCfg.useCustomAmountOverride) ||
+      Number(genShiftCfg.ratePercent) !== lawShiftPercent);
+  const generalShiftPercent = hasGeneralShift
+    ? Number(genShiftCfg!.ratePercent!)
+    : lawShiftPercent;
+  const ovShift = getPersonalOv('shift_work');
+  const ovShiftHasPct = ovShift?.ratePercent != null && ovShift.ratePercent >= 0;
+  const shiftWorkSource: SalaryRateSource = ovShiftHasPct
+    ? 'personal'
+    : hasGeneralShift
+    ? 'general'
+    : 'law';
+  const shiftWorkRatePercent = ovShiftHasPct
+    ? Number(ovShift!.ratePercent!)
+    : generalShiftPercent;
+
+  // ============================================================================
+  // ۴. مأموریت (اولویت یکپارچه: اختصاصی پرسنل ← تنظیمات عمومی ← ماده ۴۶ قانون کار)
+  // ============================================================================
   const dailyBaseAndSeniority = Math.round((effectiveMonthlyForHourly + seniorityMonthlyRef) / 30);
   const lawMissionDailyRate = Math.max(dailyBaseAndSeniority, law.missionDailyMin);
 
-  const missionCalculationBasis =
-    isManual && cfg?.missionCalculationBasis
-      ? cfg.missionCalculationBasis
-      : dailyBaseAndSeniority > law.missionDailyMin
-      ? 'daily_salary'
-      : 'daily_law_min';
+  const genMissionCfg = getGeneralCfg('mission');
+  const hasGeneralMission =
+    genMissionCfg?.defaultAmount != null &&
+    genMissionCfg.defaultAmount > 0 &&
+    (Boolean(genMissionCfg.useCustomAmountOverride) ||
+      (genMissionCfg.syncedLawYear === effectiveYear &&
+        Math.round(genMissionCfg.defaultAmount) !== Math.round(law.missionDailyMin)));
 
-  const missionRate =
-    isManual && cfg?.missionRate != null && cfg.missionRate > 0
-      ? Math.round(cfg.missionRate)
-      : missionCalculationBasis === 'daily_law_min'
-      ? law.missionDailyMin
-      : lawMissionDailyRate;
+  const ovMission = getPersonalOv('mission');
+  const ovMissionHasAmt = ovMission?.customAmount != null && ovMission.customAmount > 0;
+  const whMissionHasAmt = isManual && cfg?.missionRate != null && cfg.missionRate > 0;
+
+  let missionSource: SalaryRateSource = hasGeneralMission ? 'general' : 'law';
+  let missionCalculationBasis: 'daily_law_min' | 'daily_salary' | 'hourly_custom' =
+    dailyBaseAndSeniority > law.missionDailyMin ? 'daily_salary' : 'daily_law_min';
+  let missionRate = lawMissionDailyRate;
+
+  if (ovMissionHasAmt) {
+    missionRate = Math.round(ovMission!.customAmount!);
+    missionCalculationBasis =
+      isManual && cfg?.missionCalculationBasis ? cfg.missionCalculationBasis : 'daily_salary';
+    missionSource = 'personal';
+  } else if (whMissionHasAmt) {
+    missionRate = Math.round(cfg!.missionRate!);
+    missionCalculationBasis = cfg!.missionCalculationBasis || 'daily_salary';
+    missionSource = 'personal';
+  } else if (hasGeneralMission) {
+    missionRate = Math.round(genMissionCfg!.defaultAmount);
+    missionCalculationBasis = 'daily_law_min';
+    missionSource = 'general';
+  }
 
   const missionHourlyRate =
     missionCalculationBasis === 'hourly_custom'
@@ -741,6 +933,10 @@ export function computeEmployeeWorkHourRates(params: {
   const missionBasisLabel =
     missionCalculationBasis === 'hourly_custom'
       ? 'نرخ ساعتی توافقی مأموریت'
+      : missionSource === 'personal'
+      ? 'نرخ اختصاصی مأموریت پرسنل'
+      : missionSource === 'general'
+      ? 'نرخ عمومی حقوق و مزایا'
       : missionCalculationBasis === 'daily_law_min'
       ? 'حداقل روزانه بخشنامه (ماده ۴۶)'
       : 'مزد روزانه قرارداد کارمند (ماده ۴۶)';
@@ -795,22 +991,39 @@ export function computeEmployeeWorkHourRates(params: {
     applyPartTimeToBase,
   });
 
+  const hasAnyPersonalRate =
+    overtimeSource === 'personal' ||
+    fridayWorkSource === 'personal' ||
+    missionSource === 'personal';
+  const effectiveMode: 'labor_law' | 'manual' =
+    isManual || hasAnyPersonalRate ? 'manual' : 'labor_law';
+
   return {
-    mode: isManual ? 'manual' : 'labor_law',
-    modeLabel: isManual ? 'تنظیم دستی (توافقی)' : 'محاسبه طبق قانون کار',
+    mode: effectiveMode,
+    modeLabel:
+      effectiveMode === 'manual' ? 'تنظیم دستی (اختصاصی)' : 'محاسبه طبق تنظیمات عمومی / قانون کار',
     referenceYear: law.year,
     normalHourlyRate,
     overtimeMultiplier,
     overtimeRatePercent,
     overtimeRateEntryMode,
     overtimeHourlyRate,
+    overtimeSource,
     undertimeHourlyRate,
     missionCalculationBasis,
     missionBasisLabel,
     missionRate,
     missionHourlyRate,
+    missionSource,
+    fridayWorkRatePercent,
     fridayWorkMultiplier,
     fridayWorkHourlyRate,
+    fridayWorkSource,
+    nightWorkRatePercent,
+    nightWorkHourlyRate,
+    nightWorkSource,
+    shiftWorkRatePercent,
+    shiftWorkSource,
     officialHolidayMultiplier,
     officialHolidayHourlyRate,
     annualLeaveHours,
@@ -823,6 +1036,828 @@ export function computeEmployeeWorkHourRates(params: {
     scheduleSummaryLabel,
     weeklyFridayRest,
   };
+}
+
+/**
+ * کدهای مشترک میان تب «ساعت کار اشخاص» و تب «حقوق و مزایای اشخاص»
+ */
+export const SHARED_WORK_HOURS_ITEM_CODES = new Set(['overtime', 'friday_work', 'mission']);
+
+/**
+ * تولید خلاصه فارسی تغییرات صرفاً عددی و درصدی برای نمایش زیر عنوان «آخرین ویرایش اختصاصی»
+ * (تغییر تیک‌های فعال/غیرفعال، بیمه، مالیات و ضرایب نمایشی در این خلاصه درج نمی‌شود)
+ */
+export function buildNumericOverrideChangeLines(params: {
+  itemCode: string;
+  itemTitle: string;
+  prevRatePercent?: number | null;
+  nextRatePercent?: number | null;
+  prevAmount?: number | null;
+  nextAmount?: number | null;
+  isDirectRate?: boolean;
+}): string[] {
+  const { itemCode, itemTitle, prevRatePercent, nextRatePercent, prevAmount, nextAmount, isDirectRate } =
+    params;
+  const lines: string[] = [];
+
+  const rateChanged =
+    prevRatePercent != null &&
+    nextRatePercent != null &&
+    Math.abs(Number(prevRatePercent) - Number(nextRatePercent)) > 0.001;
+
+  const amountChanged =
+    prevAmount != null &&
+    nextAmount != null &&
+    Math.round(Number(prevAmount)) !== Math.round(Number(nextAmount));
+
+  if (itemCode === 'overtime') {
+    if (isDirectRate && amountChanged) {
+      lines.push(
+        `نرخ ساعتی اضافه‌کاری از ${formatToman(Math.round(prevAmount!))} تومان به ${formatToman(Math.round(nextAmount!))} تومان تغییر یافت.`
+      );
+    } else if (rateChanged) {
+      lines.push(
+        `درصد اضافه‌کاری از ${toPersianDigits(prevRatePercent!)}٪ به ${toPersianDigits(nextRatePercent!)}٪ تغییر یافت.`
+      );
+    }
+    return lines;
+  }
+
+  if (itemCode === 'night_work') {
+    if (rateChanged) {
+      lines.push(
+        `درصد شب‌کاری از ${toPersianDigits(prevRatePercent!)}٪ به ${toPersianDigits(nextRatePercent!)}٪ تغییر یافت.`
+      );
+    } else if (isDirectRate && amountChanged) {
+      lines.push(
+        `نرخ ساعتی شب‌کاری از ${formatToman(Math.round(prevAmount!))} تومان به ${formatToman(Math.round(nextAmount!))} تومان تغییر یافت.`
+      );
+    }
+    return lines;
+  }
+
+  if (itemCode === 'shift_work') {
+    if (rateChanged) {
+      lines.push(
+        `ضریب فوق‌العاده نوبت‌کاری از ${toPersianDigits(prevRatePercent!)}٪ به ${toPersianDigits(nextRatePercent!)}٪ تغییر یافت.`
+      );
+    }
+    return lines;
+  }
+
+  if (itemCode === 'friday_work') {
+    if (isDirectRate && amountChanged) {
+      lines.push(
+        `نرخ ساعتی فوق‌العاده جمعه‌کاری از ${formatToman(Math.round(prevAmount!))} تومان به ${formatToman(Math.round(nextAmount!))} تومان تغییر یافت.`
+      );
+    } else if (rateChanged) {
+      lines.push(
+        `درصد فوق‌العاده جمعه‌کاری از ${toPersianDigits(prevRatePercent!)}٪ به ${toPersianDigits(nextRatePercent!)}٪ تغییر یافت.`
+      );
+    }
+    return lines;
+  }
+
+  if (itemCode === 'mission') {
+    if (amountChanged) {
+      lines.push(
+        `نرخ حق مأموریت از ${formatToman(Math.round(prevAmount!))} تومان به ${formatToman(Math.round(nextAmount!))} تومان تغییر یافت.`
+      );
+    }
+    return lines;
+  }
+
+  if (rateChanged) {
+    lines.push(
+      `درصد ${itemTitle} از ${toPersianDigits(prevRatePercent!)}٪ به ${toPersianDigits(nextRatePercent!)}٪ تغییر یافت.`
+    );
+  }
+  if (amountChanged) {
+    lines.push(
+      `مبلغ ${itemTitle} از ${formatToman(Math.round(prevAmount!))} تومان به ${formatToman(Math.round(nextAmount!))} تومان تغییر یافت.`
+    );
+  }
+
+  return lines;
+}
+
+/**
+ * تولید متن کوتاه و خوانای تاریخچه تغییرات صرفاً عددی و درصدی (بدون عبارات اضافه)
+ * نمونه: «درصد اضافه‌کاری: از ۴۰٪ به ۲۴٪» | «ضریب نوبت‌کاری: از ۱۵٪ به ۲۲.۵٪»
+ */
+export function buildCompactNumericChangeDescriptions(params: {
+  itemCode: string;
+  itemTitle: string;
+  prevRatePercent?: number | null;
+  nextRatePercent?: number | null;
+  prevAmount?: number | null;
+  nextAmount?: number | null;
+  isDirectRate?: boolean;
+}): string[] {
+  const { itemCode, itemTitle, prevRatePercent, nextRatePercent, prevAmount, nextAmount, isDirectRate } =
+    params;
+  const lines: string[] = [];
+
+  const rateChanged =
+    prevRatePercent != null &&
+    nextRatePercent != null &&
+    Math.abs(Number(prevRatePercent) - Number(nextRatePercent)) > 0.001;
+
+  const amountChanged =
+    prevAmount != null &&
+    nextAmount != null &&
+    Math.round(Number(prevAmount)) !== Math.round(Number(nextAmount));
+
+  if (itemCode === 'overtime') {
+    if (isDirectRate && amountChanged) {
+      lines.push(
+        `نرخ ساعتی اضافه‌کاری: از ${formatToman(Math.round(prevAmount!))} تومان به ${formatToman(Math.round(nextAmount!))} تومان`
+      );
+    } else if (rateChanged) {
+      lines.push(
+        `درصد اضافه‌کاری: از ${toPersianDigits(prevRatePercent!)}٪ به ${toPersianDigits(nextRatePercent!)}٪`
+      );
+    }
+    return lines;
+  }
+
+  if (itemCode === 'night_work') {
+    if (rateChanged) {
+      lines.push(
+        `درصد شب‌کاری: از ${toPersianDigits(prevRatePercent!)}٪ به ${toPersianDigits(nextRatePercent!)}٪`
+      );
+    } else if (isDirectRate && amountChanged) {
+      lines.push(
+        `نرخ ساعتی شب‌کاری: از ${formatToman(Math.round(prevAmount!))} تومان به ${formatToman(Math.round(nextAmount!))} تومان`
+      );
+    }
+    return lines;
+  }
+
+  if (itemCode === 'shift_work') {
+    if (rateChanged) {
+      lines.push(
+        `ضریب نوبت‌کاری: از ${toPersianDigits(prevRatePercent!)}٪ به ${toPersianDigits(nextRatePercent!)}٪`
+      );
+    }
+    return lines;
+  }
+
+  if (itemCode === 'friday_work') {
+    if (isDirectRate && amountChanged) {
+      lines.push(
+        `نرخ ساعتی جمعه‌کاری: از ${formatToman(Math.round(prevAmount!))} تومان به ${formatToman(Math.round(nextAmount!))} تومان`
+      );
+    } else if (rateChanged) {
+      lines.push(
+        `درصد جمعه‌کاری: از ${toPersianDigits(prevRatePercent!)}٪ به ${toPersianDigits(nextRatePercent!)}٪`
+      );
+    }
+    return lines;
+  }
+
+  if (itemCode === 'mission') {
+    if (amountChanged) {
+      lines.push(
+        `نرخ حق مأموریت: از ${formatToman(Math.round(prevAmount!))} تومان به ${formatToman(Math.round(nextAmount!))} تومان`
+      );
+    }
+    return lines;
+  }
+
+  if (rateChanged) {
+    lines.push(
+      `درصد ${itemTitle}: از ${toPersianDigits(prevRatePercent!)}٪ به ${toPersianDigits(nextRatePercent!)}٪`
+    );
+  }
+  if (amountChanged) {
+    lines.push(
+      `مبلغ ${itemTitle}: از ${formatToman(Math.round(prevAmount!))} تومان به ${formatToman(Math.round(nextAmount!))} تومان`
+    );
+  }
+
+  return lines;
+}
+
+let salaryChangeHistorySeq = 0;
+
+/**
+ * ساخت رکوردهای رسمی تاریخچه تغییرات عددی/درصدی برای ذخیره در پایگاه داده
+ */
+export function createEmployeeSalaryChangeHistoryEntries(params: {
+  employeeId: string;
+  year: number;
+  itemCode: string;
+  itemTitle: string;
+  changeDate: string;
+  sourceTab: 'person_items' | 'work_hours';
+  descriptions: string[];
+  createdAtIso?: string;
+}): EmployeeSalaryChangeHistoryEntry[] {
+  const { employeeId, year, itemCode, itemTitle, changeDate, sourceTab, descriptions, createdAtIso } =
+    params;
+  const baseMs = createdAtIso ? Date.parse(createdAtIso) || Date.now() : Date.now();
+  return descriptions
+    .filter((text) => text.trim().length > 0)
+    .map((changeDescription, idx) => {
+      salaryChangeHistorySeq += 1;
+      const entryIso = new Date(baseMs + idx).toISOString();
+      return {
+        id: `chg-${employeeId}-${itemCode}-${baseMs}-${salaryChangeHistorySeq}-${idx}`,
+        employeeId,
+        year,
+        itemCode,
+        itemTitle,
+        changeDate,
+        createdAtIso: entryIso,
+        sourceTab,
+        changeDescription,
+      };
+    });
+}
+
+/**
+ * همگام‌سازی خودکار تنظیمات «ساعت کار اشخاص» (تب ۲) هنگام ویرایش یک آیتم مشترک در «حقوق و مزایای اشخاص» (تب ۳)
+ */
+export function syncWorkHoursConfigFromPersonOverride(params: {
+  employee: Employee;
+  contract?: EmploymentContractTemplate;
+  law: AnnualLaw;
+  itemConfigs: SalaryItemConfig[];
+  salaryItemOverrides: EmployeeSalaryItemOverride[];
+  year: number;
+  itemCode: string;
+  ratePercent?: number | null;
+  customAmount?: number | null;
+  isDirectRate?: boolean;
+  nowDate: string;
+}): EmployeeWorkHoursConfig | undefined {
+  const {
+    employee,
+    contract,
+    law,
+    itemConfigs,
+    salaryItemOverrides,
+    year,
+    itemCode,
+    ratePercent,
+    customAmount,
+    isDirectRate,
+    nowDate,
+  } = params;
+
+  if (!SHARED_WORK_HOURS_ITEM_CODES.has(itemCode)) return undefined;
+
+  const currentRates = computeEmployeeWorkHourRates({
+    employee,
+    contract,
+    law,
+    itemConfigs,
+    salaryItemOverrides,
+    year,
+    month: 0,
+  });
+  const existing = employee.workHoursConfig;
+  const nextCfg: EmployeeWorkHoursConfig = {
+    ...(existing || { mode: 'manual' }),
+    mode: 'manual',
+    referenceYear: year,
+    updatedAt: nowDate,
+    updatedBy: 'مدیر سیستم',
+  };
+
+  if (itemCode === 'overtime') {
+    const nextPct =
+      ratePercent != null && ratePercent >= 0
+        ? Number(ratePercent)
+        : currentRates.overtimeRatePercent;
+    const nextMult = Number((1 + nextPct / 100).toFixed(4));
+    const autoHourly = Math.round(currentRates.normalHourlyRate * nextMult);
+    const directMode =
+      Boolean(isDirectRate) &&
+      customAmount != null &&
+      customAmount > 0 &&
+      Math.abs(Math.round(customAmount) - autoHourly) > 2;
+
+    nextCfg.overtimeRatePercent = nextPct;
+    nextCfg.overtimeMultiplier = nextMult;
+    nextCfg.overtimeRateEntryMode = directMode ? 'direct_rate' : 'percent';
+    nextCfg.overtimeHourlyRate = directMode ? Math.round(customAmount!) : autoHourly;
+    return nextCfg;
+  }
+
+  if (itemCode === 'friday_work') {
+    const nextPct =
+      ratePercent != null && ratePercent >= 0
+        ? Number(ratePercent)
+        : currentRates.fridayWorkRatePercent;
+    const nextMult = Number((1 + nextPct / 100).toFixed(4));
+    const autoHourly = Math.round(currentRates.normalHourlyRate * nextMult);
+    const directMode =
+      Boolean(isDirectRate) &&
+      customAmount != null &&
+      customAmount > 0 &&
+      Math.abs(Math.round(customAmount) - autoHourly) > 2;
+
+    nextCfg.fridayWorkRatePercent = nextPct;
+    nextCfg.fridayWorkMultiplier = nextMult;
+    nextCfg.fridayWorkHourlyRate = directMode ? Math.round(customAmount!) : autoHourly;
+    nextCfg.officialHolidayMultiplier = nextMult;
+    nextCfg.officialHolidayHourlyRate = nextCfg.fridayWorkHourlyRate;
+    return nextCfg;
+  }
+
+  if (itemCode === 'mission' && customAmount != null && customAmount > 0) {
+    nextCfg.missionRate = Math.round(customAmount);
+    nextCfg.missionCalculationBasis = existing?.missionCalculationBasis || 'daily_salary';
+    return nextCfg;
+  }
+
+  return undefined;
+}
+
+/**
+ * همگام‌سازی خودکار تنظیمات اختصاصی «حقوق و مزایای اشخاص» (تب ۳) هنگام ذخیره تغییرات در «ساعت کار اشخاص» (تب ۲)
+ * و ثبت خلاصه تغییرات عددی/درصدی برای نمایش زیر «آخرین ویرایش اختصاصی»
+ */
+export function syncPersonOverridesFromWorkHoursConfig(params: {
+  employee: Employee;
+  contract?: EmploymentContractTemplate;
+  law: AnnualLaw;
+  itemConfigs: SalaryItemConfig[];
+  existingOverrides: EmployeeSalaryItemOverride[];
+  nextWorkHoursConfig: EmployeeWorkHoursConfig;
+  year: number;
+  nowDate: string;
+  createdAtIso?: string;
+}): {
+  upsertedOverrides: EmployeeSalaryItemOverride[];
+  removedOverrideIds: string[];
+  historyEntries: EmployeeSalaryChangeHistoryEntry[];
+} {
+  const {
+    employee,
+    contract,
+    law,
+    itemConfigs,
+    existingOverrides,
+    nextWorkHoursConfig,
+    year,
+    nowDate,
+    createdAtIso,
+  } = params;
+
+  const upsertedOverrides: EmployeeSalaryItemOverride[] = [];
+  const removedOverrideIds: string[] = [];
+  const historyEntries: EmployeeSalaryChangeHistoryEntry[] = [];
+
+  const pushHistory = (itemCode: string, itemTitle: string, descriptions: string[]) => {
+    if (!descriptions.length) return;
+    historyEntries.push(
+      ...createEmployeeSalaryChangeHistoryEntries({
+        employeeId: employee.id,
+        year,
+        itemCode,
+        itemTitle,
+        changeDate: nowDate,
+        sourceTab: 'work_hours',
+        descriptions,
+        createdAtIso,
+      })
+    );
+  };
+
+  const prevRates = computeEmployeeWorkHourRates({
+    employee,
+    contract,
+    law,
+    itemConfigs,
+    salaryItemOverrides: existingOverrides,
+    year,
+    month: 0,
+  });
+
+  // نرخ‌های مرجع عمومی (بدون override شخصی) برای تشخیص شخصی‌سازی واقعی
+  const generalRates = computeEmployeeWorkHourRates({
+    employee: { ...employee, workHoursConfig: { mode: 'labor_law' } },
+    contract,
+    law,
+    itemConfigs,
+    salaryItemOverrides: [],
+    year,
+    month: 0,
+  });
+
+  const findAnnualOverride = (itemCode: string) =>
+    existingOverrides.find(
+      (ov) =>
+        ov.employeeId === employee.id &&
+        ov.itemCode === itemCode &&
+        ov.year === year &&
+        ov.scopeType === 'year'
+    );
+
+  const hasNonNumericOverrideFields = (ov: EmployeeSalaryItemOverride) =>
+    salaryFlags.some((key) => ov[key] !== undefined) || Boolean(ov.note?.trim());
+
+  const clearNumericOverride = (itemCode: string) => {
+    const annual = findAnnualOverride(itemCode);
+    if (!annual) return;
+    const cleaned: EmployeeSalaryItemOverride = { ...annual };
+    delete cleaned.ratePercent;
+    delete cleaned.customAmount;
+    delete cleaned.numericChangeSummary;
+    if (!hasNonNumericOverrideFields(cleaned)) {
+      removedOverrideIds.push(annual.id);
+    } else {
+      cleaned.updatedAt = nowDate;
+      cleaned.updatedBy = 'مدیر سیستم';
+      upsertedOverrides.push(cleaned);
+    }
+  };
+
+  if (nextWorkHoursConfig.mode === 'labor_law') {
+    // اگر بازگشت به حالت قانون کار/عمومی باعث تغییر عددی نسبت به مقدار قبلی شده باشد، در تاریخچه ثبت شود
+    pushHistory(
+      'overtime',
+      'اضافه‌کاری',
+      buildCompactNumericChangeDescriptions({
+        itemCode: 'overtime',
+        itemTitle: 'اضافه‌کاری',
+        prevRatePercent: prevRates.overtimeRatePercent,
+        nextRatePercent: generalRates.overtimeRatePercent,
+        prevAmount: prevRates.overtimeHourlyRate,
+        nextAmount: generalRates.overtimeHourlyRate,
+        isDirectRate: prevRates.overtimeRateEntryMode === 'direct_rate',
+      })
+    );
+    pushHistory(
+      'friday_work',
+      'فوق‌العاده جمعه‌کاری',
+      buildCompactNumericChangeDescriptions({
+        itemCode: 'friday_work',
+        itemTitle: 'فوق‌العاده جمعه‌کاری',
+        prevRatePercent: prevRates.fridayWorkRatePercent,
+        nextRatePercent: generalRates.fridayWorkRatePercent,
+        prevAmount: prevRates.fridayWorkHourlyRate,
+        nextAmount: generalRates.fridayWorkHourlyRate,
+      })
+    );
+    pushHistory(
+      'mission',
+      'فوق‌العاده مأموریت',
+      buildCompactNumericChangeDescriptions({
+        itemCode: 'mission',
+        itemTitle: 'فوق‌العاده مأموریت',
+        prevAmount: prevRates.missionRate,
+        nextAmount: generalRates.missionRate,
+      })
+    );
+    clearNumericOverride('overtime');
+    clearNumericOverride('friday_work');
+    clearNumericOverride('mission');
+    return { upsertedOverrides, removedOverrideIds, historyEntries };
+  }
+
+  const baseNormal = Math.max(
+    1,
+    Math.round(nextWorkHoursConfig.normalHourlyRate ?? prevRates.normalHourlyRate)
+  );
+
+  // ۱. همگام‌سازی اضافه‌کاری (overtime)
+  {
+    const baseCfg = itemConfigs.find((c) => c.code === 'overtime');
+    const annual = findAnnualOverride('overtime');
+    const nextPct =
+      nextWorkHoursConfig.overtimeRatePercent != null
+        ? Number(nextWorkHoursConfig.overtimeRatePercent)
+        : nextWorkHoursConfig.overtimeMultiplier != null
+        ? Number(((nextWorkHoursConfig.overtimeMultiplier - 1) * 100).toFixed(2))
+        : generalRates.overtimeRatePercent;
+    const isDirect =
+      nextWorkHoursConfig.overtimeRateEntryMode === 'direct_rate' &&
+      nextWorkHoursConfig.overtimeHourlyRate != null &&
+      nextWorkHoursConfig.overtimeHourlyRate > 0;
+    const nextHourly = isDirect
+      ? Math.round(nextWorkHoursConfig.overtimeHourlyRate!)
+      : Math.round(baseNormal * (1 + nextPct / 100));
+
+    pushHistory(
+      'overtime',
+      baseCfg?.title || 'اضافه‌کاری',
+      buildCompactNumericChangeDescriptions({
+        itemCode: 'overtime',
+        itemTitle: baseCfg?.title || 'اضافه‌کاری',
+        prevRatePercent: prevRates.overtimeRatePercent,
+        nextRatePercent: nextPct,
+        prevAmount: prevRates.overtimeHourlyRate,
+        nextAmount: nextHourly,
+        isDirectRate: isDirect,
+      })
+    );
+
+    const differsFromGeneral =
+      isDirect || Math.abs(nextPct - generalRates.overtimeRatePercent) > 0.001;
+
+    if (differsFromGeneral) {
+      const newLines = buildNumericOverrideChangeLines({
+        itemCode: 'overtime',
+        itemTitle: baseCfg?.title || 'اضافه‌کاری',
+        prevRatePercent: prevRates.overtimeRatePercent,
+        nextRatePercent: nextPct,
+        prevAmount: prevRates.overtimeHourlyRate,
+        nextAmount: nextHourly,
+        isDirectRate: isDirect,
+      });
+      const prevSummary = annual?.numericChangeSummary || [];
+      const mergedSummary =
+        newLines.length > 0
+          ? [...newLines, ...prevSummary.filter((l) => !newLines.includes(l))].slice(0, 3)
+          : prevSummary;
+
+      const record: EmployeeSalaryItemOverride = {
+        ...(annual || {
+          id: `ov-${employee.id}-overtime-${year}`,
+          employeeId: employee.id,
+          itemCode: 'overtime',
+          scopeType: 'year' as const,
+          year,
+        }),
+        ratePercent: nextPct,
+        ...(isDirect ? { customAmount: nextHourly } : {}),
+        ...(mergedSummary.length > 0 ? { numericChangeSummary: mergedSummary } : {}),
+        updatedAt: nowDate,
+        updatedBy: 'مدیر سیستم',
+      };
+      if (!isDirect) {
+        delete record.customAmount;
+      }
+      upsertedOverrides.push(record);
+    } else if (annual && (annual.ratePercent != null || annual.customAmount != null)) {
+      clearNumericOverride('overtime');
+    }
+  }
+
+  // ۲. همگام‌سازی فوق‌العاده جمعه‌کاری (friday_work)
+  {
+    const baseCfg = itemConfigs.find((c) => c.code === 'friday_work');
+    const annual = findAnnualOverride('friday_work');
+    const nextFriHourly =
+      nextWorkHoursConfig.fridayWorkHourlyRate != null && nextWorkHoursConfig.fridayWorkHourlyRate > 0
+        ? Math.round(nextWorkHoursConfig.fridayWorkHourlyRate)
+        : prevRates.fridayWorkHourlyRate;
+    const derivedFriPct =
+      nextWorkHoursConfig.fridayWorkRatePercent != null
+        ? Number(nextWorkHoursConfig.fridayWorkRatePercent)
+        : nextWorkHoursConfig.fridayWorkMultiplier != null && nextWorkHoursConfig.fridayWorkMultiplier > 0
+        ? Number(((nextWorkHoursConfig.fridayWorkMultiplier - 1) * 100).toFixed(2))
+        : generalRates.fridayWorkRatePercent;
+    const expectedFromPct = Math.round(baseNormal * (1 + derivedFriPct / 100));
+    const isDirectFri = Math.abs(nextFriHourly - expectedFromPct) > 2;
+
+    pushHistory(
+      'friday_work',
+      baseCfg?.title || 'فوق‌العاده جمعه‌کاری',
+      buildCompactNumericChangeDescriptions({
+        itemCode: 'friday_work',
+        itemTitle: baseCfg?.title || 'فوق‌العاده جمعه‌کاری',
+        prevRatePercent: prevRates.fridayWorkRatePercent,
+        nextRatePercent: derivedFriPct,
+        prevAmount: prevRates.fridayWorkHourlyRate,
+        nextAmount: nextFriHourly,
+        isDirectRate: isDirectFri,
+      })
+    );
+
+    const differsFromGeneral =
+      isDirectFri ||
+      Math.abs(derivedFriPct - generalRates.fridayWorkRatePercent) > 0.001 ||
+      (Math.abs(nextFriHourly - Math.round(baseNormal * (1 + generalRates.fridayWorkRatePercent / 100))) > 2);
+
+    if (differsFromGeneral) {
+      const newLines = buildNumericOverrideChangeLines({
+        itemCode: 'friday_work',
+        itemTitle: baseCfg?.title || 'فوق‌العاده جمعه‌کاری',
+        prevRatePercent: prevRates.fridayWorkRatePercent,
+        nextRatePercent: derivedFriPct,
+        prevAmount: prevRates.fridayWorkHourlyRate,
+        nextAmount: nextFriHourly,
+        isDirectRate: isDirectFri,
+      });
+      const prevSummary = annual?.numericChangeSummary || [];
+      const mergedSummary =
+        newLines.length > 0
+          ? [...newLines, ...prevSummary.filter((l) => !newLines.includes(l))].slice(0, 3)
+          : prevSummary;
+
+      const record: EmployeeSalaryItemOverride = {
+        ...(annual || {
+          id: `ov-${employee.id}-friday_work-${year}`,
+          employeeId: employee.id,
+          itemCode: 'friday_work',
+          scopeType: 'year' as const,
+          year,
+        }),
+        ratePercent: derivedFriPct,
+        ...(isDirectFri ? { customAmount: nextFriHourly } : {}),
+        ...(mergedSummary.length > 0 ? { numericChangeSummary: mergedSummary } : {}),
+        updatedAt: nowDate,
+        updatedBy: 'مدیر سیستم',
+      };
+      if (!isDirectFri) {
+        delete record.customAmount;
+      }
+      upsertedOverrides.push(record);
+    } else if (annual && (annual.ratePercent != null || annual.customAmount != null)) {
+      clearNumericOverride('friday_work');
+    }
+  }
+
+  // ۳. همگام‌سازی حق مأموریت (mission)
+  {
+    const baseCfg = itemConfigs.find((c) => c.code === 'mission');
+    const annual = findAnnualOverride('mission');
+    const nextMissionRate =
+      nextWorkHoursConfig.missionRate != null && nextWorkHoursConfig.missionRate > 0
+        ? Math.round(nextWorkHoursConfig.missionRate)
+        : generalRates.missionRate;
+
+    pushHistory(
+      'mission',
+      baseCfg?.title || 'فوق‌العاده مأموریت',
+      buildCompactNumericChangeDescriptions({
+        itemCode: 'mission',
+        itemTitle: baseCfg?.title || 'فوق‌العاده مأموریت',
+        prevAmount: prevRates.missionRate,
+        nextAmount: nextMissionRate,
+      })
+    );
+
+    const differsFromGeneral =
+      Math.round(nextMissionRate) !== Math.round(generalRates.missionRate) ||
+      nextWorkHoursConfig.missionCalculationBasis === 'hourly_custom';
+
+    if (differsFromGeneral) {
+      const newLines = buildNumericOverrideChangeLines({
+        itemCode: 'mission',
+        itemTitle: baseCfg?.title || 'فوق‌العاده مأموریت',
+        prevAmount: prevRates.missionRate,
+        nextAmount: nextMissionRate,
+      });
+      const prevSummary = annual?.numericChangeSummary || [];
+      const mergedSummary =
+        newLines.length > 0
+          ? [...newLines, ...prevSummary.filter((l) => !newLines.includes(l))].slice(0, 3)
+          : prevSummary;
+
+      const record: EmployeeSalaryItemOverride = {
+        ...(annual || {
+          id: `ov-${employee.id}-mission-${year}`,
+          employeeId: employee.id,
+          itemCode: 'mission',
+          scopeType: 'year' as const,
+          year,
+        }),
+        customAmount: nextMissionRate,
+        ...(mergedSummary.length > 0 ? { numericChangeSummary: mergedSummary } : {}),
+        updatedAt: nowDate,
+        updatedBy: 'مدیر سیستم',
+      };
+      upsertedOverrides.push(record);
+    } else if (annual && annual.customAmount != null) {
+      clearNumericOverride('mission');
+    }
+  }
+
+  // ۴. ثبت سایر تغییرات عددی اختصاصی ساعت کار در تاریخچه (نرخ ساعتی عادی، کسر کار، ساعت هفتگی، مرخصی سالانه)
+  if (
+    nextWorkHoursConfig.normalHourlyRate != null &&
+    Math.abs(Math.round(nextWorkHoursConfig.normalHourlyRate) - Math.round(prevRates.normalHourlyRate)) > 2
+  ) {
+    pushHistory('work_hours_normal_rate', 'نرخ ساعتی عادی', [
+      `نرخ ساعتی عادی: از ${formatToman(Math.round(prevRates.normalHourlyRate))} تومان به ${formatToman(Math.round(nextWorkHoursConfig.normalHourlyRate))} تومان`,
+    ]);
+  }
+  if (
+    nextWorkHoursConfig.undertimeHourlyRate != null &&
+    Math.abs(Math.round(nextWorkHoursConfig.undertimeHourlyRate) - Math.round(prevRates.undertimeHourlyRate)) > 2
+  ) {
+    pushHistory('work_hours_undertime_rate', 'نرخ کسر کار ساعتی', [
+      `نرخ کسر کار ساعتی: از ${formatToman(Math.round(prevRates.undertimeHourlyRate))} تومان به ${formatToman(Math.round(nextWorkHoursConfig.undertimeHourlyRate))} تومان`,
+    ]);
+  }
+  if (
+    nextWorkHoursConfig.weeklyWorkHours != null &&
+    Math.abs(Number(nextWorkHoursConfig.weeklyWorkHours) - Number(prevRates.weeklyWorkHours)) > 0.05
+  ) {
+    pushHistory('work_hours_weekly', 'ساعات کار هفتگی', [
+      `ساعات کار هفتگی: از ${toPersianDigits(prevRates.weeklyWorkHours)} ساعت به ${toPersianDigits(nextWorkHoursConfig.weeklyWorkHours)} ساعت`,
+    ]);
+  }
+  if (
+    nextWorkHoursConfig.annualLeaveHours != null &&
+    Math.abs(Number(nextWorkHoursConfig.annualLeaveHours) - Number(prevRates.annualLeaveHours)) > 0.1
+  ) {
+    pushHistory('work_hours_annual_leave', 'مرخصی استحقاقی سالانه', [
+      `مرخصی استحقاقی سالانه: از ${toPersianDigits(prevRates.annualLeaveHours)} ساعت به ${toPersianDigits(nextWorkHoursConfig.annualLeaveHours)} ساعت`,
+    ]);
+  }
+
+  return { upsertedOverrides, removedOverrideIds, historyEntries };
+}
+
+/**
+ * بازگردانی پارامترهای مشترک در تنظیمات «ساعت کار اشخاص» هنگام «بازگشت به تنظیمات کلی» یا بازگردانی یک آیتم به حالت عمومی
+ */
+export function resetEmployeeWorkHoursSharedRates(
+  employees: Employee[],
+  employeeIds: Set<string>,
+  itemCode?: string,
+  contracts?: EmploymentContractTemplate[],
+  law?: AnnualLaw
+): Employee[] {
+  if (itemCode && !SHARED_WORK_HOURS_ITEM_CODES.has(itemCode)) {
+    return employees;
+  }
+
+  return employees.map((emp) => {
+    if (!employeeIds.has(emp.id) || !emp.workHoursConfig) return emp;
+
+    const nextCfg: EmployeeWorkHoursConfig = { ...emp.workHoursConfig };
+
+    if (!itemCode || itemCode === 'overtime') {
+      delete nextCfg.overtimeRatePercent;
+      delete nextCfg.overtimeMultiplier;
+      delete nextCfg.overtimeRateEntryMode;
+      delete nextCfg.overtimeHourlyRate;
+    }
+    if (!itemCode || itemCode === 'friday_work') {
+      delete nextCfg.fridayWorkRatePercent;
+      delete nextCfg.fridayWorkMultiplier;
+      delete nextCfg.fridayWorkHourlyRate;
+      delete nextCfg.officialHolidayMultiplier;
+      delete nextCfg.officialHolidayHourlyRate;
+    }
+    if (!itemCode || itemCode === 'mission') {
+      delete nextCfg.missionRate;
+      delete nextCfg.missionCalculationBasis;
+    }
+
+    // اگر هیچ تنظیم دستی غیرمشترکی (الگوی ساعت کار یا نرخ عادی سفارشی) باقی نمانده باشد، حالت به labor_law برگردد
+    const hasRemainingSharedOverrides =
+      nextCfg.overtimeRatePercent != null ||
+      nextCfg.overtimeMultiplier != null ||
+      nextCfg.overtimeHourlyRate != null ||
+      nextCfg.fridayWorkRatePercent != null ||
+      nextCfg.fridayWorkMultiplier != null ||
+      nextCfg.fridayWorkHourlyRate != null ||
+      nextCfg.missionRate != null;
+
+    if (!hasRemainingSharedOverrides && nextCfg.mode === 'manual') {
+      if (!itemCode && law) {
+        const contract = contracts?.find((c) => c.id === emp.currentContractId);
+        const lawBaseline = computeEmployeeWorkHourRates({
+          employee: { ...emp, workHoursConfig: { mode: 'labor_law' } },
+          contract,
+          law,
+        });
+        const scheduleDiffers =
+          (nextCfg.normalHourlyRate != null &&
+            Math.abs(Math.round(nextCfg.normalHourlyRate) - lawBaseline.normalHourlyRate) > 2) ||
+          (nextCfg.undertimeHourlyRate != null &&
+            Math.abs(Math.round(nextCfg.undertimeHourlyRate) - lawBaseline.undertimeHourlyRate) > 2) ||
+          (nextCfg.weeklyWorkHours != null &&
+            Math.abs(nextCfg.weeklyWorkHours - lawBaseline.weeklyWorkHours) > 0.05) ||
+          (nextCfg.workingDaysPerWeek != null &&
+            nextCfg.workingDaysPerWeek !== lawBaseline.workingDaysPerWeek) ||
+          (nextCfg.annualLeaveHours != null &&
+            Math.abs(nextCfg.annualLeaveHours - lawBaseline.annualLeaveHours) > 0.1);
+
+        if (!scheduleDiffers) {
+          return {
+            ...emp,
+            workHoursConfig: {
+              mode: 'labor_law',
+              referenceYear: law.year,
+            },
+          };
+        }
+      } else if (!itemCode) {
+        return {
+          ...emp,
+          workHoursConfig: {
+            mode: 'labor_law',
+            referenceYear: nextCfg.referenceYear,
+          },
+        };
+      }
+    }
+
+    return {
+      ...emp,
+      workHoursConfig: nextCfg,
+    };
+  });
 }
 
 /**
@@ -1422,6 +2457,40 @@ export function resolveSalaryItemConfigsForYear(
     if (cfg.code === 'marriage') return { ...cfg, defaultAmount: yearLaw.marriageAllowance, syncedLawYear: yearLaw.year };
     if (cfg.code === 'children') return { ...cfg, defaultAmount: yearLaw.childAllowancePerChild, syncedLawYear: yearLaw.year };
     if (cfg.code === 'seniority_base') return { ...cfg, defaultAmount: yearLaw.monthlySeveranceBase, syncedLawYear: yearLaw.year };
+    if (cfg.code === 'overtime') {
+      const pct = yearLaw.overtimeRatePercent ?? 40;
+      return {
+        ...cfg,
+        ratePercent: pct,
+        defaultAmount: Math.round(yearLaw.hourlyWage * (1 + pct / 100)),
+        syncedLawYear: yearLaw.year,
+      };
+    }
+    if (cfg.code === 'friday_work') {
+      const pct = yearLaw.fridayWorkRatePercent ?? 40;
+      return {
+        ...cfg,
+        ratePercent: pct,
+        defaultAmount: Math.round(yearLaw.hourlyWage * (1 + pct / 100)),
+        syncedLawYear: yearLaw.year,
+      };
+    }
+    if (cfg.code === 'night_work') {
+      const pct = yearLaw.nightShiftRatePercent ?? 35;
+      return {
+        ...cfg,
+        ratePercent: pct,
+        defaultAmount: Math.round(yearLaw.hourlyWage * (pct / 100)),
+        syncedLawYear: yearLaw.year,
+      };
+    }
+    if (cfg.code === 'shift_work') {
+      const pct = yearLaw.shiftWorkRatePercent ?? 10;
+      return { ...cfg, ratePercent: pct, syncedLawYear: yearLaw.year };
+    }
+    if (cfg.code === 'mission') {
+      return { ...cfg, defaultAmount: yearLaw.missionDailyMin, syncedLawYear: yearLaw.year };
+    }
     return { ...cfg };
   });
 }
@@ -2250,36 +3319,30 @@ export function calculateMonthlyPayroll(params: {
     );
   }
 
-  // ۷. اضافه‌کاری (ساعات اضافه‌کاری × مزد ساعتی × ضریب اضافه‌کاری اختصاصی/قانونی یا نرخ مستقیم دستی)
-  const resolvedOvertimeRatePercent =
-    isManualWh && empWhCfg?.overtimeRatePercent != null && empWhCfg.overtimeRatePercent >= 0
-      ? Number(empWhCfg.overtimeRatePercent)
-      : isManualWh && empWhCfg?.overtimeMultiplier != null && empWhCfg.overtimeMultiplier > 0
-      ? Number(((empWhCfg.overtimeMultiplier - 1) * 100).toFixed(2))
-      : law.overtimeRatePercent;
-  const resolvedOvertimeFactor =
-    isManualWh && empWhCfg?.overtimeRatePercent != null && empWhCfg.overtimeRatePercent >= 0
-      ? Number((1 + resolvedOvertimeRatePercent / 100).toFixed(4))
-      : isManualWh && empWhCfg?.overtimeMultiplier != null && empWhCfg.overtimeMultiplier > 0
-      ? empWhCfg.overtimeMultiplier
-      : Number((1 + law.overtimeRatePercent / 100).toFixed(4));
-  const resolvedOvertimeIsDirectRate =
-    isManualWh &&
-    empWhCfg?.overtimeHourlyRate != null &&
-    empWhCfg.overtimeHourlyRate > 0 &&
-    (empWhCfg.overtimeRateEntryMode === 'direct_rate' ||
-      (!empWhCfg.overtimeRateEntryMode &&
-        Math.abs(
-          Math.round(empWhCfg.overtimeHourlyRate) -
-            Math.round(hourlyBaseRate * resolvedOvertimeFactor)
-        ) > 2));
+  // استخراج یکپارچه تمام نرخ‌های مؤثر پرسنل (اولویت: اختصاصی پرسنل ← تنظیمات عمومی حقوق و مزایا ← مرجع قوانین)
+  const resolvedWorkRates = computeEmployeeWorkHourRates({
+    employee,
+    contract,
+    law,
+    applyPartTimeToBase: Boolean(baseRule?.applyPartTimeCoefficient ?? true),
+    itemConfigs,
+    salaryItemOverrides,
+    year: attendance.year,
+    month: attendance.month,
+  });
+
+  // ۷. اضافه‌کاری (ساعات اضافه‌کاری × مزد ساعتی × ضریب اضافه‌کاری نهایی یکپارچه یا نرخ مستقیم دستی)
+  const resolvedOvertimeRatePercent = resolvedWorkRates.overtimeRatePercent;
+  const resolvedOvertimeFactor = resolvedWorkRates.overtimeMultiplier;
+  const resolvedOvertimeIsDirectRate = resolvedWorkRates.overtimeRateEntryMode === 'direct_rate';
   const resolvedCustomOvertimeHourly = resolvedOvertimeIsDirectRate
-    ? Math.round(empWhCfg!.overtimeHourlyRate!)
+    ? resolvedWorkRates.overtimeHourlyRate
     : null;
 
   if (attendance.overtimeHours > 0) {
     const isDefaultReferenceAli =
       !isManualWh &&
+      resolvedWorkRates.overtimeSource === 'law' &&
       employee.id === 'emp-1023' &&
       attendance.year === 1404 &&
       attendance.month === 8 &&
@@ -2303,19 +3366,18 @@ export function calculateMonthlyPayroll(params: {
     );
   }
 
-  // ۸. فوق‌العاده جمعه‌کاری (ماده ۶۲ قانون کار - ۴۰٪ فوق‌العاده مستقل از اضافه‌کاری یا نرخ دستی تب ساعت کار)
+  // ۸. فوق‌العاده جمعه‌کاری (ماده ۶۲ قانون کار — منبع یکپارچه: اختصاصی پرسنل ← تنظیمات عمومی ← مرجع قوانین)
   if (attendance.fridayWorkHours > 0 || attendance.fridayWorkDays > 0) {
     const fridayHours =
       attendance.fridayWorkHours > 0
         ? attendance.fridayWorkHours
         : attendance.fridayWorkDays * law.standardDailyHours;
-    const fridayFactor =
-      isManualWh && empWhCfg?.fridayWorkMultiplier && empWhCfg.fridayWorkMultiplier > 0
-        ? empWhCfg.fridayWorkMultiplier
-        : 1 + law.fridayWorkRatePercent / 100;
+    const fridayFactor = resolvedWorkRates.fridayWorkMultiplier;
+    const expectedFridayHourly = Math.round(hourlyBaseRate * fridayFactor);
     const customFridayHourly =
-      isManualWh && empWhCfg?.fridayWorkHourlyRate && empWhCfg.fridayWorkHourlyRate > 0
-        ? Math.round(empWhCfg.fridayWorkHourlyRate)
+      resolvedWorkRates.fridayWorkSource === 'personal' &&
+      Math.abs(resolvedWorkRates.fridayWorkHourlyRate - expectedFridayHourly) > 2
+        ? resolvedWorkRates.fridayWorkHourlyRate
         : null;
     const rawFridayPay = customFridayHourly
       ? Math.round(fridayHours * customFridayHourly)
@@ -2326,29 +3388,43 @@ export function calculateMonthlyPayroll(params: {
       rawFridayPay,
       customFridayHourly
         ? `${toPersianDigits(fridayHours)} ساعت × نرخ جمعه‌کاری ${formatToman(customFridayHourly)}`
-        : `${toPersianDigits(fridayHours)} ساعت × نرخ ساعتی ${formatToman(hourlyBaseRate)} × ضریب ${toPersianDigits(fridayFactor)}`
+        : `${toPersianDigits(fridayHours)} ساعت × نرخ ساعتی ${formatToman(hourlyBaseRate)} × ضریب ${toPersianDigits(fridayFactor)} (${toPersianDigits(resolvedWorkRates.fridayWorkRatePercent)}٪)`
     );
   }
 
-  // ۹. شب‌کاری (۳۵٪ فوق‌العاده)
+  // ۹. شب‌کاری (منبع یکپارچه: اختصاصی پرسنل ← تنظیمات عمومی ← مرجع قوانین)
   if (attendance.nightWorkHours > 0) {
-    const nightRate = law.nightShiftRatePercent / 100; // 0.35
-    const rawNightPay = Math.round(attendance.nightWorkHours * hourlyBaseRate * nightRate);
+    const effectiveNightPercent = resolvedWorkRates.nightWorkRatePercent;
+    const expectedNightHourly = Math.round(hourlyBaseRate * (effectiveNightPercent / 100));
+    const customNightHourly =
+      resolvedWorkRates.nightWorkSource === 'personal' &&
+      Math.abs(resolvedWorkRates.nightWorkHourlyRate - expectedNightHourly) > 2
+        ? resolvedWorkRates.nightWorkHourlyRate
+        : null;
+    const rawNightPay = customNightHourly
+      ? Math.round(attendance.nightWorkHours * customNightHourly)
+      : Math.round(attendance.nightWorkHours * hourlyBaseRate * (effectiveNightPercent / 100));
     addEarningIfActive(
       'night_work',
       'فوق‌العاده شب‌کاری',
       rawNightPay,
-      `${toPersianDigits(attendance.nightWorkHours)} ساعت × نرخ ساعتی ${formatToman(hourlyBaseRate)} × ${toPersianDigits(law.nightShiftRatePercent)}٪`
+      customNightHourly
+        ? `${toPersianDigits(attendance.nightWorkHours)} ساعت × نرخ دستی شب‌کاری ${formatToman(customNightHourly)}`
+        : `${toPersianDigits(attendance.nightWorkHours)} ساعت × نرخ ساعتی ${formatToman(hourlyBaseRate)} × ${toPersianDigits(effectiveNightPercent)}٪`
     );
   }
 
-  // ۱۰. فوق‌العاده نوبت‌کاری (ماده ۵۶ قانون کار - صرفاً در صورت احراز گردش واقعی شیفت)
-  const rawShiftPercent =
-    attendance.shiftWorkPercent > 0
-      ? attendance.shiftWorkPercent
-      : contract
-      ? getShiftRotationPercent(contract.shiftRotationType)
-      : 0;
+  // ۱۰. فوق‌العاده نوبت‌کاری (ماده ۵۶ قانون کار - صرفاً در صورت احراز گردش واقعی شیفت، با اعمال نرخ اختصاصی یا عمومی)
+  const contractShiftPercent = contract ? getShiftRotationPercent(contract.shiftRotationType) : 0;
+  const hasShiftRotationActivity = attendance.shiftWorkPercent > 0 || contractShiftPercent > 0;
+  const rawShiftPercent = !hasShiftRotationActivity
+    ? 0
+    : resolvedWorkRates.shiftWorkSource === 'personal' ||
+      resolvedWorkRates.shiftWorkSource === 'general'
+    ? resolvedWorkRates.shiftWorkRatePercent
+    : attendance.shiftWorkPercent > 0
+    ? attendance.shiftWorkPercent
+    : contractShiftPercent;
   const shiftAllowanceVerified =
     rawShiftPercent > 0 && attendance.verifiedShiftRotation !== false;
 
@@ -2368,11 +3444,12 @@ export function calculateMonthlyPayroll(params: {
     );
   }
 
-  // ۱۱. حق مأموریت (پشتیبانی از مأموریت روزانه و ساعتی به‌صورت مستقل و تنظیم تب ساعت کار)
+  // ۱۱. حق مأموریت (منبع یکپارچه: اختصاصی پرسنل ← تنظیمات عمومی ← ماده ۴۶ قانون کار)
   if (attendance.missionType === 'hourly' && attendance.missionHours > 0) {
     const missionHourlyRate =
-      isManualWh && empWhCfg?.missionRate && empWhCfg.missionRate > 0 && empWhCfg.missionCalculationBasis === 'hourly_custom'
-        ? Math.round(empWhCfg.missionRate)
+      resolvedWorkRates.missionSource !== 'law' ||
+      resolvedWorkRates.missionCalculationBasis === 'hourly_custom'
+        ? resolvedWorkRates.missionHourlyRate
         : Math.max(
             normalHourlyRate,
             Math.round(law.missionDailyMin / Math.max(1, contractDailyWorkHours))
@@ -2386,8 +3463,9 @@ export function calculateMonthlyPayroll(params: {
   } else if (attendance.missionDays > 0) {
     const dailyBaseAndSeniority = Math.round((baseMonthlyRef + seniorityMonthlyRef) / standardDays);
     const missionDailyRate =
-      isManualWh && empWhCfg?.missionRate && empWhCfg.missionRate > 0 && empWhCfg.missionCalculationBasis !== 'hourly_custom'
-        ? Math.round(empWhCfg.missionRate)
+      resolvedWorkRates.missionSource !== 'law' &&
+      resolvedWorkRates.missionCalculationBasis !== 'hourly_custom'
+        ? resolvedWorkRates.missionRate
         : Math.max(dailyBaseAndSeniority, law.missionDailyMin);
     addEarningIfActive(
       'mission',

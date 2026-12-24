@@ -41,6 +41,7 @@ import {
   EmployeeContractAssignment,
   EmployeeGroup,
   EmployeeLoan,
+  EmployeeSalaryChangeHistoryEntry,
   EmployeeSalaryItemOverride,
   EmploymentContractTemplate,
   EndOfServiceSettlement,
@@ -80,7 +81,9 @@ import {
   resolveContractForPeriod,
   resolveSalaryItemConfigsForYear,
   syncEmployeeOverridesForTaxExemptionStatus,
-  resetSalaryOverrides, inheritCopiedFlags,
+  resetSalaryOverrides,
+  resetEmployeeWorkHoursSharedRates,
+  inheritCopiedFlags,
 } from './utils/payrollEngine';
 import { formatToman, getMonthName, toPersianDigits } from './utils/numberToPersianWords';
 import {
@@ -1775,7 +1778,8 @@ export default function App() {
   const handleSaveBulkOverrides = (
     newOverrides: EmployeeSalaryItemOverride[],
     updatedGlobalConfigs: SalaryItemConfig[] | null,
-    logEntry: SalarySettingsAuditLog
+    logEntry: SalarySettingsAuditLog,
+    historyEntries?: EmployeeSalaryChangeHistoryEntry[]
   ) => {
     setDb((prev) => {
       const nextOverrides = [...prev.salaryItemOverrides];
@@ -1795,10 +1799,17 @@ export default function App() {
         }
       }
 
+      const prevHistory = prev.employeeSalaryChangeHistory || [];
+      const nextHistory =
+        historyEntries && historyEntries.length > 0
+          ? [...historyEntries, ...prevHistory]
+          : prevHistory;
+
       return {
         ...prev,
         salaryItemConfigs: updatedGlobalConfigs || prev.salaryItemConfigs,
         salaryItemOverrides: nextOverrides,
+        employeeSalaryChangeHistory: nextHistory,
         salarySettingsAuditLogs: [logEntry, ...prev.salarySettingsAuditLogs].slice(0, 150),
       };
     });
@@ -1813,14 +1824,48 @@ export default function App() {
 
   const handleSaveEmployeeWorkHours = (
     employeeId: string,
-    workHoursConfig: Employee['workHoursConfig']
+    workHoursConfig: Employee['workHoursConfig'],
+    overrideSync?: {
+      upsertedOverrides: EmployeeSalaryItemOverride[];
+      removedOverrideIds: string[];
+      historyEntries?: EmployeeSalaryChangeHistoryEntry[];
+    }
   ) => {
-    setDb((prev) => ({
-      ...prev,
-      employees: prev.employees.map((emp) =>
-        emp.id === employeeId ? { ...emp, workHoursConfig } : emp
-      ),
-    }));
+    setDb((prev) => {
+      let nextOverrides = prev.salaryItemOverrides;
+      let nextHistory = prev.employeeSalaryChangeHistory || [];
+      if (overrideSync) {
+        const removeSet = new Set(overrideSync.removedOverrideIds);
+        nextOverrides = nextOverrides.filter((ov) => !removeSet.has(ov.id));
+        for (const incoming of overrideSync.upsertedOverrides) {
+          const idx = nextOverrides.findIndex(
+            (ov) =>
+              ov.id === incoming.id ||
+              (ov.employeeId === incoming.employeeId &&
+                ov.itemCode === incoming.itemCode &&
+                ov.year === incoming.year &&
+                ov.scopeType === incoming.scopeType)
+          );
+          if (idx >= 0) {
+            nextOverrides[idx] = incoming;
+          } else {
+            nextOverrides.push(incoming);
+          }
+        }
+        if (overrideSync.historyEntries && overrideSync.historyEntries.length > 0) {
+          nextHistory = [...overrideSync.historyEntries, ...nextHistory];
+        }
+      }
+
+      return {
+        ...prev,
+        employees: prev.employees.map((emp) =>
+          emp.id === employeeId ? { ...emp, workHoursConfig } : emp
+        ),
+        salaryItemOverrides: nextOverrides,
+        employeeSalaryChangeHistory: nextHistory,
+      };
+    });
   };
 
   const handleFinalizePayslip = (payroll: CalculatedPayrollResult) => {
@@ -2731,6 +2776,7 @@ export default function App() {
               annualLaws={db.annualLaws}
               activeYear={selectedYear}
               overrides={db.salaryItemOverrides}
+              changeHistory={db.employeeSalaryChangeHistory || []}
               auditLogs={db.salarySettingsAuditLogs}
               onUpdateConfig={handleUpdateSalaryItemConfig}
               onAddConfig={handleAddSalaryItemConfig}
@@ -2738,6 +2784,13 @@ export default function App() {
               onSaveBulkOverrides={handleSaveBulkOverrides}
               onResetOverrides={(year, ids, log, code) => setDb(prev => ({
                 ...prev,
+                employees: resetEmployeeWorkHoursSharedRates(
+                  prev.employees,
+                  ids,
+                  code,
+                  prev.contracts,
+                  prev.annualLaws[year]
+                ),
                 salaryItemOverrides: resetSalaryOverrides(prev.salaryItemOverrides, year, ids, code),
                 salarySettingsAuditLogs: [log, ...prev.salarySettingsAuditLogs].slice(0, 150),
               }))}

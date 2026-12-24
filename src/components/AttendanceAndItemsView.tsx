@@ -55,6 +55,7 @@ import {
   calculateMonthlyPayroll,
   comparePayrollWithCurrentReferences,
   computeAttendanceDeficitBreakdown,
+  computeEmployeeWorkHourRates,
   formatPartTimeCoefficientPercent,
   getContractDailyWorkHours,
   getContractWorkingDaysList,
@@ -3063,57 +3064,62 @@ export const AttendanceAndItemsView: React.FC<AttendanceAndItemsViewProps> = ({
                 />
               </div>
 
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  اضافه‌کاری (
-                  {selectedEmployee.workHoursConfig?.mode === 'manual' &&
-                  selectedEmployee.workHoursConfig.overtimeRateEntryMode === 'direct_rate' &&
-                  selectedEmployee.workHoursConfig.overtimeHourlyRate
-                    ? `نرخ دستی ${formatToman(selectedEmployee.workHoursConfig.overtimeHourlyRate)} ت`
-                    : `${toPersianDigits(
-                        selectedEmployee.workHoursConfig?.mode === 'manual' &&
-                          selectedEmployee.workHoursConfig.overtimeRatePercent != null
-                          ? selectedEmployee.workHoursConfig.overtimeRatePercent
-                          : selectedEmployee.workHoursConfig?.mode === 'manual' &&
-                            selectedEmployee.workHoursConfig.overtimeMultiplier != null
-                          ? Number(((selectedEmployee.workHoursConfig.overtimeMultiplier - 1) * 100).toFixed(2))
-                          : currentLaw.overtimeRatePercent
-                      )}٪`}
-                  )
-                </label>
-                <SmartNumberInput
-                  min={0}
-                  allowDecimal={true}
-                  disabled={isLocked}
-                  value={attDraft.overtimeHours}
-                  onChange={(val) =>
-                    updateDraft((prev) => ({
-                      ...prev,
-                      overtimeHours: Math.max(0, val),
-                    }))
-                  }
-                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
-                />
-              </div>
+              {(() => {
+                const effRates = computeEmployeeWorkHourRates({
+                  employee: effectiveEmployeeForPeriod || selectedEmployee,
+                  contract: effectiveContractForPeriod,
+                  law: effectiveLawForPeriod,
+                  itemConfigs: periodSalaryItemConfigs,
+                  salaryItemOverrides,
+                  year: selectedYear,
+                  month: selectedMonth,
+                });
+                return (
+                  <>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                        اضافه‌کاری (
+                        {effRates.overtimeRateEntryMode === 'direct_rate'
+                          ? `نرخ دستی ${formatToman(effRates.overtimeHourlyRate)} ت`
+                          : `${toPersianDigits(effRates.overtimeRatePercent)}٪`}
+                        )
+                      </label>
+                      <SmartNumberInput
+                        min={0}
+                        allowDecimal={true}
+                        disabled={isLocked}
+                        value={attDraft.overtimeHours}
+                        onChange={(val) =>
+                          updateDraft((prev) => ({
+                            ...prev,
+                            overtimeHours: Math.max(0, val),
+                          }))
+                        }
+                        className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
+                      />
+                    </div>
 
-              <div>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  شب‌کاری ({toPersianDigits(currentLaw.nightShiftRatePercent)}٪)
-                </label>
-                <SmartNumberInput
-                  min={0}
-                  allowDecimal={true}
-                  disabled={isLocked}
-                  value={attDraft.nightWorkHours}
-                  onChange={(val) =>
-                    updateDraft((prev) => ({
-                      ...prev,
-                      nightWorkHours: Math.max(0, val),
-                    }))
-                  }
-                  className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
-                />
-              </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
+                        شب‌کاری ({toPersianDigits(effRates.nightWorkRatePercent)}٪)
+                      </label>
+                      <SmartNumberInput
+                        min={0}
+                        allowDecimal={true}
+                        disabled={isLocked}
+                        value={attDraft.nightWorkHours}
+                        onChange={(val) =>
+                          updateDraft((prev) => ({
+                            ...prev,
+                            nightWorkHours: Math.max(0, val),
+                          }))
+                        }
+                        className="w-full px-2.5 py-2 sm:py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold tabular-nums disabled:opacity-60"
+                      />
+                    </div>
+                  </>
+                );
+              })()}
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 mb-1">
