@@ -1,3 +1,4 @@
+import { parseSeniorityTable, senioritySource } from './src/utils/seniorityOnline';
 import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
@@ -196,6 +197,17 @@ const OFFICIAL_CIRCULARS: Record<number, Record<string, any>> = {
     summaryText: 'دریافت کامل ۳۷ ردیف قانونی سال ۱۴۰۵ از مراجع رسمی (حداقل مزد روزانه ۵۵۴,۱۸۵ تومان، مزد ماهانه ۱۶,۶۲۵,۵۵۰ تومان، پایه سنوات روزانه ۱۶,۶۶۷ تومان و ماهانه ۳۰ روزه ۵۰۰,۰۰۰ تومان، حق مسکن ۳,۰۰۰,۰۰۰ تومان، بن کارگری ۲,۲۰۰,۰۰۰ تومان، حق تأهل ۱,۰۰۰,۰۰۰ تومان و سقف معافیت مالیاتی ماهانه ۳۶,۰۰۰,۰۰۰ تومان).'
   }
 };
+
+app.get('/api/seniority/:year', async (req, res) => {
+  if (!/^(1404|1405)$/.test(req.params.year)) return res.sendStatus(400);
+  try {
+    const source = await fetch(senioritySource, { signal: AbortSignal.timeout(15000), redirect:'error' });
+    if (!source.ok) throw new Error();
+    res.set('Cache-Control','no-store').json(parseSeniorityTable(await source.text(), Number(req.params.year)));
+  } catch {
+    res.status(502).json({error:'دریافت جدول معتبر امکان‌پذیر نشد.'});
+  }
+});
 
 // API 1: Check and extract latest annual labor law updates for the selected year
 app.post('/api/laws/check-update', async (req, res) => {

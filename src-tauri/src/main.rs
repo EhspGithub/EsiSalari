@@ -110,6 +110,112 @@ fn write_auto_backup_file(
   Ok(target_dir.to_string_lossy().to_string())
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeSaveDialogResponse {
+  status: String,
+  saved_path: Option<String>,
+  file_name: Option<String>,
+  error: Option<String>,
+}
+
+fn sanitize_windows_export_filename(raw: &str, ext_lower: &str) -> String {
+  let base = PathBuf::from(raw.trim())
+    .file_name()
+    .and_then(|n| n.to_str())
+    .unwrap_or("NasimPayroll-Export");
+  let cleaned: String = base
+    .chars()
+    .filter(|c| !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+    .collect::<String>()
+    .trim()
+    .to_string();
+  let mut final_name = if cleaned.is_empty() {
+    "NasimPayroll-Export".to_string()
+  } else {
+    cleaned
+  };
+  if !ext_lower.is_empty() {
+    let expected_suffix = format!(".{}", ext_lower);
+    if !final_name.to_lowercase().ends_with(&expected_suffix) {
+      final_name.push_str(&expected_suffix);
+    }
+  }
+  final_name
+}
+
+#[tauri::command]
+fn save_payslip_file(
+  default_file_name: String,
+  format: String,
+  base64_data: String,
+) -> NativeSaveDialogResponse {
+  let ext_lower = format.trim().trim_start_matches('.').to_lowercase();
+  let safe_name = sanitize_windows_export_filename(&default_file_name, &ext_lower);
+  let (filter_name, filter_exts): (&str, &[&str]) = match ext_lower.as_str() {
+    "pdf" => ("فایل PDF (*.pdf)", &["pdf"]),
+    "png" => ("تصویر PNG (*.png)", &["png"]),
+    "html" | "htm" => ("فایل وب HTML (*.html)", &["html", "htm"]),
+    "csv" => ("فایل اکسل CSV (*.csv)", &["csv"]),
+    "json" => ("فایل پشتیبان JSON (*.json)", &["json"]),
+    _ => ("فایل خروجی", &["*"]),
+  };
+
+  let mut dialog = FileDialog::new()
+    .set_title("ذخیره فایل خروجی — حقوق و دستمزد نسیم")
+    .set_file_name(&safe_name);
+  if !ext_lower.is_empty() {
+    dialog = dialog.add_filter(filter_name, filter_exts);
+  }
+
+  let Some(mut target_path) = dialog.save_file() else {
+    return NativeSaveDialogResponse {
+      status: "cancelled".to_string(),
+      saved_path: None,
+      file_name: Some(safe_name),
+      error: None,
+    };
+  };
+
+  if !ext_lower.is_empty() && target_path.extension().is_none() {
+    target_path.set_extension(&ext_lower);
+  }
+
+  let bytes = match general_purpose::STANDARD.decode(base64_data.trim()) {
+    Ok(b) => b,
+    Err(e) => {
+      return NativeSaveDialogResponse {
+        status: "error".to_string(),
+        saved_path: None,
+        file_name: None,
+        error: Some(format!("خطا در رمزگشایی داده فایل خروجی: {}", e)),
+      };
+    }
+  };
+
+  if let Err(e) = fs::write(&target_path, &bytes) {
+    return NativeSaveDialogResponse {
+      status: "error".to_string(),
+      saved_path: None,
+      file_name: None,
+      error: Some(format!("خطا در ذخیره فایل در مسیر انتخاب‌شده: {}", e)),
+    };
+  }
+
+  let saved_file_name = target_path
+    .file_name()
+    .and_then(|n| n.to_str())
+    .unwrap_or(&safe_name)
+    .to_string();
+
+  NativeSaveDialogResponse {
+    status: "saved".to_string(),
+    saved_path: Some(target_path.to_string_lossy().to_string()),
+    file_name: Some(saved_file_name),
+    error: None,
+  }
+}
+
 #[tauri::command]
 fn save_export_file(
   default_filename: String,
@@ -789,6 +895,7 @@ fn main() {
       payroll::payroll_read,
       payroll::payroll_write,
       seniority_source,
+      save_payslip_file,
       save_export_file,
       save_and_open_pdf_for_print,
       get_default_backup_dir,

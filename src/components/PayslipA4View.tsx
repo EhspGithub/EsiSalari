@@ -1956,10 +1956,8 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
         );
       }
     } catch (err) {
-      showToast(
-        (err as Error)?.message || 'خطا در تولید یا ذخیره فایل PDF فیش حقوقی.',
-        'error'
-      );
+      const msg = typeof err === 'string' ? err : (err as Error)?.message;
+      showToast(msg || 'خطا در تولید یا ذخیره فایل PDF فیش حقوقی.', 'error');
     } finally {
       setBusyExport(null);
     }
@@ -1980,10 +1978,8 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
         );
       }
     } catch (err) {
-      showToast(
-        (err as Error)?.message || 'خطا در تولید یا ذخیره فایل HTML فیش حقوقی.',
-        'error'
-      );
+      const msg = typeof err === 'string' ? err : (err as Error)?.message;
+      showToast(msg || 'خطا در تولید یا ذخیره فایل HTML فیش حقوقی.', 'error');
     } finally {
       setBusyExport(null);
     }
@@ -2004,10 +2000,8 @@ export const PayslipA4View: React.FC<PayslipA4ViewProps> = ({
         );
       }
     } catch (err) {
-      showToast(
-        (err as Error)?.message || 'خطا در تولید یا ذخیره تصویر فیش حقوقی.',
-        'error'
-      );
+      const msg = typeof err === 'string' ? err : (err as Error)?.message;
+      showToast(msg || 'خطا در تولید یا ذخیره تصویر فیش حقوقی.', 'error');
     } finally {
       setBusyExport(null);
     }
