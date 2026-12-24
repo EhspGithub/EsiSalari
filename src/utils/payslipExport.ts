@@ -139,6 +139,13 @@ export async function saveExportedFileCrossPlatform(params: {
   const { blob, blobUrl, defaultFileName, format, mimeType } = params;
   const win = (typeof window !== 'undefined' ? window : {}) as Window & {
     NasimAndroidBridge?: NasimAndroidBridgeInterface;
+    electronAPI?: {
+      savePayslipFile?: (payload: {
+        defaultFileName: string;
+        format: string;
+        base64Data: string;
+      }) => Promise<NativeSaveDialogResponse>;
+    };
     nasimElectronAPI?: {
       isElectron?: boolean;
       savePayslipFile?: (payload: {
@@ -149,11 +156,17 @@ export async function saveExportedFileCrossPlatform(params: {
     };
     __TAURI__?: {
       core?: {
-        invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<NativeSaveDialogResponse>;
+        invoke?: <T = NativeSaveDialogResponse>(
+          cmd: string,
+          args?: Record<string, unknown>
+        ) => Promise<T>;
       };
     };
     __TAURI_INTERNALS__?: {
-      invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<NativeSaveDialogResponse>;
+      invoke?: <T = NativeSaveDialogResponse>(
+        cmd: string,
+        args?: Record<string, unknown>
+      ) => Promise<T>;
     };
     showSaveFilePicker?: (options?: unknown) => Promise<{
       name?: string;
@@ -193,36 +206,59 @@ export async function saveExportedFileCrossPlatform(params: {
     };
   }
 
-  // ۱. بررسی محیط دسکتاپ Tauri 2
+  // ۱. بررسی محیط دسکتاپ Tauri 2 (پشتیبانی از فرمان جدید save_payslip_file و سازگاری عقب‌رو با save_export_file)
   const tauriInvoke = win.__TAURI__?.core?.invoke || win.__TAURI_INTERNALS__?.invoke;
-  if (typeof tauriInvoke === 'function' && (format === 'pdf' || format === 'html' || format === 'png')) {
+  if (typeof tauriInvoke === 'function') {
     const base64Data = await blobToBase64(blob);
-    const res = await tauriInvoke('save_payslip_file', {
-      defaultFileName,
-      format,
-      base64Data,
-    });
-    if (res?.status === 'cancelled') {
-      return { status: 'cancelled', fileName: defaultFileName };
+    try {
+      const res = await tauriInvoke<NativeSaveDialogResponse>('save_payslip_file', {
+        defaultFileName,
+        format,
+        base64Data,
+      });
+      if (res?.status === 'cancelled') {
+        return { status: 'cancelled', fileName: defaultFileName };
+      }
+      if (res?.status === 'error') {
+        throw new Error(res.error || 'خطا در ذخیره فایل در مسیر انتخاب‌شده.');
+      }
+      return {
+        status: 'saved',
+        fileName: res?.fileName || defaultFileName,
+        savedPath: res?.savedPath,
+      };
+    } catch (primaryErr) {
+      const errText =
+        typeof primaryErr === 'string'
+          ? primaryErr
+          : primaryErr instanceof Error
+          ? primaryErr.message
+          : String(primaryErr || '');
+      const isMissingCommand = /not found|unknown command|command .* not found/i.test(errText);
+      if (!isMissingCommand) {
+        throw new Error(errText || 'خطا در ذخیره فایل در مسیر انتخاب‌شده.');
+      }
+      // سازگاری عقب‌رو با بیلدهای قدیمی‌تر Tauri که فرمان save_export_file دارند
+      const legacySaved = await tauriInvoke<boolean>('save_export_file', {
+        defaultFilename: defaultFileName,
+        base64Data,
+        extension: format,
+      });
+      if (!legacySaved) {
+        return { status: 'cancelled', fileName: defaultFileName };
+      }
+      return {
+        status: 'saved',
+        fileName: defaultFileName,
+      };
     }
-    if (res?.status === 'error') {
-      throw new Error(res.error || 'خطا در ذخیره فایل در مسیر انتخاب‌شده.');
-    }
-    return {
-      status: 'saved',
-      fileName: res?.fileName || defaultFileName,
-      savedPath: res?.savedPath,
-    };
   }
 
-  // ۲. بررسی محیط دسکتاپ Electron
-  if (
-    win.nasimElectronAPI &&
-    typeof win.nasimElectronAPI.savePayslipFile === 'function' &&
-    (format === 'pdf' || format === 'html' || format === 'png')
-  ) {
+  // ۲. بررسی محیط دسکتاپ Electron (هر دو نام bridge: electronAPI و nasimElectronAPI)
+  const electronBridge = win.electronAPI || win.nasimElectronAPI;
+  if (electronBridge && typeof electronBridge.savePayslipFile === 'function') {
     const base64Data = await blobToBase64(blob);
-    const res = await win.nasimElectronAPI.savePayslipFile({
+    const res = await electronBridge.savePayslipFile({
       defaultFileName,
       format,
       base64Data,
@@ -1421,6 +1457,78 @@ export function printPayslipDesktopLayout(
   });
 }
 
+const TRANSPARENT_PNG_PLACEHOLDER =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+async function waitForNodeImagesDecoded(container: HTMLElement): Promise<void> {
+  const imgs = Array.from(container.querySelectorAll('img'));
+  if (imgs.length === 0) return;
+  await Promise.all(
+    imgs.map(
+      (img) =>
+        new Promise<void>((resolve) => {
+          if (img.complete && img.naturalWidth > 0) {
+            if (typeof img.decode === 'function') {
+              img.decode().then(() => resolve()).catch(() => resolve());
+            } else {
+              resolve();
+            }
+            return;
+          }
+          const timer = window.setTimeout(resolve, 1500);
+          const done = () => {
+            window.clearTimeout(timer);
+            resolve();
+          };
+          img.addEventListener('load', done, { once: true });
+          img.addEventListener('error', done, { once: true });
+        })
+    )
+  );
+}
+
+async function renderNodeToPngResilient(
+  targetNode: HTMLElement,
+  width: number,
+  height: number
+): Promise<string> {
+  const baseOptions = {
+    width,
+    height,
+    canvasWidth: width * 2,
+    canvasHeight: height * 2,
+    pixelRatio: 2,
+    backgroundColor: '#ffffff',
+    cacheBust: false,
+    style: {
+      direction: 'rtl',
+      margin: '0',
+      width: `${width}px`,
+      height: `${height}px`,
+      opacity: '1',
+    },
+  };
+
+  try {
+    return await toPng(targetNode, baseOptions);
+  } catch {
+    try {
+      return await toPng(targetNode, {
+        ...baseOptions,
+        skipFonts: true,
+        fontEmbedCSS: '',
+      });
+    } catch {
+      return await toPng(targetNode, {
+        ...baseOptions,
+        skipFonts: true,
+        fontEmbedCSS: '',
+        imagePlaceholder: TRANSPARENT_PNG_PLACEHOLDER,
+      });
+    }
+  }
+}
+
 /**
  * رندر دقیق فیش حقوقی متناسب با جهت صفحه انتخابی (۷۹۴ پیکسل برای A4 عمودی یا ۱۱۲۰ پیکسل برای A4 افقی) به تصویر PNG باکیفیت
  */
@@ -1447,45 +1555,12 @@ async function renderDesktopPayslipToPngDataUrl(
   document.body.appendChild(host);
 
   try {
-    await new Promise((r) => setTimeout(r, 150));
+    await waitForNodeImagesDecoded(host);
+    await new Promise((r) => setTimeout(r, 120));
     const targetNode = host.firstElementChild as HTMLElement;
     const width = renderWidth;
     const height = Math.max(620, Math.ceil(targetNode.offsetHeight || targetNode.scrollHeight));
-
-    let dataUrl: string;
-    try {
-      dataUrl = await toPng(targetNode, {
-        width,
-        height,
-        canvasWidth: width * 2,
-        canvasHeight: height * 2,
-        pixelRatio: 2,
-        backgroundColor: '#ffffff',
-        cacheBust: false,
-        style: {
-          direction: 'rtl',
-          margin: '0',
-          width: `${width}px`,
-          height: `${height}px`,
-        },
-      });
-    } catch {
-      dataUrl = await toPng(targetNode, {
-        width,
-        height,
-        canvasWidth: width * 2,
-        canvasHeight: height * 2,
-        pixelRatio: 2,
-        backgroundColor: '#ffffff',
-        skipFonts: true,
-        style: {
-          direction: 'rtl',
-          margin: '0',
-          width: `${width}px`,
-          height: `${height}px`,
-        },
-      });
-    }
+    const dataUrl = await renderNodeToPngResilient(targetNode, width, height);
 
     return { dataUrl, width, height };
   } finally {
@@ -2466,35 +2541,15 @@ export async function downloadIndividualPersonnelReportPdf(
   document.body.appendChild(host);
 
   try {
-    await new Promise((r) => setTimeout(r, 150));
+    await waitForNodeImagesDecoded(host);
+    await new Promise((r) => setTimeout(r, 120));
     const targetNode =
       (host.querySelector('#individual-report-render-root') as HTMLElement) ||
       (host.firstElementChild as HTMLElement) ||
       host;
     const width = 1120;
     const height = Math.max(540, Math.ceil(targetNode.offsetHeight || targetNode.scrollHeight));
-
-    let dataUrl: string;
-    try {
-      dataUrl = await toPng(targetNode, {
-        width,
-        height,
-        canvasWidth: width * 2,
-        canvasHeight: height * 2,
-        pixelRatio: 2,
-        backgroundColor: '#ffffff',
-      });
-    } catch {
-      dataUrl = await toPng(targetNode, {
-        width,
-        height,
-        canvasWidth: width * 2,
-        canvasHeight: height * 2,
-        pixelRatio: 2,
-        backgroundColor: '#ffffff',
-        skipFonts: true,
-      });
-    }
+    const dataUrl = await renderNodeToPngResilient(targetNode, width, height);
 
     const pdf = new jsPDF({
       orientation: 'landscape',

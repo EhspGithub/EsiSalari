@@ -144,6 +144,63 @@ function registerAutoBackupIpcHandlers() {
       };
     }
   });
+
+  ipcMain.handle('nasim:save-payslip-file', async (_event, payload) => {
+    try {
+      const extLower = String(payload?.format || '')
+        .trim()
+        .replace(/^\./, '')
+        .toLowerCase();
+      const rawName = path.basename(String(payload?.defaultFileName || 'NasimPayroll-Export').trim());
+      const cleanedName = rawName.replace(/[\\/:*?"<>|]+/g, '').trim() || 'NasimPayroll-Export';
+      const safeName =
+        extLower && !cleanedName.toLowerCase().endsWith(`.${extLower}`)
+          ? `${cleanedName}.${extLower}`
+          : cleanedName;
+
+      const filterMap = {
+        pdf: [{ name: 'فایل PDF', extensions: ['pdf'] }],
+        png: [{ name: 'تصویر PNG', extensions: ['png'] }],
+        html: [{ name: 'فایل وب HTML', extensions: ['html', 'htm'] }],
+        htm: [{ name: 'فایل وب HTML', extensions: ['html', 'htm'] }],
+        csv: [{ name: 'فایل اکسل CSV', extensions: ['csv'] }],
+        json: [{ name: 'فایل پشتیبان JSON', extensions: ['json'] }],
+      };
+
+      const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0];
+      let defaultDir = '';
+      try {
+        defaultDir = app.getPath('downloads');
+      } catch {
+        defaultDir = app.getPath('documents');
+      }
+
+      const result = await dialog.showSaveDialog(win || undefined, {
+        title: 'ذخیره فایل خروجی — حقوق و دستمزد نسیم',
+        defaultPath: path.join(defaultDir, safeName),
+        filters: filterMap[extLower] || [{ name: 'همه فایل‌ها', extensions: ['*'] }],
+      });
+
+      if (result.canceled || !result.filePath) {
+        return { status: 'cancelled', fileName: safeName };
+      }
+
+      const base64Data = String(payload?.base64Data || '').trim();
+      const buffer = Buffer.from(base64Data, 'base64');
+      fs.writeFileSync(result.filePath, buffer);
+
+      return {
+        status: 'saved',
+        savedPath: result.filePath,
+        fileName: path.basename(result.filePath),
+      };
+    } catch (err) {
+      return {
+        status: 'error',
+        error: err && err.message ? err.message : 'خطا در ذخیره فایل در مسیر انتخاب‌شده.',
+      };
+    }
+  });
 }
 
 const ALLOWED_SMS_HOSTS = [
@@ -430,7 +487,7 @@ const ALLOWED_UPDATE_HOSTS = [
 ];
 
 function computeElectronVersionCode(versionStr) {
-  const clean = String(versionStr || '1.42.1').trim().replace(/^v/i, '');
+  const clean = String(versionStr || '1.42.2').trim().replace(/^v/i, '');
   const parts = clean.split('.').map((n) => parseInt(n, 10) || 0);
   return (parts[0] || 1) * 10000 + (parts[1] || 0) * 100 + (parts[2] || 0);
 }
@@ -443,7 +500,7 @@ function getElectronUpdatesDir() {
 
 function registerAutoUpdateIpcHandlers() {
   ipcMain.handle('nasim:get-native-app-info', async () => {
-    const versionName = app.getVersion() || '1.42.1';
+    const versionName = app.getVersion() || '1.42.2';
     return {
       packageName: 'ir.nasim.payroll.desktop',
       versionName,
