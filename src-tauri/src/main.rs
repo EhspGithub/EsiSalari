@@ -120,7 +120,8 @@ struct NativeSaveDialogResponse {
 }
 
 fn sanitize_windows_export_filename(raw: &str, ext_lower: &str) -> String {
-  let base = PathBuf::from(raw.trim())
+  let raw_path = PathBuf::from(raw.trim());
+  let base = raw_path
     .file_name()
     .and_then(|n| n.to_str())
     .unwrap_or("NasimPayroll-Export");
